@@ -60,6 +60,10 @@ pub struct Item {
     /// Why this item may hang in the air: only for energy, light or something held by magnetism.
     #[serde(default)]
     pub hover: Option<String>,
+    /// With `to`: size it to this share of its cell (or of the site), 0.1 to 1. Plates and sub-assemblies take the cell's shape;
+    /// anything else keeps its own proportions and is scaled.
+    #[serde(default)]
+    pub fill: Option<f64>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -116,7 +120,49 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
         let mut hosts: Vec<String> = vec![];
         let mut ends = [End::Free; 2];
         if it.gen == "run" { match route(&mut spec, &places, &sites, &ports, &mut hosts, &range) { Ok(e) => ends = e, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue; } } }
+        // fill: the room the item is given on its site, w x h mm
+        let room = match (&it.fill, &it.to) {
+            (Some(f), Some(key)) => {
+                if !(0.1..=1.0).contains(f) { bad.push(format!("{}: fill must be 0.1 to 1", it.name)); continue; }
+                let Ok((k, cell)) = crate::slots::parse(key) else { bad.push(format!("{}: {key} is not a site or cell", it.name)); continue };
+                match sites.get(&k) {
+                    Some((st, _)) => {
+                        let a = match &cell { Some(c) => match crate::slots::area(c, st.size, &k) { Ok(a) => a, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue } }, None => [0.0, 0.0, 1.0, 1.0] };
+                        let g = it.grid.unwrap_or([1, 1]);
+                        Some([f * (a[2] - a[0]) * st.size[0] / g[0] as f64, f * (a[3] - a[1]) * st.size[1] / g[1] as f64])
+                    }
+                    None => None,                                   // the site check below says what is wrong
+                }
+            }
+            (Some(_), None) => { bad.push(format!("{}: fill needs to: a site or cell", it.name)); continue }
+            _ => None,
+        };
+        let flat = it.gen == "plate" || gen_kit::is_kit(&it.gen);
+        if let (Some(r), true) = (room, flat) {
+            // a flat thing takes the shape of the cell, or keeps the proportions it was given and grows or shrinks to fit
+            let size = match spec.get("size").and_then(|v| serde_json::from_value::<[f64; 2]>(v.clone()).ok()) {
+                Some([w, h]) if w > 0.0 && h > 0.0 => { let k = (r[0] / w).min(r[1] / h); [w * k, h * k] }
+                _ => r,
+            };
+            let q = (it.turn[2].to_radians().sin()).abs() > 0.7;    // turned a quarter on the wall: width and height swap
+            spec["size"] = json!(if q { [size[1], size[0]] } else { size });
+        }
         let made = match call(&it.gen, &spec) { Ok(m) => m, Err(e) => { bad.extend(e.into_iter().map(|x| format!("{}: {x}", it.name))); continue; } };
+        let made = match (room, flat) {
+            (Some(r), false) => {
+                let t = Xf::turn(it.turn);
+                let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+                for p in &made.parts { for v in &p.v { let q = t.p(*v); for i in 0..2 { lo[i] = lo[i].min(q[i]); hi[i] = hi[i].max(q[i]); } } }
+                let k = (r[0] / (hi[0] - lo[0])).min(r[1] / (hi[1] - lo[1]));
+                let mut m = made;
+                m.apply(&Xf { x: [k, 0.0, 0.0], y: [0.0, k, 0.0], z: [0.0, 0.0, k], t: [0.0; 3] });
+                for q in &mut m.sites { q.size = q.size.map(|v| v * k); q.at.x = unit(q.at.x); q.at.y = unit(q.at.y); q.at.z = unit(q.at.z); q.taken.iter_mut().for_each(|t| *t = t.map(|v| v * k)); }
+                for q in &mut m.frames { q.1.x = unit(q.1.x); q.1.y = unit(q.1.y); q.1.z = unit(q.1.z); }
+                for q in &mut m.ports { q.dir = unit(q.dir); q.radius *= k; }
+                m
+            }
+            _ => made,
+        };
         let kit = gen_kit::is_kit(&it.gen);
         if kit { if let Some(k) = paint.keys().find(|k| !gen_kit::ROLES.contains(k)) { bad.push(format!("{}: paint names a role {k} that is not there; roles are {}", it.name, gen_kit::ROLES.join(", "))); } }
         else { for k in paint.keys() { if !made.parts.iter().any(|p| p.name == *k) { bad.push(format!("{}: paint names a part {k} that is not there; parts are {}", it.name, made.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "))); } } }
@@ -444,7 +490,7 @@ pub fn help() -> Value {
     json!({"name": "scene", "makes": "many generator calls put together so that they hold", "fields": {
         "materials": "{name: {color: '#rrggbb', metallic, roughness} or {glow: '#rrggbb', strength}}",
         "items": "[{name, gen, spec, material, trim, paint: {part: material}, ...one way to place it}]",
-        "place it 1: on a site (best)": "to: '<item>.<site>:<row>,<col>' puts it on a cell (3 x 3 per site, row 1 at the top seen from outside; '@3:' for 5 x 5; '1,1-1,3' spans cells), or to: '<item>.<site>' with pos: [across, up] as shares 0 to 1 of the site, default the middle; grid: [columns, rows] for many copies, with area: [x0, y0, x1, y1] for a part of the site; turn: [x, y, z] degrees. It is laid on that surface, always touches it, and is refused where there is no room. Items make new sites: a plate has top, left, right, upper, lower; a turned piece with a flat top has top; battery has plus and minus, sockets has socket0 and on, core has top",
+        "place it 1: on a site (best)": "to: '<item>.<site>:<row>,<col>' puts it on a cell (3 x 3 per site, row 1 at the top seen from outside; '@3:' for 5 x 5; '1,1-1,3' spans cells), fill: 0.1 to 1 sizes it to that share of the cell; or to: '<item>.<site>' with pos: [across, up] as shares 0 to 1 of the site, default the middle; grid: [columns, rows] for many copies, with area: [x0, y0, x1, y1] for a part of the site; turn: [x, y, z] degrees. It is laid on that surface, always touches it, and is refused where there is no room. Items make new sites: a plate has top, left, right, upper, lower; a turned piece with a flat top has top; battery has plus and minus, sockets has socket0 and on, core has top",
         "place it 2: free": "at: [x, y, z], face: direction its top points to, turn, repeat: {count, step, turn, about}, snap: '<item>' moves it onto that item, on: 'box.lid' as if the lid were closed",
         "points of a run": "each point is {to: '<item>.<site>', pos: [across, up]}: along that surface at a small distance; or {into: '<item>.<site>', pos}: an end that plugs into it; or {on: 'box.lid', at: [x, y, z]}; or [x, y, z]. Where it goes from one surface to the next it is led round the edge by itself. off: distance of its middle from the surface",
         "mount": "for runs: {style: 'clip' | 'block' | 'bracket', every: mm, material}. A run that follows sites is held by itself: a mount on every straight stretch and a screwed block at each end; mount only changes them. Mounts are part of the look: give them a material that stands out from what they sit on. With free points also to: '<item>'",
@@ -495,6 +541,24 @@ mod tests {
         let of = |n: &str| m.parts.iter().find(|p| p.name.starts_with(n)).unwrap().material.name;
         assert_eq!((of("bat_body"), of("bat_accent"), of("bat_light"), of("bat_metal")), ("M_red", "M_red", "M_a_glow", "M_Kit_Metal"));
         assert!(make(&s("keys")).err().unwrap()[0].contains("roles are body"));
+    }
+    #[test]
+    fn fill_sizes_a_plate_to_its_cell_and_scales_a_knob_keeping_it_round() {
+        let s: Scene = serde_json::from_value(json!({"items": [{"name": "b", "gen": "body", "spec": {"size": [400, 600, 300]}},
+            {"name": "p", "gen": "plate", "spec": {"thickness": 5}, "to": "b.back:1,1", "fill": 0.8},
+            {"name": "q", "gen": "plate", "spec": {"size": [40, 10], "thickness": 5}, "to": "b.back:1,2", "fill": 1.0},
+            {"name": "k", "gen": "turned", "spec": {"outline": [[0, 0], [10, 0], [10, 8], [0, 8]]}, "to": "b.back:2,2", "fill": 0.5},
+            {"name": "w", "gen": "run", "spec": {"kind": "cable", "radius": 4, "points": [{"to": "b.left:3,1"}, {"to": "b.left:3,3"}]}}]})).unwrap();
+        let m = make(&s).unwrap();
+        let bx = |n: &str| { let r = m.report["items"].as_array().unwrap().iter().find(|r| r["name"] == n).unwrap(); let b: [[f64; 3]; 2] = serde_json::from_value(r["box"].clone()).unwrap(); b };
+        let (p, q, k) = (bx("p"), bx("q"), bx("k"));
+        let cell = |b: [[f64; 3]; 2]| [b[1][0] - b[0][0], b[1][2] - b[0][2]];
+        let (cp, cq, ck) = (cell(p), cell(q), cell(k));
+        // the back of a 400 wide body: cells are a third of its flat width, the plate takes 80 % of one
+        assert!((cp[0] / cq[0] - 0.8).abs() < 0.02, "{cp:?} {cq:?}");
+        assert!((cq[0] / cq[1] - 4.0).abs() < 0.05, "keeps 40 x 10: {cq:?}");
+        assert!((ck[0] - ck[1]).abs() < 0.5 && (ck[0] - 0.5 * cp[1] / 0.8).abs() < 1.0, "round and half the cell: {ck:?} {cp:?}");
+        assert!(m.report["slots"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().starts_with("b.back") && l.as_str().unwrap().contains("2,2 k")));
     }
     #[test]
     fn a_run_through_a_part_is_refused() {

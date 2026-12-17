@@ -2,14 +2,14 @@
 //! `box.back@3:1,5` is level 3 (5 x 5); `box.back:1,1-1,3` spans those cells. Rows count from the top, seen from outside.
 use shape::Site;
 
-/// Cells a child may stand off a curved or stepped face: the cell aspect is kept at most this.
-const ASPECT: f64 = 2.0;
+/// No cell is longer than this many times its width; thin faces get fewer rows or columns.
+const ASPECT: f64 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cell { pub level: usize, pub from: [usize; 2], pub to: [usize; 2] }
 
 /// Columns and rows of a site at a level: 2 x level - 1 each way, fewer on the short side so that no cell is more than
-/// twice as long as it is wide.
+/// three times as long as it is wide.
 pub fn grid(size: [f64; 2], level: usize) -> [usize; 2] {
     let n = 2 * level - 1;
     let (mut c, mut r) = (n, n);

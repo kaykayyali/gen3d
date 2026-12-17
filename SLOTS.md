@@ -68,7 +68,7 @@ front edge. This is the one convention; today's `pos` from the lower left stays 
 **Writing an address.** `hull.back:2,2` (level 2), `hull.back@3:1,5` (level 3), `hull.back:1,1-1,3` (a span: the
 rectangle covering those cells, for a strip across the top).
 
-**Long, thin faces.** A 3 x 3 on a 600 x 80 strip makes cells 200 x 27. The generator caps the cell aspect at 1:2 by
+**Long, thin faces.** A 3 x 3 on a 600 x 80 strip makes cells 200 x 27. The generator caps the cell aspect at 1:3 by
 lowering the count on the short axis (that strip becomes 3 x 1 at level 2) and reports the grid it used. The counts
 follow only from the face size, so an address means the same cell every time the same item is made.
 
