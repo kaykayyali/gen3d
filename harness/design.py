@@ -55,6 +55,7 @@ HOW TO BUILD WELL
 - On a standing wall pos [0, 0] is the lower left seen from outside, [1, 1] the upper right. Inside the case things stand on box.inside_floor; first put a deck or a base there,
   then build the machine on its top.
 - Runs (neon, pipes, cables) take points on sites; they are led round corners and get their mounts by themselves. A cable plugs into both ends with `into`. Keep runs clear of locks, knobs and each other.
+- Every plate is screwed on by itself; choose "fix": "rivets" for thin skins, "bolts" for heavy parts, "none" for a lens or a label. Anything else placed with fix gets two lugs at its foot.
 - Mounts, screws and end blocks should be seen: give them a material lighter or brighter than what they sit on (in `mount`, field material).
 - A turned piece lies along x with turn [0, 90, 0], along y with turn [90, 0, 0].
 - Detail is made of many small items: use grid for keys, lights, screws, cells. Layer: big shape, panel on it, parts on the panel, small lights on those.

@@ -64,6 +64,9 @@ pub struct Item {
     /// anything else keeps its own proportions and is scaled.
     #[serde(default)]
     pub fill: Option<f64>,
+    /// With `to`: what holds it on: screws, rivets, bolts or none. Default screws for a plate, none for anything else.
+    #[serde(default)]
+    pub fix: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -163,6 +166,19 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
             }
             _ => made,
         };
+        // fixings: the turn is baked in first, so that they sit on its top as it will lie
+        let style = it.fix.clone().or(if it.gen == "plate" && it.to.is_some() { Some("screws".into()) } else { None });
+        let mut baked = false;
+        let made = match (style, &it.to) {
+            (Some(st), Some(_)) if st != "none" => {
+                let mut m = made;
+                m.apply(&Xf::turn(it.turn));
+                baked = true;
+                match gen_mount::fix::fix(&st, &mut m.parts, it.gen == "plate") { Ok(()) => m, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue } }
+            }
+            (Some(st), None) if st != "none" => { bad.push(format!("{}: fix needs to: a site or cell", it.name)); continue }
+            _ => made,
+        };
         let kit = gen_kit::is_kit(&it.gen);
         if kit { if let Some(k) = paint.keys().find(|k| !gen_kit::ROLES.contains(k)) { bad.push(format!("{}: paint names a role {k} that is not there; roles are {}", it.name, gen_kit::ROLES.join(", "))); } }
         else { for k in paint.keys() { if !made.parts.iter().any(|p| p.name == *k) { bad.push(format!("{}: paint names a part {k} that is not there; parts are {}", it.name, made.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "))); } } }
@@ -173,7 +189,7 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
             let (key, cell) = match crate::slots::parse(key) { Ok(x) => x, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue } };
             let key = &key;
             let Some((site, _)) = sites.get_mut(key) else { let h = key.split('.').next().unwrap_or(""); bad.push(if failed.contains(h) { format!("{}: waits for {h}, which was refused", it.name) } else { format!("{}: {}", it.name, no_site(key, &sites, &range)) }); continue };
-            let turned = Xf::turn(it.turn);
+            let turned = if baked { Xf::ID } else { Xf::turn(it.turn) };
             let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
             for p in &made.parts { for v in &p.v { let q = turned.p(*v); for i in 0..3 { lo[i] = lo[i].min(q[i]); hi[i] = hi[i].max(q[i]); } } }
             let (hx, hy, mx, my) = ((hi[0] - lo[0]) / 2.0, (hi[1] - lo[1]) / 2.0, (hi[0] + lo[0]) / 2.0, (hi[1] + lo[1]) / 2.0);
@@ -490,7 +506,7 @@ pub fn help() -> Value {
     json!({"name": "scene", "makes": "many generator calls put together so that they hold", "fields": {
         "materials": "{name: {color: '#rrggbb', metallic, roughness} or {glow: '#rrggbb', strength}}",
         "items": "[{name, gen, spec, material, trim, paint: {part: material}, ...one way to place it}]",
-        "place it 1: on a site (best)": "to: '<item>.<site>:<row>,<col>' puts it on a cell (3 x 3 per site, row 1 at the top seen from outside; '@3:' for 5 x 5; '1,1-1,3' spans cells), fill: 0.1 to 1 sizes it to that share of the cell; or to: '<item>.<site>' with pos: [across, up] as shares 0 to 1 of the site, default the middle; grid: [columns, rows] for many copies, with area: [x0, y0, x1, y1] for a part of the site; turn: [x, y, z] degrees. It is laid on that surface, always touches it, and is refused where there is no room. Items make new sites: a plate has top, left, right, upper, lower; a turned piece with a flat top has top; battery has plus and minus, sockets has socket0 and on, core has top",
+        "place it 1: on a site (best)": "to: '<item>.<site>:<row>,<col>' puts it on a cell (3 x 3 per site, row 1 at the top seen from outside; '@3:' for 5 x 5; '1,1-1,3' spans cells), fill: 0.1 to 1 sizes it to that share of the cell; fix: screws, rivets, bolts or none holds it on (default screws for a plate; anything else gets two lugs); or to: '<item>.<site>' with pos: [across, up] as shares 0 to 1 of the site, default the middle; grid: [columns, rows] for many copies, with area: [x0, y0, x1, y1] for a part of the site; turn: [x, y, z] degrees. It is laid on that surface, always touches it, and is refused where there is no room. Items make new sites: a plate has top, left, right, upper, lower; a turned piece with a flat top has top; battery has plus and minus, sockets has socket0 and on, core has top",
         "place it 2: free": "at: [x, y, z], face: direction its top points to, turn, repeat: {count, step, turn, about}, snap: '<item>' moves it onto that item, on: 'box.lid' as if the lid were closed",
         "points of a run": "each point is {to: '<item>.<site>', pos: [across, up]}: along that surface at a small distance; or {into: '<item>.<site>', pos}: an end that plugs into it; or {on: 'box.lid', at: [x, y, z]}; or [x, y, z]. Where it goes from one surface to the next it is led round the edge by itself. off: distance of its middle from the surface",
         "mount": "for runs: {style: 'clip' | 'block' | 'bracket', every: mm, material}. A run that follows sites is held by itself: a mount on every straight stretch and a screwed block at each end; mount only changes them. Mounts are part of the look: give them a material that stands out from what they sit on. With free points also to: '<item>'",

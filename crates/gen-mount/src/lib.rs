@@ -1,4 +1,5 @@
 //! Mounts: what holds a round run to a surface. Given the middle of the run, its direction and the point of the surface, a mount always reaches both.
+pub mod fix;
 use serde::Deserialize;
 use shape::*;
 
