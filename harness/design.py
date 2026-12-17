@@ -292,15 +292,17 @@ for rnd in range(1, A.rounds + 1 if A.look else 1):
         list(ex.map(lambda q: work(*q), todo.items()))
     build(scene_of(GROUPS), OUT / "next.glb")
     new = see(OUT / "next.glb", f"round{rnd}_after")
-    votes = 0
+    votes, said = 0, 0
     for v in range(2):                                                # asked twice with the places swapped: a judge likes the first or the last
         flip = v == 1
         a_, b_ = (new, pics) if flip else (pics, new)
         ans = call_once(f"STEP: you are the judge. Two versions of the same design, A first ({len(a_)} pictures) and then B ({len(b_)} pictures). {JUDGE}\nWhich one fits the brief better and is better made? Call pick.",
                         [{"type": "text", "text": "VERSION A"}] + [p for _, p in a_] + [{"type": "text", "text": "VERSION B"}] + [p for _, p in b_], PICK, 8000 * A.seed + 10 * rnd + v) or {}
-        votes += (ans.get("better") == "A") == flip
+        if ans.get("better") not in ("A", "B"):                       # no answer is not a vote for the old one
+            print("  judge: no answer", flush=True); continue
+        said += 1; votes += (ans["better"] == "A") == flip
         print(f"  judge: {'new' if (ans.get('better') == 'A') == flip else 'old'} one is better: {ans.get('why', '')[:300]}", flush=True)
-    if votes == 0:                                                    # both times the old one
+    if said == 2 and votes == 0:                                                    # both times the old one
         GROUPS.clear(); GROUPS.update(was); print(f"  round {rnd} taken back", flush=True)
     else:
         (OUT / "next.glb").replace(OUT / "now.glb")
