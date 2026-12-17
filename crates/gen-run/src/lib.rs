@@ -258,7 +258,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
         // stiffer until no bend is tighter than this kind allows
         let mut reach = start;
         let (mut q, mut ix) = stiffen(&p, &hold, reach, step);
-        for _ in 0..12 { if tightest(&q).0 >= pre.min_bend * r || reach >= shortest / 5.0 { break; } reach = (reach * 1.25).min(shortest / 5.0); (q, ix) = stiffen(&p, &hold, reach, step); }
+        for _ in 0..12 { if tightest(&q).0 >= pre.min_bend * r || reach >= shortest / 2.0 { break; } reach = (reach * 1.25).min(shortest / 2.0); (q, ix) = stiffen(&p, &hold, reach, step); }
         (q, ix, sag)
     };
     let total = *arc(&path).last().unwrap();

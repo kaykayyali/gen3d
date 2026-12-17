@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/shape", "crates/gen-run", "crates/gen-plate", "crates/gen-turned", "crates/gen-case", "crates/gen-body", "crates/gen-mount", "crates/gen-kit", "crates/gen3d"]
+members = ["crates/shape", "crates/gen-run", "crates/gen-plate", "crates/gen-turned", "crates/gen-case", "crates/gen-body", "crates/gen-mount", "crates/gen-lamp", "crates/gen-kit", "crates/gen3d"]
 
 [workspace.package]
 version = "0.1.0"

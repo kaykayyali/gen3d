@@ -71,7 +71,7 @@ pub struct Item {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mount { #[serde(default)] pub to: Option<String>, /** default: bracket for a pipe or neon tube, clip for anything that bends */ #[serde(default)] pub style: Option<gen_mount::Style>, /** mm between clips */ #[serde(default = "every")] pub every: f64, #[serde(default)] pub material: Option<String> }
-fn every() -> f64 { 110.0 }
+fn every() -> f64 { 240.0 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Repeat { pub count: usize, #[serde(default)] pub step: V3, /** Degrees about the upright line through `about` per copy. */ #[serde(default)] pub turn: f64, #[serde(default)] pub about: V3 }
@@ -87,9 +87,9 @@ fn hex(s: &str) -> Result<V3, String> {
 pub fn call(gen: &str, spec: &Value) -> Result<Made, Vec<String>> {
     fn read<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Vec<String>> { serde_json::from_value(v.clone()).map_err(|e| vec![format!("the spec is not valid: {e}")]) }
     match gen {
-        "run" => gen_run::make(&read(spec)?), "plate" => gen_plate::make(&read(spec)?), "turned" => gen_turned::make(&read(spec)?), "case" => gen_case::make(&read(spec)?), "body" => gen_body::make(&read(spec)?),
+        "run" => gen_run::make(&read(spec)?), "plate" => gen_plate::make(&read(spec)?), "turned" => gen_turned::make(&read(spec)?), "case" => gen_case::make(&read(spec)?), "body" => gen_body::make(&read(spec)?), "lamp" => gen_lamp::make(&read(spec)?), "cut" => crate::cuts::make(&read(spec)?),
         g if gen_kit::is_kit(g) => gen_kit::make(g, &read(spec)?),
-        _ => Err(vec![format!("there is no generator {gen}; there are run, plate, turned, case, body, {}", gen_kit::names().join(", "))]),
+        _ => Err(vec![format!("there is no generator {gen}; there are run, plate, turned, case, body, lamp, cut, {}", gen_kit::names().join(", "))]),
     }
 }
 pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
@@ -122,7 +122,8 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
         let mut spec = it.spec.clone();
         let mut hosts: Vec<String> = vec![];
         let mut ends = [End::Free; 2];
-        if it.gen == "run" { match route(&mut spec, &places, &sites, &ports, &mut hosts, &range) { Ok(e) => ends = e, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue; } } }
+        let mut glands: Vec<(V3, V3, V3, f64)> = vec![];
+        if it.gen == "run" { match route(&mut spec, &places, &sites, &ports, &mut hosts, &range, &parts, &mut glands) { Ok(e) => ends = e, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue; } } }
         // fill: the room the item is given on its site, w x h mm
         let room = match (&it.fill, &it.to) {
             (Some(f), Some(key)) => {
@@ -140,7 +141,7 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
             (Some(_), None) => { bad.push(format!("{}: fill needs to: a site or cell", it.name)); continue }
             _ => None,
         };
-        let flat = it.gen == "plate" || gen_kit::is_kit(&it.gen);
+        let flat = it.gen == "plate" || it.gen == "cut" || gen_kit::is_kit(&it.gen);
         if let (Some(r), true) = (room, flat) {
             // a flat thing takes the shape of the cell, or keeps the proportions it was given and grows or shrinks to fit
             let size = match spec.get("size").and_then(|v| serde_json::from_value::<[f64; 2]>(v.clone()).ok()) {
@@ -179,16 +180,18 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
             (Some(st), None) if st != "none" => { bad.push(format!("{}: fix needs to: a site or cell", it.name)); continue }
             _ => made,
         };
-        let kit = gen_kit::is_kit(&it.gen);
+        let kit = gen_kit::is_kit(&it.gen) || it.gen == "lamp";
         if kit { if let Some(k) = paint.keys().find(|k| !gen_kit::ROLES.contains(k)) { bad.push(format!("{}: paint names a role {k} that is not there; roles are {}", it.name, gen_kit::ROLES.join(", "))); } }
         else { for k in paint.keys() { if !made.parts.iter().any(|p| p.name == *k) { bad.push(format!("{}: paint names a part {k} that is not there; parts are {}", it.name, made.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "))); } } }
         // on a site: work out every spot, check that it fits and that nothing else is there
         let mut spots: Vec<Xf> = vec![];
+        let mut host_item: Option<String> = None;
         if let Some(key) = &it.to {
             if it.gen == "run" { bad.push(format!("{}: a run goes along sites with its points, as in {{\"to\": \"box.front\", \"pos\": [0.2, 0.5]}}", it.name)); continue; }
             let (key, cell) = match crate::slots::parse(key) { Ok(x) => x, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue } };
             let key = &key;
-            let Some((site, _)) = sites.get_mut(key) else { let h = key.split('.').next().unwrap_or(""); bad.push(if failed.contains(h) { format!("{}: waits for {h}, which was refused", it.name) } else { format!("{}: {}", it.name, no_site(key, &sites, &range)) }); continue };
+            let Some((site, hi_)) = sites.get_mut(key) else { let h = key.split('.').next().unwrap_or(""); bad.push(if failed.contains(h) { format!("{}: waits for {h}, which was refused", it.name) } else { format!("{}: {}", it.name, no_site(key, &sites, &range)) }); continue };
+            host_item = Some(hi_.clone());
             let turned = if baked { Xf::ID } else { Xf::turn(it.turn) };
             let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
             for p in &made.parts { for v in &p.v { let q = turned.p(*v); for i in 0..3 { lo[i] = lo[i].min(q[i]); hi[i] = hi[i].max(q[i]); } } }
@@ -238,6 +241,23 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
             }
             let mut m = Made { parts: made.parts.clone(), ports: made.ports.clone(), frames: made.frames.clone(), sites: made.sites.clone(), path: made.path.clone(), report: Value::Null };
             m.apply(&f);
+            if it.gen == "cut" {
+                // a cut lies with z = 0 on the surface: it was set down on its deepest point, so it goes back in by that much; then it is taken out of the host
+                let Some(h) = &host_item else { bad.push(format!("{}: a cut needs to: a site or cell of the item it cuts", it.name)); continue };
+                let d = -bounds(&made.parts).0[2] - 0.3;
+                m.apply(&Xf::shift(mul(f.dir([0.0, 0.0, 1.0]), -d)));
+                let (cutters, keep): (Vec<Part>, Vec<Part>) = std::mem::take(&mut m.parts).into_iter().partition(|p| p.name.starts_with("cutter"));
+                m.parts = keep;
+                let Some(r) = range.get(h.as_str()).cloned() else { bad.push(format!("{}: {h} is not there yet", it.name)); continue };
+                let (c0, c1) = bounds(&cutters);
+                let mut hit = false;
+                for i in r {
+                    let (p0, p1) = parts[i].bounds();
+                    if (0..3).any(|k| p1[k] < c0[k] || p0[k] > c1[k]) || parts[i].name.contains("_mount_") { continue; }
+                    match csg::cut(&parts[i], &cutters) { Ok(q) => { if q.v.len() != parts[i].v.len() || q.t.len() != parts[i].t.len() { hit = true; } parts[i] = q; } Err(e) => bad.push(format!("{}: the cut failed on {}: {e}", it.name, parts[i].name)) }
+                }
+                if !hit { bad.push(format!("{}: cuts nothing of {h}; is it on {h}'s surface?", it.name)); }
+            }
             // a run that follows sites is mounted on them by itself
             let auto = Mount { to: None, style: None, every: every(), material: None };
             let mt = it.mount.as_ref().or(if hosts.is_empty() { None } else { Some(&auto) });
@@ -246,8 +266,9 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
                 let mut host: Vec<&Part> = vec![];
                 for t in &to { match range.get(t.as_str()) { Some(r) => host.extend(&parts[r.clone()]), None => bad.push(format!("{}: mount names {t}, which is not there yet", it.name)) } }
                 if host.is_empty() { bad.push(format!("{}: mount needs \"to\": the item that holds it", it.name)); continue; }
-                match clips(&m, it, &host, mt.every, mt.style, ends) { Ok(c) => { let x = mt.material.as_ref().or(it.trim.as_ref()).and_then(|n| mats.get(n.as_str()).copied()); m.parts.extend(c.into_iter().map(|mut p| { if let Some(x) = x { p.material = x; } p })); } Err(e) => bad.push(format!("{}: {e}", it.name)) }
+                match clips(&m, it, &host, mt.every, mt.style, ends) { Ok(c) => { let x = mt.material.as_ref().or(it.trim.as_ref()).and_then(|n| mats.get(n.as_str()).copied()); m.parts.extend(c.into_iter().map(|mut p| { if let (Some(x), false) = (x, p.name == "screw") { p.material = x; } p })); } Err(e) => bad.push(format!("{}: {e}", it.name)) }
             }
+            for (at, n, d, o) in &glands { for (i, mut g) in gen_mount::elbow(spec["radius"].as_f64().unwrap_or(1.0), f.p(*at), f.dir(*n), f.dir(*d), *o).into_iter().enumerate() { g.name = format!("mount_gland_{}{i}", g.name); m.parts.push(g); } }
             if it.gen == "run" { runs.push((no, spec["radius"].as_f64().unwrap_or(1.0), m.path.clone(), ends)); }
             for (i, p) in m.parts.iter_mut().enumerate() {
                 let role = p.name.split('_').next().unwrap_or("");
@@ -261,7 +282,7 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
         }
         owner.resize(parts.len(), no);
         range.insert(&it.name, first..parts.len());
-        let (lo, hi) = bounds(&parts[first..]);
+        let (lo, hi) = if parts.len() > first { bounds(&parts[first..]) } else { ([0.0; 3], [0.0; 3]) };
         let r1 = |x: f64| (x * 10.0).round() / 10.0;
         rows.push(json!({"name": it.name, "gen": it.gen, "copies": rep.count, "box": [lo.map(r1), hi.map(r1)], "triangles": made.parts.iter().map(|p| p.t.len()).sum::<usize>() * rep.count}));
     }
@@ -316,9 +337,10 @@ fn edge(a: V3, pa: V3, b: V3, pb: V3, keep: V3) -> V3 {
 }
 /// Turns points on sites, places and ports into coordinates, and leads the run round the edges where it changes from one surface to the next:
 /// along the cut corner between them where the item has one, so that it never swings away from what carries it.
-fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String, (Site, String)>, ports: &[Port], hosts: &mut Vec<String>, range: &HashMap<&str, std::ops::Range<usize>>) -> Result<[End; 2], String> {
+fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String, (Site, String)>, ports: &[Port], hosts: &mut Vec<String>, range: &HashMap<&str, std::ops::Range<usize>>, parts: &[Part], glands: &mut Vec<(V3, V3, V3, f64)>) -> Result<[End; 2], String> {
+    let mut into: Vec<(usize, V3, V3)> = vec![];                           // ends that go into a surface: through an elbow gland, lying along it
     let r = spec["radius"].as_f64().unwrap_or(1.0);
-    let off = spec.as_object_mut().and_then(|o| o.remove("off")).and_then(|v| v.as_f64()).unwrap_or(1.2 * r + 4.0);
+    let off = spec.as_object_mut().and_then(|o| o.remove("off")).and_then(|v| v.as_f64()).unwrap_or(1.5 * r + 6.0);
     let Some(ps) = spec.get("points").and_then(Value::as_array).cloned() else { return Ok([End::Free; 2]) };
     let mut out: Vec<V3> = vec![];
     let mut ends: Vec<End> = vec![];
@@ -326,6 +348,7 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
     for q in ps {
         let vec = |v: &Value| serde_json::from_value::<V3>(v.clone()).map_err(|_| format!("{v} is not [x, y, z]"));
         let mut here = None;
+        let mut lead = None;                                              // a port lets the run out straight, along its own direction
         let (mut p, e) = if let Some(k) = q.get("to").and_then(Value::as_str) {
             let (k, cell) = crate::slots::parse(k)?;
             let k = k.as_str();
@@ -343,9 +366,14 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
             let Some((s, _)) = sites.get(k) else { return Err(no_site(k, sites, range)) };
             let mid = match &cell { Some(c) => { let a = crate::slots::area(c, s.size, k)?; Some([(a[0] + a[2]) / 2.0, (a[1] + a[3]) / 2.0]) } None => None };
             let u: [f64; 2] = serde_json::from_value(q["pos"].clone()).ok().or(mid).unwrap_or([0.5, 0.5]);
-            (s.at.p([(u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1], -0.5]), End::Into)
+            let (it_, o) = (&sites.get(k).unwrap().1, off);
+            here = Some((s, it_, o));
+            let at = s.at.p([(u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1], 0.0]);
+            into.push((out.len(), at, s.at.z));
+            (s.at.p([(u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1], o]), End::Into)
         } else if let Some(k) = q.get("port").and_then(Value::as_str) {
             let Some(x) = ports.iter().find(|x| x.name == k) else { return Err(format!("there is no port {k}")) };
+            lead = Some(add(x.pos, mul(unit(x.dir), 8.0 * r + 14.0)));
             (x.pos, End::Into)
         } else if let Some(k) = q.get("on").and_then(Value::as_str) {
             let Some(f) = places.get(k) else { return Err(format!("there is no place {k} yet")) };
@@ -357,27 +385,54 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
             if dot(a, b) < -0.95 { return Err("it jumps to the opposite side; add a point on the surface between them".into()); }
             if len(cross(a, b)) > 0.2 {
                 let between = |s: &Site| { let c = s.at.z; dot(c, a).min(dot(c, b)) - dot(a, b) };
-                let corner = sites.values().filter(|(_, i)| i == ia && i == ib).map(|(s, _)| s).filter(|s| between(s) > 0.1).filter(|s| {
-                    let e = edge(a, pa, s.at.z, s.at.p([0.0, 0.0, off]), p0);
-                    let d = sub(e, s.at.t);                             // the edge must be an edge of this corner, at this height
-                    dot(d, s.at.y).abs() <= s.size[1] / 2.0 + 2.0 * off && dot(d, s.at.x).abs() <= s.size[0] / 2.0 + 2.0 * off
-                }).max_by(|x, y| between(x).total_cmp(&between(y)).then(y.name.cmp(&x.name)));
+                // the corner between them: the one of this item that faces between the two and lies nearest the line where they would meet;
+                // a round corner's site is only the narrow flat at its middle, so nearness counts against the sides, not against its own width
+                let sharp = edge(a, pa, b, pb, p0);
+                let reach = 0.3 * sa.size[0].min(sb.size[0]).max(60.0);
+                let corner = sites.values().filter(|(_, i)| i == ia && i == ib).map(|(s, _)| s).filter(|s| between(s) > 0.1)
+                    .map(|s| { let d = sub(s.at.p([0.0, 0.0, off]), sharp); let u = unit(cross(a, b)); (len(sub(d, mul(u, dot(u, d)))), s) })
+                    .filter(|(d, s)| *d < reach && { let h = dot(sub(sharp, s.at.t), s.at.y); h.abs() <= s.size[1] / 2.0 + 2.0 * off })
+                    .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.name.cmp(&y.1.name))).map(|x| x.1);
                 let way = match corner {
                     Some(c) => { let pc = c.at.p([0.0, 0.0, off]); let e = edge(a, pa, c.at.z, pc, p0); vec![e, edge(c.at.z, pc, b, pb, e)] }
-                    None => vec![edge(a, pa, b, pb, p0)],
+                    // no corner site (a round corner too narrow to build on): follow the item's own surface round it, at the run's distance
+                    None => {
+                        let host = range.get(ia.as_str()).map(|r| &parts[r.clone()]).unwrap_or(&[]);
+                        let along = |t: f64| -> Option<V3> {
+                            let n = unit(add(mul(a, 1.0 - t), mul(b, t)));
+                            let inner = sub(sharp, mul(unit(add(a, b)), reach));     // about where a round corner's middle is: rays from there meet it square
+                            let from = add(inner, mul(n, 600.0));
+                            host.iter().filter_map(|q| q.shoot(from, mul(n, -1.0))).map(|h| h.0).min_by(f64::total_cmp).map(|d| add(from, mul(n, off - d)))
+                        };
+                        let arc: Option<Vec<V3>> = [0.0, 0.25, 0.5, 0.75, 1.0].iter().map(|&t| along(t)).collect();
+                        arc.unwrap_or_else(|| vec![sharp])
+                    }
                 };
                 // a point right at the edge leaves no room to bend: it moves back from the edge on its own surface
-                let back = |q: V3, e: V3, n: V3, other: V3| { let d = unit(sub(mul(n, dot(n, other)), other)); let have = dot(sub(q, e), d); if have < 4.3 * r { add(q, mul(d, 4.3 * r - have)) } else { q } };
+                let back = |q: V3, e: V3, n: V3, other: V3| { let d = unit(sub(mul(n, dot(n, other)), other)); let have = dot(sub(q, e), d); if have < 6.0 * r { add(q, mul(d, 6.0 * r - have)) } else { q } };
                 let near = out.len() - 1;
-                out[near] = back(p0, way[0], a, if way.len() > 1 { corner.unwrap().at.z } else { b });
-                p = back(p, way[way.len() - 1], b, if way.len() > 1 { corner.unwrap().at.z } else { a });
-                for e in way { if len(sub(e, out[out.len() - 1])) > 2.6 * r { out.push(e); } }
+                out[near] = back(p0, way[0], a, corner.map(|c| c.at.z).unwrap_or(b));
+                p = back(p, way[way.len() - 1], b, corner.map(|c| c.at.z).unwrap_or(a));
+                for e in way { if len(sub(e, out[out.len() - 1])) > 4.2 * r { out.push(e); } }
+                while out.len() > near + 1 && len(sub(p, out[out.len() - 1])) < 4.2 * r { out.pop(); }
             }
         }
         last = here;
         ends.push(e);
-        out.push(p);
+        match lead { Some(l) if !out.is_empty() => { out.push(l); out.push(p); } Some(l) => { out.push(p); out.push(l); } None => out.push(p) }
     }
+    // an elbow gland stands on the surface at the cable's height and turns its mouth towards where the cable comes from
+    for (k, at, n) in into {
+        let i = if k == 0 { 0 } else { out.len() - 1 };
+        let nb = if i == 0 { out.get(1) } else { out.get(i - 1) }.copied().ok_or("a run needs two points")?;
+        let w = sub(nb, at);
+        let d = sub(w, mul(n, dot(w, n)));
+        if len(d) < 3.0 * r { return Err("an end that goes into a surface needs its next point further along that surface".into()); }
+        let d = unit(d);
+        out[i] = add(add(at, mul(n, off)), mul(d, 4.6 * r));
+        glands.push((at, n, d, off));
+    }
+    if std::env::var("H3D_ROUTE").is_ok() { eprintln!("route {:?}", out.iter().map(|p| p.map(|v| v.round())).collect::<Vec<_>>()); }
     spec["points"] = json!(out);
     Ok([ends.first().copied().unwrap_or(End::Free), ends.last().copied().unwrap_or(End::Free)])
 }
@@ -461,7 +516,7 @@ fn clips(m: &Made, it: &Item, host: &[&Part], every: f64, style: Option<gen_moun
     for (k, (p, dir)) in spots.into_iter().enumerate() {
         let (q, _) = (touching(p), ());
         let away = len(sub(q, p));
-        if away < 0.9 * r { return Err(format!("it runs through the surface of its host near {:?}; keep its middle at least {:.1} mm away", p.map(f64::round), r + 2.0)); }
+        if away < 0.9 * r { return Err(format!("it runs through the surface of its host near {:?} (surface at {:?}); keep its middle at least {:.1} mm away", p.map(f64::round), q.map(f64::round), r + 2.0)); }
         if away > 12.0 * r + 40.0 { return Err(format!("near {:?} it is {away:.0} mm away from its host, too far for a clip; run it closer along the surface", p.map(f64::round))); }
         for (i, mut q) in gen_mount::make(style, r, p, dir, q).into_iter().enumerate() { q.name = format!("mount{k}_{}{i}", q.name); out.push(q); }
     }
@@ -593,7 +648,7 @@ mod tests {
             let m = make(&s).unwrap_or_else(|e| panic!("{kind}: {e:?}"));
             let tube = m.parts.iter().find(|p| p.name.starts_with("t_") && p.name.ends_with("_body")).unwrap();
             let rings: Vec<&Part> = m.parts.iter().filter(|p| p.name.contains("_mount") && p.name.contains("ring")).collect();
-            assert!(rings.len() >= 4, "{kind}: {}", rings.len());
+            assert!(rings.len() >= 3, "{kind}: {}", rings.len());
             for q in rings {
                 let c = mul(q.v.iter().fold([0.0; 3], |a, &v| add(a, v)), 1.0 / q.v.len() as f64);
                 let d = len(sub(tube.nearest(c).0, c));                 // from the ring's middle to the tube's skin: the tube's radius

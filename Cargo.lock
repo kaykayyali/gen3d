@@ -84,6 +84,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gen-lamp"
+version = "0.1.0"
+dependencies = [
+ "gen-mount",
+ "serde",
+ "serde_json",
+ "shape",
+]
+
+[[package]]
 name = "gen-mount"
 version = "0.1.0"
 dependencies = [
@@ -125,6 +135,7 @@ dependencies = [
  "gen-body",
  "gen-case",
  "gen-kit",
+ "gen-lamp",
  "gen-mount",
  "gen-plate",
  "gen-run",

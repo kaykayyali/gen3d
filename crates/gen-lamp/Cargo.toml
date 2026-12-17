@@ -1,0 +1,11 @@
+[package]
+name = "gen-lamp"
+version.workspace = true
+edition.workspace = true
+description = "A lamp: can, bell, box, dome, panel or ring head on a fixed, hinged, gimbal or arm mount, with a cable gland"
+
+[dependencies]
+shape = { path = "../shape" }
+gen-mount = { path = "../gen-mount" }
+serde.workspace = true
+serde_json.workspace = true

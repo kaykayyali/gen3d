@@ -19,13 +19,28 @@ fn slab(name: &str, p: V3, along: V3, down: V3, x: f64, y: f64, from: f64, to: f
     q
 }
 /// What a run's end sits in: a block screwed to the surface with the end inside it. `out` points out of the run.
+/// An elbow cable gland: a hex nut on the surface at `at` (outward `n`), a stub up to the cable's height `h`, a knuckle, and a nose with a
+/// strain relief pointing along `d`; the cable goes into its mouth at at + n h + d 4.6 r.
+pub fn elbow(r: f64, at: V3, n: V3, d: V3, h: f64) -> Vec<Part> {
+    let h = h.max(2.2 * r);
+    let up = |o: V3, z: V3| { let x = unit(if cross(z, [0.0, 0.0, 1.0]).iter().any(|v| v.abs() > 0.1) { cross(z, [0.0, 0.0, 1.0]) } else { [1.0, 0.0, 0.0] }); Frame { o, x, y: cross(z, x), z } };
+    let f = up(at, n);
+    let mut o = vec![];
+    o.push(Part::ring("nut", ZINC, f, &[(0.9 * r, -0.6), (2.3 * r, -0.6), (2.3 * r, 0.45 * h), (2.1 * r, 0.55 * h), (0.9 * r, 0.55 * h)], 6));
+    o.push(Part::ring("stub", FITTING, f, &[(0.8 * r, 0.5 * h), (1.45 * r, 0.5 * h), (1.45 * r, h), (0.8 * r, h)], 24));
+    o.push(Part::ring("knuckle", FITTING, up(add(at, mul(n, h)), n), &[(0.1 * r, -0.4 * r), (1.5 * r, -0.4 * r), (1.75 * r, 0.0), (1.5 * r, 1.2 * r), (0.1 * r, 1.45 * r)], 24));
+    let g = up(add(at, mul(n, h)), d);
+    o.push(Part::ring("nose", FITTING, g, &[(0.8 * r, 0.5 * r), (1.4 * r, 0.5 * r), (1.4 * r, 2.4 * r), (0.8 * r, 2.4 * r)], 24));
+    o.push(Part::ring("relief", SCREW, g, &[(0.9 * r, 2.3 * r), (1.3 * r, 2.3 * r), (1.12 * r, 4.4 * r), (1.02 * r, 4.7 * r), (0.9 * r, 4.7 * r)], 24));
+    o
+}
 pub fn holder(r: f64, end: V3, out: V3, surface: V3) -> Vec<Part> {
     let (away, down) = (len(sub(surface, end)), unit(sub(surface, end)));
     let p = sub(end, mul(out, 0.9 * r));
     let t = (0.45 * r).max(1.2).min(0.6 * away);
     let mut o = vec![slab("block", p, out, down, 3.4 * r, 4.2 * r, -1.6 * r, away - 0.5 * t), slab("base", p, out, down, 6.4 * r, 4.2 * r, away - t, away + 0.4)];
     let across = unit(cross(out, down));
-    for s in [-1.0, 1.0] { o.push(Part::rod("screw", FITTING, Frame::at(add(add(p, mul(down, away - t)), mul(across, s * 2.4 * r)), mul(down, -1.0)), 0.5 * r, -0.2 * t, 0.4 * r, 6)); }
+    for s in [-1.0, 1.0] { o.push(Part::rod("screw", SCREW, Frame::at(add(add(p, mul(down, away - t)), mul(across, s * 2.4 * r)), mul(down, -1.0)), 0.5 * r, -0.2 * t, 0.4 * r, 6)); }
     o
 }
 pub fn make(style: Style, r: f64, p: V3, along: V3, surface: V3) -> Vec<Part> {
@@ -52,7 +67,7 @@ pub fn make(style: Style, r: f64, p: V3, along: V3, surface: V3) -> Vec<Part> {
             let across = cross(u, z);
             for s in [-1.0, 1.0] {
                 let c = add(add(p, mul(f.z, away - t)), mul(across, s * 0.38 * bx));
-                o.push(Part::rod("screw", FITTING, Frame::at(c, z), 0.42 * r, -0.2 * t, 0.35 * r, 6));
+                o.push(Part::rod("screw", SCREW, Frame::at(c, z), 0.42 * r, -0.2 * t, 0.35 * r, 6));
             }
             o
         }

@@ -20,10 +20,11 @@ pub fn fix(style: &str, parts: &mut Vec<Part>, flat: bool) -> Result<(), String>
         let dia = size(kind, t, w.min(d));
         let inset = 1.6 * dia;
         if w < 4.0 * dia || d < 4.0 * dia { return Err(format!("it is too small for {style}: {w:.0} x {d:.0} mm, {style} of {dia:.1} mm need at least {:.0} x {:.0}", 4.0 * dia, 4.0 * dia)); }
-        let pitch = match kind { Kind::Rivets => 5.0 * dia, _ => (14.0 * dia).max(50.0) };
+        // a fixing near each corner; more only along an edge longer than the pitch (a hatch, a long skin)
+        let pitch = match kind { Kind::Rivets => 160.0, _ => 260.0 };
         let mut s = vec![];
         let (ax, ay) = (w / 2.0 - inset, d / 2.0 - inset);
-        let along = |len: f64| ((2.0 * len / pitch).floor() as usize).max(1);
+        let along = |half: f64| ((2.0 * half / pitch).floor() as usize).max(1);
         let (nx, ny) = (along(ax), along(ay));
         for i in 0..=nx { let x = -ax + 2.0 * ax * i as f64 / nx as f64; s.push([mid[0] + x, mid[1] - ay]); s.push([mid[0] + x, mid[1] + ay]); }
         for j in 1..ny { let y = -ay + 2.0 * ay * j as f64 / ny as f64; s.push([mid[0] - ax, mid[1] + y]); s.push([mid[0] + ax, mid[1] + y]); }
@@ -60,16 +61,16 @@ pub fn fix(style: &str, parts: &mut Vec<Part>, flat: bool) -> Result<(), String>
             Kind::Screws => {
                 let (hr, cb) = (0.85 * dia, 0.35 * dia);                   // head radius, counterbore depth
                 holes.push(Part::rod("hole", FITTING, f, 1.12 * hr, -cb, 2.0, 32));
-                heads.push(Part::ring(&format!("mount_screw{i}"), FITTING, f, &[(0.3 * hr, -cb - 0.2), (hr, -cb - 0.2), (hr, -cb + 0.6 * dia), (0.88 * hr, -cb + 0.72 * dia), (0.5 * hr, -cb + 0.72 * dia), (0.42 * hr, -cb + 0.35 * dia), (0.3 * hr, -cb + 0.35 * dia)], 24));
+                heads.push(Part::ring(&format!("mount_screw{i}"), SCREW, f, &[(0.3 * hr, -cb - 0.2), (hr, -cb - 0.2), (hr, -cb + 0.6 * dia), (0.88 * hr, -cb + 0.72 * dia), (0.5 * hr, -cb + 0.72 * dia), (0.42 * hr, -cb + 0.35 * dia), (0.3 * hr, -cb + 0.35 * dia)], 24));
             }
             Kind::Rivets => {
-                heads.push(Part::ring(&format!("mount_rivet{i}"), FITTING, f, &[(0.08 * dia, -0.15 * dia), (0.95 * dia, -0.15 * dia), (0.95 * dia, 0.05 * dia), (0.75 * dia, 0.35 * dia), (0.4 * dia, 0.5 * dia), (0.08 * dia, 0.54 * dia)], 20));
+                heads.push(Part::ring(&format!("mount_rivet{i}"), RIVET, f, &[(0.08 * dia, -0.15 * dia), (0.95 * dia, -0.15 * dia), (0.95 * dia, 0.05 * dia), (0.75 * dia, 0.35 * dia), (0.4 * dia, 0.5 * dia), (0.08 * dia, 0.54 * dia)], 20));
             }
             Kind::Bolts => {
                 holes.push(Part::rod("hole", FITTING, f, 1.05 * r, -plate_t - 1.0, 1.0, 20));
-                heads.push(Part::ring(&format!("mount_washer{i}"), FITTING, f, &[(1.05 * r, -0.1), (2.0 * r, -0.1), (2.0 * r, 0.18 * dia), (1.05 * r, 0.18 * dia)], 28));
-                heads.push(Part::ring(&format!("mount_nut{i}"), FITTING, f, &[(r, 0.18 * dia), (1.8 * r, 0.18 * dia), (1.8 * r, 0.95 * dia), (r, 0.95 * dia)], 6));
-                heads.push(Part::ring(&format!("mount_bolt{i}"), FITTING, f, &[(0.05 * r, -plate_t), (r, -plate_t), (r, 1.25 * dia), (0.8 * r, 1.45 * dia), (0.05 * r, 1.45 * dia)], 16));
+                heads.push(Part::ring(&format!("mount_washer{i}"), ZINC, f, &[(1.05 * r, -0.1), (2.0 * r, -0.1), (2.0 * r, 0.18 * dia), (1.05 * r, 0.18 * dia)], 28));
+                heads.push(Part::ring(&format!("mount_nut{i}"), ZINC, f, &[(r, 0.18 * dia), (1.8 * r, 0.18 * dia), (1.8 * r, 0.95 * dia), (r, 0.95 * dia)], 6));
+                heads.push(Part::ring(&format!("mount_bolt{i}"), ZINC, f, &[(0.05 * r, -plate_t), (r, -plate_t), (r, 1.25 * dia), (0.8 * r, 1.45 * dia), (0.05 * r, 1.45 * dia)], 16));
             }
         }
     }

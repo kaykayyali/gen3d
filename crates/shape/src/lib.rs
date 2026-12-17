@@ -29,6 +29,10 @@ impl Material {
 }
 /// Dark steel for every fitting: clamps, flanges, hinges, locks.
 pub const FITTING: Material = Material::new("M_Fitting_Steel", [0.42, 0.43, 0.45], 1.0, 0.4);
+/// Fasteners read apart from what they hold: black-oxide socket screws, bright zinc bolts, nuts and washers, plain aluminium rivets.
+pub const SCREW: Material = Material::new("M_Screw_BlackOxide", [0.035, 0.035, 0.04], 0.85, 0.32);
+pub const ZINC: Material = Material::new("M_Bolt_Zinc", [0.78, 0.79, 0.76], 1.0, 0.22);
+pub const RIVET: Material = Material::new("M_Rivet_Aluminium", [0.86, 0.86, 0.84], 1.0, 0.5);
 
 /// A turn and a move.
 #[derive(Clone, Copy, Debug)]
@@ -401,6 +405,9 @@ pub fn glb(parts: &[Part], ports: &[Port]) -> Vec<u8> {
         let m = *mat_ix.entry(p.material.name).or_insert_with(|| {
             let c = p.material.color;
             let mut v = json!({"name": p.material.name, "pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": p.material.metallic, "roughnessFactor": p.material.roughness}});
+            let tile = json!({"KHR_texture_transform": {"scale": [UV_TILE_MM / WEAR_MM, UV_TILE_MM / WEAR_MM]}});
+            // no surface is one flat colour: a faint wear in colour and a stronger one in roughness, the same tile for every material
+            if p.material.strength == 0.0 { v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": 0, "extensions": tile}); v["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index": 1, "extensions": tile}); }
             if p.material.strength > 0.0 { v["emissiveFactor"] = json!(p.material.emissive); v["extensions"] = json!({"KHR_materials_emissive_strength": {"emissiveStrength": p.material.strength}}); }
             mats.push(v);
             mats.len() - 1
@@ -410,13 +417,65 @@ pub fn glb(parts: &[Part], ports: &[Port]) -> Vec<u8> {
     }
     for q in ports { nodes.push(json!({"name": format!("PORT_{}", q.name), "translation": yup(q.pos, 0.001), "extras": {"dir": yup(q.dir, 1.0), "radius_m": q.radius / 1000.0}})); }
     let all: Vec<usize> = (0..nodes.len()).collect();
-    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d"}, "extensionsUsed": ["KHR_materials_emissive_strength"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
-        "materials": mats, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": bin.len()}]})).unwrap();
+    let mut images = vec![];
+    for img in wear() { let at = bin.len(); let l = img.len(); bin.extend(img); while bin.len() % 4 != 0 { bin.push(0); } views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": l})); images.push(json!({"bufferView": views.len() - 1, "mimeType": "image/png"})); }
+    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d"}, "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_texture_transform"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
+        "materials": mats, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": bin.len()}], "images": images, "samplers": [{"wrapS": 10497, "wrapT": 10497}],
+        "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 0}]})).unwrap();
     while j.len() % 4 != 0 { j.push(b' '); }
     let mut o = Vec::new();
     for x in [0x46546C67u32, 2, (28 + j.len() + bin.len()) as u32, j.len() as u32, 0x4E4F534A] { o.extend(x.to_le_bytes()); }
     o.extend(j);
     for x in [bin.len() as u32, 0x004E4942] { o.extend(x.to_le_bytes()); }
     o.extend(bin);
+    o
+}
+
+/// The wear tile repeats every this many mm of surface.
+const WEAR_MM: f64 = 240.0;
+/// Two tileable 256 x 256 PNGs from one noise: a base colour multiplier (0.86 to 1, grey) and a metallic-roughness map (roughness 0.7 to 1 x
+/// the material's, metallic 1 x). Soft blotches and fine grain, so that paint shows handling and metal shows polish marks.
+fn wear() -> [Vec<u8>; 2] {
+    const N: usize = 256;
+    let hash = |x: i64, y: i64, s: u64| { let mut h = (x as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ (y as u64).wrapping_mul(0xC2B2AE3D27D4EB4F) ^ s.wrapping_mul(0x165667B19E3779F9); h ^= h >> 29; h = h.wrapping_mul(0xBF58476D1CE4E5B9); h ^= h >> 32; (h & 0xFFFF) as f64 / 65535.0 };
+    let noise = |x: f64, y: f64, cells: i64, s: u64| {
+        let (fx, fy) = (x * cells as f64, y * cells as f64);
+        let (ix, iy) = (fx.floor() as i64, fy.floor() as i64);
+        let (tx, ty) = (fx - ix as f64, fy - iy as f64);
+        let (sx, sy) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+        let g = |a: i64, b: i64| hash(a.rem_euclid(cells), b.rem_euclid(cells), s);
+        let top = g(ix, iy) * (1.0 - sx) + g(ix + 1, iy) * sx;
+        let bot = g(ix, iy + 1) * (1.0 - sx) + g(ix + 1, iy + 1) * sx;
+        top * (1.0 - sy) + bot * sy
+    };
+    let mut col = vec![0u8; N * N * 3];
+    let mut mr = vec![0u8; N * N * 3];
+    for y in 0..N { for x in 0..N {
+        let (u, v) = (x as f64 / N as f64, y as f64 / N as f64);
+        let blot = 0.5 * noise(u, v, 4, 1) + 0.3 * noise(u, v, 9, 2) + 0.2 * noise(u, v, 23, 3);
+        let grain = 0.6 * noise(u, v, 64, 4) + 0.4 * noise(u, v, 128, 5);
+        let streak = noise(u * 0.25, v * 4.0, 32, 6);                       // faint polish lines along u
+        let c = (0.86 + 0.14 * (0.75 * blot + 0.25 * grain)).min(1.0);
+        let r = (0.7 + 0.3 * (0.55 * blot + 0.3 * grain + 0.15 * streak)).min(1.0);
+        let i = (y * N + x) * 3;
+        col[i..i + 3].fill((c * 255.0).round() as u8);
+        mr[i] = 0; mr[i + 1] = (r * 255.0).round() as u8; mr[i + 2] = 255;
+    } }
+    [png(N, &col), png(N, &mr)]
+}
+/// An RGB PNG, stored without compression.
+fn png(n: usize, rgb: &[u8]) -> Vec<u8> {
+    fn crc(d: &[u8]) -> u32 { let mut c = 0xFFFF_FFFFu32; for &b in d { c ^= b as u32; for _ in 0..8 { c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }; } } !c }
+    let mut raw = Vec::with_capacity(n * (3 * n + 1));
+    for y in 0..n { raw.push(0); raw.extend(&rgb[y * 3 * n..(y + 1) * 3 * n]); }
+    let mut z = vec![0x78, 0x01];
+    for (k, ch) in raw.chunks(65535).enumerate() { let last = (k + 1) * 65535 >= raw.len(); z.push(last as u8); z.extend((ch.len() as u16).to_le_bytes()); z.extend((!(ch.len() as u16)).to_le_bytes()); z.extend(ch); }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &x in &raw { a = (a + x as u32) % 65521; b = (b + a) % 65521; }
+    z.extend(((b << 16) | a).to_be_bytes());
+    let mut o = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut chunk = |t: &[u8], d: &[u8]| { o.extend((d.len() as u32).to_be_bytes()); let mut c = t.to_vec(); c.extend(d); o.extend(&c); o.extend(crc(&c).to_be_bytes()); };
+    let mut ih = (n as u32).to_be_bytes().to_vec(); ih.extend((n as u32).to_be_bytes()); ih.extend([8, 2, 0, 0, 0]);
+    chunk(b"IHDR", &ih); chunk(b"IDAT", &z); chunk(b"IEND", &[]);
     o
 }
