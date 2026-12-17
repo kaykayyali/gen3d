@@ -435,6 +435,8 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
         let nb = if i == 0 { out.get(1) } else { out.get(i - 1) }.copied().ok_or("a run needs two points")?;
         let w = sub(nb, at);
         let d = sub(w, mul(n, dot(w, n)));
+        // coming from above (a terminal, a socket) it plugs straight in; only a cable that lies along the surface needs the elbow
+        if len(d) < dot(w, n) { out[i] = add(at, mul(n, -0.5)); continue; }
         if len(d) < 3.0 * r { return Err("an end that goes into a surface needs its next point further along that surface".into()); }
         let d = unit(d);
         let h = dot(w, n).clamp(off, off + 60.0);                          // in a recess it stands up to where the cable comes in
