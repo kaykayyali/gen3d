@@ -160,6 +160,17 @@ pub fn frames(p: &[V3]) -> Vec<Frame> {
     out
 }
 
+/// A loop's length stretched to a whole number of wear tiles, so that the texture closes on itself with no seam.
+fn tiles(total: f64) -> f64 { (total / WEAR_MM).round().max(1.0) * WEAR_MM }
+/// U along a closed loop of points: n + 1 values, the last closing the loop, at a whole number of wear tiles.
+fn loop_u(pts: &[V3]) -> Vec<f64> {
+    let n = pts.len();
+    let mut u = vec![0.0; n + 1];
+    for k in 0..n { u[k + 1] = u[k] + len(sub(pts[(k + 1) % n], pts[k])); }
+    let k = if u[n] > 0.0 { tiles(u[n]) / u[n] } else { 1.0 };
+    u.iter().map(|x| x * k).collect()
+}
+
 impl Part {
     fn new(name: &str, material: Material) -> Part { Part { name: name.into(), material, v: vec![], t: vec![], uv: vec![] } }
     fn tri(&mut self, t: [u32; 3], uv: [[f64; 2]; 3]) { self.t.push(t); self.uv.push(uv.map(|c| [c[0] / UV_TILE_MM, c[1] / UV_TILE_MM])); }
@@ -192,7 +203,7 @@ impl Part {
                     p.v.push(fr.p(q * a.cos(), q * a.sin(), 0.0));
                 }
             }
-            let arc = (mean - inner * wall.unwrap_or(0.0)) * TAU / n as f64;
+            let arc = tiles((mean - inner * wall.unwrap_or(0.0)) * TAU) / n as f64;
             for i in 0..m - 1 {
                 for k in 0..n {
                     let (a, b) = (base + (i * n + k) as u32, base + (i * n + (k + 1) % n) as u32);
@@ -237,7 +248,7 @@ impl Part {
         for &(r, h) in outline { for k in 0..n { let a = TAU * k as f64 / n as f64; p.v.push(f.p(r * a.cos(), r * a.sin(), h)); } }
         for i in 0..m {
             let j = (i + 1) % m;
-            let arc = (outline[i].0 + outline[j].0) / 2.0 * TAU / n as f64;
+            let arc = tiles((outline[i].0 + outline[j].0) / 2.0 * TAU) / n as f64;
             for k in 0..n {
                 let k1 = (k + 1) % n;
                 let q = [i * n + k, i * n + k1, j * n + k1, j * n + k].map(|x| x as u32);
@@ -253,29 +264,52 @@ impl Part {
         let mut p = Part::new(name, material);
         let (m, n) = (rings.len(), rings[0].0.len());
         for (o, h) in rings { for q in o { p.v.push([q[0], q[1], *h]); } }
+        // each ring's own length round it, so that a vertex has one U whichever band it is in: no seam between bands
+        let us: Vec<Vec<f64>> = (0..m).map(|i| loop_u(&p.v[i * n..(i + 1) * n])).collect();
         let mut s = 0.0;
         for i in 0..m - 1 {
             let at = |i: usize, k: usize| p.v[i * n + k % n];
             let step = (0..n).map(|k| len(sub(at(i + 1, k), at(i, k)))).sum::<f64>() / n as f64;
-            let mut u = 0.0;
-            let mut quads = vec![];
             for k in 0..n {
-                let du = len(sub(at(i, k + 1), at(i, k))).max(len(sub(at(i + 1, k + 1), at(i + 1, k))));
-                quads.push(([i * n + k, i * n + (k + 1) % n, (i + 1) * n + (k + 1) % n, (i + 1) * n + k].map(|x| x as u32), [[u, s], [u + du, s], [u + du, s + step], [u, s + step]]));
-                u += du;
+                let (a, b) = (&us[i], &us[i + 1]);
+                p.quad([i * n + k, i * n + (k + 1) % n, (i + 1) * n + (k + 1) % n, (i + 1) * n + k].map(|x| x as u32), [[a[k], s], [a[k + 1], s], [b[k + 1], s + step], [b[k], s + step]]);
             }
-            for (q, uv) in quads { p.quad(q, uv); }
             s += step;
         }
+        // the flat ends close in rings drawn in towards the middle, carrying on the sides' layout over the edge:
+        // no seam where a side meets an end, the texture only grows finer towards the middle
+        let side_s = s;
         for (i, last) in [(0, false), (m - 1, true)] {
-            let c = p.v.len() as u32;
             let mid = rings[i].0.iter().fold([0.0, 0.0], |a, q| [a[0] + q[0] / n as f64, a[1] + q[1] / n as f64]);
-            p.v.push([mid[0], mid[1], rings[i].1]);
+            let z = rings[i].1;
+            let mut prev: Vec<u32> = (0..n).map(|k| (i * n + k) as u32).collect();
+            let mut pu = us[i].clone();
+            let mut v = if last { side_s } else { 0.0 };
+            // an end that comes to a point (a turned part closed on its axis) has nothing to draw in
+            let around: f64 = (0..n).map(|k| len(sub(p.v[i * n + (k + 1) % n], p.v[i * n + k]))).sum();
+            let steps = if around < 1.0 { 0 } else { 6 };
+            for step in 1..=steps {
+                let t = step as f64 / (steps as f64 + 1.0);
+                let base = p.v.len() as u32;
+                for q in &rings[i].0 { p.v.push([q[0] + (mid[0] - q[0]) * t, q[1] + (mid[1] - q[1]) * t, z]); }
+                let cur: Vec<u32> = (0..n as u32).map(|k| base + k).collect();
+                let cu = loop_u(&p.v[base as usize..base as usize + n]);
+                let dv = (0..n).map(|k| len(sub(p.v[cur[k] as usize], p.v[prev[k] as usize]))).sum::<f64>() / n as f64;
+                let nv = if last { v + dv } else { v - dv };
+                for k in 0..n {
+                    let k1 = (k + 1) % n;
+                    let (q, uv) = ([prev[k], prev[k1], cur[k1], cur[k]], [[pu[k], v], [pu[k + 1], v], [cu[k + 1], nv], [cu[k], nv]]);
+                    if last { p.quad(q, uv); } else { p.quad([q[1], q[0], q[3], q[2]], [uv[1], uv[0], uv[3], uv[2]]); }
+                }
+                prev = cur; pu = cu; v = nv;
+            }
+            let c = p.v.len() as u32;
+            p.v.push([mid[0], mid[1], z]);
+            let cv = v + if last { 1.0 } else { -1.0 } * (0..n).map(|k| len(sub(p.v[prev[k] as usize], [mid[0], mid[1], z]))).sum::<f64>() / n as f64;
             for k in 0..n {
-                let (a, b) = ((i * n + k) as u32, (i * n + (k + 1) % n) as u32);
-                let t = if last { [a, b, c] } else { [b, a, c] };
-                let uv = t.map(|j| [p.v[j as usize][0], p.v[j as usize][1]]);
-                p.tri(t, uv);
+                let k1 = (k + 1) % n;
+                let cu = (pu[k] + pu[k + 1]) / 2.0;
+                if last { p.tri([prev[k], prev[k1], c], [[pu[k], v], [pu[k + 1], v], [cu, cv]]); } else { p.tri([prev[k1], prev[k], c], [[pu[k + 1], v], [pu[k], v], [cu, cv]]); }
             }
         }
         p.outward()
@@ -286,16 +320,18 @@ impl Part {
         let mut p = Part::new(name, material);
         let (m, n) = (rings.len(), rings[0].0.len());
         for (o, h) in rings { for q in o { p.v.push([q[0], q[1], *h]); } }
+        let us: Vec<Vec<f64>> = (0..m).map(|i| loop_u(&p.v[i * n..(i + 1) * n])).collect();
+        let q = |p: &Part, i: usize, k: usize| p.v[i * n + k % n];
+        let steps: Vec<f64> = (0..m).map(|i| (0..n).map(|k| len(sub(q(&p, (i + 1) % m, k), q(&p, i, k)))).sum::<f64>() / n as f64).collect();
+        let total: f64 = steps.iter().sum();
+        let ks = if total > 0.0 { tiles(total) / total } else { 1.0 };
         let mut s = 0.0;
         for i in 0..m {
             let j = (i + 1) % m;
-            let q = |i: usize, k: usize| p.v[i * n + k % n];
-            let step = (0..n).map(|k| len(sub(q(j, k), q(i, k)))).sum::<f64>() / n as f64;
-            let du: Vec<f64> = (0..n).map(|k| len(sub(q(i, k + 1), q(i, k))).max(len(sub(q(j, k + 1), q(j, k))))).collect();
-            let mut u = 0.0;
+            let step = steps[i] * ks;
+            let (a, b) = (&us[i], &us[j]);
             for k in 0..n {
-                p.quad([i * n + k, i * n + (k + 1) % n, j * n + (k + 1) % n, j * n + k].map(|x| x as u32), [[u, s], [u + du[k], s], [u + du[k], s + step], [u, s + step]]);
-                u += du[k];
+                p.quad([i * n + k, i * n + (k + 1) % n, j * n + (k + 1) % n, j * n + k].map(|x| x as u32), [[a[k], s], [a[k + 1], s], [b[k + 1], s + step], [b[k], s + step]]);
             }
             s += step;
         }

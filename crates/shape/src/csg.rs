@@ -1,14 +1,30 @@
 //! Booleans on closed solids (Manifold, ported to Rust): cut holes and recesses into a part, or join parts into one.
 //! The result is closed by construction; it is checked again with `faults` like every other part.
 use crate::*;
+use std::collections::HashMap;
 use manifold_rust::manifold::Manifold;
 use manifold_rust::types::{Error, MeshGL64};
 
+// The UVs go through the boolean as vertex properties, so that a cut part keeps the texture layout it was made with
+// (no seam where a projection would change axis) and a cut wall takes its cutter's layout.
 fn to_m(p: &Part) -> Result<Manifold, String> {
     let mut g = MeshGL64::default();
-    g.num_prop = 3;
-    g.vert_properties = p.v.iter().flat_map(|v| v.to_vec()).collect();
-    g.tri_verts = p.t.iter().flat_map(|t| t.iter().map(|&i| i as u64)).collect();
+    g.num_prop = 5;
+    let mut split: HashMap<(u32, [u64; 2]), u64> = HashMap::new();
+    let mut first: Vec<Option<u64>> = vec![None; p.v.len()];
+    for (t, uv) in p.t.iter().zip(&p.uv) {
+        for k in 0..3 {
+            let (i, u) = (t[k], uv[k]);
+            let next = (g.vert_properties.len() / 5) as u64;
+            let id = *split.entry((i, u.map(f64::to_bits))).or_insert_with(|| {
+                let v = p.v[i as usize];
+                g.vert_properties.extend([v[0], v[1], v[2], u[0], u[1]]);
+                match first[i as usize] { Some(f) => { g.merge_from_vert.push(next); g.merge_to_vert.push(f); } None => first[i as usize] = Some(next) }
+                next
+            });
+            g.tri_verts.push(id);
+        }
+    }
     let m = Manifold::from_mesh_gl64(&g);
     if m.status() != Error::NoError { return Err(format!("{}: cannot be used in a boolean ({:?})", p.name, m.status())); }
     Ok(m)
@@ -17,10 +33,20 @@ fn back(m: &Manifold, like: &Part) -> Result<Part, String> {
     if m.status() != Error::NoError { return Err(format!("{}: the boolean failed ({:?})", like.name, m.status())); }
     let g = m.get_mesh_gl64(0);
     let n = g.num_prop as usize;
-    let v: Vec<V3> = g.vert_properties.chunks(n).map(|c| [c[0], c[1], c[2]]).collect();
-    let t: Vec<[u32; 3]> = g.tri_verts.chunks(3).map(|c| [c[0] as u32, c[1] as u32, c[2] as u32]).collect();
-    if t.is_empty() { return Err(format!("{}: nothing is left after the cut", like.name)); }
-    let p = Part::from_tris(&like.name, like.material, v, t);
+    if n < 5 { return Err(format!("{}: the boolean lost the texture layout", like.name)); }
+    // one vertex per place, however many layouts meet there: the shading stays smooth across a UV seam
+    let mut to: HashMap<[u64; 3], u32> = HashMap::new();
+    let mut v: Vec<V3> = vec![];
+    let at: Vec<u32> = g.vert_properties.chunks(n).map(|c| *to.entry([c[0], c[1], c[2]].map(f64::to_bits)).or_insert_with(|| { v.push([c[0], c[1], c[2]]); (v.len() - 1) as u32 })).collect();
+    let mut merged: Vec<u32> = at.clone();
+    for (f, t) in g.merge_from_vert.iter().zip(&g.merge_to_vert) { merged[*f as usize] = at[*t as usize]; }
+    let mut p = Part::new(&like.name, like.material);
+    p.v = v;
+    for c in g.tri_verts.chunks(3) {
+        p.t.push([0, 1, 2].map(|k| merged[c[k] as usize]));
+        p.uv.push([0, 1, 2].map(|k| { let o = c[k] as usize * n; [g.vert_properties[o + 3], g.vert_properties[o + 4]] }));
+    }
+    if p.t.is_empty() { return Err(format!("{}: nothing is left after the cut", like.name)); }
     let f = p.faults();
     if f.is_empty() { Ok(p) } else { Err(f.join("; ")) }
 }
