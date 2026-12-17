@@ -59,7 +59,7 @@ level 2 is 3 x 3, level 3 is 5 x 5, level 4 is 7 x 7. Odd counts keep a middle c
 Level 2 is the default and is the 3 x 3 matrix of the request.
 
 The other choice, dyadic points (1, 3, 7 per axis at k/2^L), nests: every coarse point stays a point at every finer
-level. It does not tile the face into cells a child can fill, so this design takes the odd tiling. Open question 1.
+level. It does not tile the face into cells a child can fill, so this design takes the odd tiling (Kay, D-13).
 
 **Reading order.** `row,col` from the top left, seen from outside the face, as in a matrix: `1,1` top left, `1,3` top right,
 `2,2` middle, `3,1` bottom left. On a top face, row 3 is the front edge. On a bottom face, seen from below, row 1 is the
@@ -299,4 +299,4 @@ Steps 1 to 3 can be measured on their own before the router.
 Decided by Kay on 2026-12-17 (D-13, harness3d#13): build this design; top and bottom faces read as in section 4; holes
 and recesses on a mesh boolean core now (section 11, way 2), not outline features first.
 
-Open: levels tile the face (1, 3, 5 cells) or nest (1, 3, 7 points). Built as tiling until decided.
+Levels tile the face (1, 3, 5, 7 cells per side), Kay 2026-12-17: "Tile (1, 3, 5)".
