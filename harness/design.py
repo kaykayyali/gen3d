@@ -35,6 +35,7 @@ def gen3d(*a, stdin=None):
 
 
 MANUAL = "\n".join(json.dumps(gen3d("params", g), ensure_ascii=False) for g in ("case", "plate", "turned", "run", *([] if A.no_library else ["library"]), "scene"))
+HOW_MANY = "8 to 30 items, and use grids" if A.no_library else "with sub-assemblies from the library where they fit and 3 to 25 items in all"
 LIB = "" if A.no_library else """
 - Use the library: where a finished sub-assembly does the job or comes close, place it big enough to be seen and paint it to fit, instead of building it from plates and turned pieces.
   Join them with runs, and add your own plates and turned pieces for the shape of the object and for what the library does not have. Do not use one that has no reason to be there."""
@@ -194,7 +195,7 @@ def work(gi, fault=None):
     if fault:
         txt += (f"\n\nThe group as it is now: {json.dumps(old)}\n\nA critic looked at the whole and said about this group: {fault}\nMend that and keep what is good. Call add_items with ALL items of the group as it should be, changed and unchanged ones.")
     else:
-        txt += (f"\n\nCall add_items with all items of this group; be generous with detail, {"8 to 30 items, and use grids" if A.no_library else "with sub-assemblies from the library where they fit and 3 to 25 items in all"}. Start names with \"{tag}_\". You get {A.replies} replies; each call replaces the group. "
+        txt += (f"\n\nCall add_items with all items of this group; be generous with detail, {HOW_MANY}. Start names with \"{tag}_\". You get {A.replies} replies; each call replaces the group. "
                 + ("After a call you see pictures of it. " if A.look else "") + "When it looks right, answer with one sentence.")
     ms, best, tried, looks, k = base + [{"role": "user", "content": txt}], None, None, 0, 0
     if fault and A.look:
