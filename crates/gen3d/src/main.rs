@@ -1,6 +1,7 @@
 //! gen3d list | params <generator> | make <generator> <spec.json or -> --out part.glb[,part.stl]
 //! Prints one JSON report. Exit 0: made. 1: the spec cannot work, with what would. 2: wrong use.
 mod scene;
+mod slots;
 use serde_json::{json, Value};
 use std::io::Read;
 

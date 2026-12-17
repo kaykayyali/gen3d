@@ -99,6 +99,7 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
     let glow = s.materials.iter().filter(|(_, m)| m.glow.is_some()).map(|(n, _)| n).min().and_then(|n| mats.get(n.as_str()).copied());
     let (mut parts, mut ports, mut places, mut rows) = (Vec::<Part>::new(), vec![], HashMap::<String, Xf>::new(), vec![]);
     let mut sites: HashMap<String, (Site, String)> = HashMap::new();
+    let mut owners: HashMap<String, Vec<([f64; 4], String)>> = HashMap::new();     // who took which part of a site
     let mut runs: Vec<(usize, f64, Vec<V3>, [End; 2])> = vec![];        // for the check that no run goes through something
     let mut owner: Vec<usize> = vec![];                                // which item each part belongs to
     let mut range: HashMap<&str, std::ops::Range<usize>> = HashMap::new();
@@ -123,17 +124,20 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
         let mut spots: Vec<Xf> = vec![];
         if let Some(key) = &it.to {
             if it.gen == "run" { bad.push(format!("{}: a run goes along sites with its points, as in {{\"to\": \"box.front\", \"pos\": [0.2, 0.5]}}", it.name)); continue; }
+            let (key, cell) = match crate::slots::parse(key) { Ok(x) => x, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue } };
+            let key = &key;
             let Some((site, _)) = sites.get_mut(key) else { let h = key.split('.').next().unwrap_or(""); bad.push(if failed.contains(h) { format!("{}: waits for {h}, which was refused", it.name) } else { format!("{}: {}", it.name, no_site(key, &sites, &range)) }); continue };
             let turned = Xf::turn(it.turn);
             let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
             for p in &made.parts { for v in &p.v { let q = turned.p(*v); for i in 0..3 { lo[i] = lo[i].min(q[i]); hi[i] = hi[i].max(q[i]); } } }
             let (hx, hy, mx, my) = ((hi[0] - lo[0]) / 2.0, (hi[1] - lo[1]) / 2.0, (hi[0] + lo[0]) / 2.0, (hi[1] + lo[1]) / 2.0);
             let g = it.grid.unwrap_or([1, 1]);
-            let a = it.area.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            let slot = match &cell { Some(c) => match crate::slots::area(c, site.size, key) { Ok(a) => Some(a), Err(e) => { bad.push(format!("{}: {e}", it.name)); continue } }, None => None };
+            let a = it.area.or(slot).unwrap_or([0.0, 0.0, 1.0, 1.0]);
             if g[0] * g[1] == 0 || g[0] * g[1] > 600 { bad.push(format!("{}: grid must make 1 to 600 copies", it.name)); continue; }
             let mut wrong = None;
             for r in 0..g[1] { for c in 0..g[0] {
-                let q = match it.pos { Some(p) if it.grid.is_none() => p, _ => [a[0] + (a[2] - a[0]) * (c as f64 + 0.5) / g[0] as f64, a[1] + (a[3] - a[1]) * (r as f64 + 0.5) / g[1] as f64] };
+                let q = match it.pos.or(if it.grid.is_none() { slot.map(|a| [(a[0] + a[2]) / 2.0, (a[1] + a[3]) / 2.0]) } else { None }) { Some(p) if it.grid.is_none() => p, _ => [a[0] + (a[2] - a[0]) * (c as f64 + 0.5) / g[0] as f64, a[1] + (a[3] - a[1]) * (r as f64 + 0.5) / g[1] as f64] };
                 let (x, y) = ((q[0] - 0.5) * site.size[0], (q[1] - 0.5) * site.size[1]);
                 if !site.free(x, y, hx, hy) && wrong.is_none() {
                     let why = if 2.0 * hx > site.size[0] || 2.0 * hy > site.size[1] { format!("it is {:.0} x {:.0} mm and the site only {:.0} x {:.0}; make it smaller", 2.0 * hx, 2.0 * hy, site.size[0], site.size[1]) }
@@ -146,6 +150,7 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
                     wrong = Some(why);
                 }
                 site.taken.push([x - hx, y - hy, x + hx, y + hy]);
+                owners.entry(key.clone()).or_default().push(([x - hx, y - hy, x + hx, y + hy], it.name.clone()));
                 spots.push(site.at.after(&Xf::shift([x - mx, y - my, -lo[2] - 0.3])).after(&turned));
             } }
             if let Some(w) = wrong { bad.push(format!("{} on {key}: {w}", it.name)); continue; }
@@ -209,6 +214,10 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
     m.report["contacts"] = json!(pairs);
     m.report["hovering_on_purpose"] = json!(s.items.iter().filter_map(|i| i.hover.as_ref().map(|w| format!("{}: {w}", i.name))).collect::<Vec<_>>());
     m.report["items"] = json!(rows);
+    let mut lines: Vec<String> = sites.values().filter(|(q, _)| q.size[0] >= 30.0 && q.size[1] >= 30.0 && !q.name.split('.').next().unwrap_or("").chars().last().is_some_and(|c| c.is_ascii_digit()))
+        .map(|(q, _)| crate::slots::line(q, owners.get(&q.name).map(|v| v.as_slice()).unwrap_or(&[]))).collect();
+    lines.sort();
+    m.report["slots"] = json!(lines);
     m.report["sites"] = sites.values().map(|(q, _)| (q.name.clone(), json!(q.size.map(f64::round)))).collect::<serde_json::Map<_, _>>().into();
     let n = m.parts.len();
     m.report["parts"] = json!(n);
@@ -256,16 +265,22 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
         let vec = |v: &Value| serde_json::from_value::<V3>(v.clone()).map_err(|_| format!("{v} is not [x, y, z]"));
         let mut here = None;
         let (mut p, e) = if let Some(k) = q.get("to").and_then(Value::as_str) {
+            let (k, cell) = crate::slots::parse(k)?;
+            let k = k.as_str();
             let Some((s, item)) = sites.get(k) else { return Err(no_site(k, sites, range)) };
-            let u: [f64; 2] = serde_json::from_value(q["pos"].clone()).map_err(|_| format!("a point on {k} needs \"pos\": [0 to 1, 0 to 1]"))?;
+            let mid = match &cell { Some(c) => { let a = crate::slots::area(c, s.size, k)?; Some([(a[0] + a[2]) / 2.0, (a[1] + a[3]) / 2.0]) } None => None };
+            let u: [f64; 2] = serde_json::from_value(q["pos"].clone()).ok().or(mid).ok_or_else(|| format!("a point on {k} needs \"pos\": [0 to 1, 0 to 1] or a cell, as in {k}:2,2"))?;
             if u.iter().any(|x| !(-0.001..=1.001).contains(x)) { return Err(format!("pos {u:?} on {k} must lie between 0 and 1")); }
             if !hosts.contains(item) { hosts.push(item.clone()); }
             let o = q.get("off").and_then(Value::as_f64).unwrap_or(off);
             here = Some((s, item, o));
             (s.at.p([(u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1], o]), End::Site)
         } else if let Some(k) = q.get("into").and_then(Value::as_str) { // an end that plugs into a surface
+            let (k, cell) = crate::slots::parse(k)?;
+            let k = k.as_str();
             let Some((s, _)) = sites.get(k) else { return Err(no_site(k, sites, range)) };
-            let u: [f64; 2] = serde_json::from_value(q["pos"].clone()).unwrap_or([0.5, 0.5]);
+            let mid = match &cell { Some(c) => { let a = crate::slots::area(c, s.size, k)?; Some([(a[0] + a[2]) / 2.0, (a[1] + a[3]) / 2.0]) } None => None };
+            let u: [f64; 2] = serde_json::from_value(q["pos"].clone()).ok().or(mid).unwrap_or([0.5, 0.5]);
             (s.at.p([(u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1], -0.5]), End::Into)
         } else if let Some(k) = q.get("port").and_then(Value::as_str) {
             let Some(x) = ports.iter().find(|x| x.name == k) else { return Err(format!("there is no port {k}")) };
@@ -429,7 +444,7 @@ pub fn help() -> Value {
     json!({"name": "scene", "makes": "many generator calls put together so that they hold", "fields": {
         "materials": "{name: {color: '#rrggbb', metallic, roughness} or {glow: '#rrggbb', strength}}",
         "items": "[{name, gen, spec, material, trim, paint: {part: material}, ...one way to place it}]",
-        "place it 1: on a site (best)": "to: '<item>.<site>', pos: [across, up] as shares 0 to 1 of the site, default the middle; grid: [columns, rows] for many copies, with area: [x0, y0, x1, y1] for a part of the site; turn: [x, y, z] degrees. It is laid on that surface, always touches it, and is refused where there is no room. Items make new sites: a plate has top, left, right, upper, lower; a turned piece with a flat top has top; battery has plus and minus, sockets has socket0 and on, core has top",
+        "place it 1: on a site (best)": "to: '<item>.<site>:<row>,<col>' puts it on a cell (3 x 3 per site, row 1 at the top seen from outside; '@3:' for 5 x 5; '1,1-1,3' spans cells), or to: '<item>.<site>' with pos: [across, up] as shares 0 to 1 of the site, default the middle; grid: [columns, rows] for many copies, with area: [x0, y0, x1, y1] for a part of the site; turn: [x, y, z] degrees. It is laid on that surface, always touches it, and is refused where there is no room. Items make new sites: a plate has top, left, right, upper, lower; a turned piece with a flat top has top; battery has plus and minus, sockets has socket0 and on, core has top",
         "place it 2: free": "at: [x, y, z], face: direction its top points to, turn, repeat: {count, step, turn, about}, snap: '<item>' moves it onto that item, on: 'box.lid' as if the lid were closed",
         "points of a run": "each point is {to: '<item>.<site>', pos: [across, up]}: along that surface at a small distance; or {into: '<item>.<site>', pos}: an end that plugs into it; or {on: 'box.lid', at: [x, y, z]}; or [x, y, z]. Where it goes from one surface to the next it is led round the edge by itself. off: distance of its middle from the surface",
         "mount": "for runs: {style: 'clip' | 'block' | 'bracket', every: mm, material}. A run that follows sites is held by itself: a mount on every straight stretch and a screwed block at each end; mount only changes them. Mounts are part of the look: give them a material that stands out from what they sit on. With free points also to: '<item>'",

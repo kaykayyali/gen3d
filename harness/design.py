@@ -49,6 +49,9 @@ HOW TO BUILD WELL
   You need no coordinates for this, it always touches, and you are told when there is no room. Use `at` only when no site will do.
 - Start from a body; a case only when the object has a lid that opens. A body has no hinge or lock, so all of its walls are free.
   Shape it to the object: round corners, a taper, a bulge or a profile. Skids, legs and wheels go on its bottom site; then lift the body with `at` so they stand on the floor.
+- Put things on cells instead of guessing positions: every site is 3 x 3 cells, "to": "body.back:2,2" is its middle, row 1 the top row and column 1 the left
+  seen from outside; on a top face row 1 is the back edge, on a bottom face the front edge. "body.back@3:1,5" uses 5 x 5 cells, "body.back:1,1-1,3" the whole top row.
+  You are shown which cells are free and who has the others. Run points take cells too: {"to": "body.right:1,3"}.
 - On a standing wall pos [0, 0] is the lower left seen from outside, [1, 1] the upper right. Inside the case things stand on box.inside_floor; first put a deck or a base there,
   then build the machine on its top.
 - Runs (neon, pipes, cables) take points on sites; they are led round corners and get their mounts by themselves. A cable plugs into both ends with `into`. Keep runs clear of locks, knobs and each other.
@@ -110,7 +113,9 @@ def look(report, new):
     boxes = {r["name"]: r["box"] for r in report["items"]}
     rows = [f"{n}: {boxes[n][0]} to {boxes[n][1]}" for n in new]
     mine = [f"{k} {v[0]:.0f}x{v[1]:.0f}" for k, v in report["sites"].items() if any(k.startswith(n) for n in new)]
-    return "Made, and everything holds. Where the new items are (lowest corner to highest, mm):\n" + "\n".join(rows) + ("\nNew sites (mm): " + ", ".join(mine[:60]) if mine else "")
+    cells = [l for l in report.get("slots", []) if any(l.startswith(n + ".") for n in new)]
+    return ("Made, and everything holds. Where the new items are (lowest corner to highest, mm):\n" + "\n".join(rows) + ("\nNew sites (mm): " + ", ".join(mine[:60]) if mine else "")
+            + ("\nTheir cells:\n" + "\n".join(cells[:30]) if cells else ""))
 
 
 PLAN = {"type": "function", "function": {"name": "save_plan", "description": "Save the design.", "parameters": {"type": "object", "required": ["idea", "materials", "first", "groups"], "properties": {
@@ -193,7 +198,8 @@ def work(gi, fault=None):
            (f"\nBeing made by someone else right now or later, so leave room: " + "; ".join(f"{x['name']}: {x['what'][:260]}" for x in plan["groups"][gi + 1:gi + A.workers]) if A.workers > 1 and not fault else "") +
            f"\nMaterials you can use: {json.dumps(plan['materials'])}\nThe main item \"{first['name']}\" ({first['gen']}): {json.dumps(first['spec'])}; measured: {json.dumps(facts)}\nAlready there (name: lowest to highest corner, mm):\n" +
            "\n".join(f"{r['name']}: {r['box'][0]} to {r['box'][1]}" for r in have["items"]) +
-           "\nSites you can build on (width x height, mm): " + ", ".join(f"{k} {v[0]:.0f}x{v[1]:.0f}" for k, v in sorted(have["sites"].items()) if (v[0] * v[1] > 300 and not re.search(r"[0-9]+\.", k)) or re.search(r"\.(plus|minus|socket\d+)$", k)))
+           "\nSites you can build on (width x height, mm): " + ", ".join(f"{k} {v[0]:.0f}x{v[1]:.0f}" for k, v in sorted(have["sites"].items()) if (v[0] * v[1] > 300 and not re.search(r"[0-9]+\.", k)) or re.search(r"\.(plus|minus|socket\d+)$", k))
+           + "\nCells of the bigger sites, free and taken:\n" + "\n".join(have.get("slots", [])[:60]))
     if fault:
         txt += (f"\n\nThe group as it is now: {json.dumps(old)}\n\nA critic looked at the whole and said about this group: {fault}\nMend that and keep what is good. Call add_items with ALL items of the group as it should be, changed and unchanged ones.")
     else:
