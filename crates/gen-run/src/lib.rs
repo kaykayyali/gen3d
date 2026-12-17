@@ -30,6 +30,10 @@ pub struct Spec {
     /// Radius of a pipe's bends, mm.
     #[serde(default)]
     pub bend_radius: Option<f64>,
+    /// The tightest bend allowed, mm, when it must be wider than the kind needs (a bundle's lead, so that the
+    /// cables on the inside of its bends still bend gently enough).
+    #[serde(default)]
+    pub min_bend: Option<f64>,
     /// Wall thickness of a pipe or hose, mm.
     #[serde(default)]
     pub wall: Option<f64>,
@@ -188,6 +192,7 @@ fn tightest(p: &[V3]) -> (f64, usize) {
 
 pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     let pre = preset(s.kind);
+    let mb = (pre.min_bend * s.radius).max(s.min_bend.unwrap_or(0.0));
     let r = s.radius;
     let mut bad = vec![];
     if !(0.2..=1000.0).contains(&r) { bad.push(format!("radius {r} is outside 0.2 to 1000 mm")); }
@@ -224,7 +229,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     let mut warn: Vec<String> = vec![];
     let (path, hold_ix, sag) = if pre.rigid {
         let b = s.bend_radius.unwrap_or(3.0 * r);
-        if b < pre.min_bend * r { return Err(vec![format!("bend_radius {b} is too tight; use at least {:.1} (1.5 x radius)", pre.min_bend * r)]); }
+        if b < mb { return Err(vec![format!("bend_radius {b} is too tight; use at least {:.1} (1.5 x radius)", mb)]); }
         (bent(&s.points, b).map_err(|e| vec![e])?, vec![], vec![0.0; spans])
     } else {
         let step = (r * 0.7).max(0.15);
@@ -242,7 +247,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
                 let e = add(u, v);
                 let e = if len(e) > 0.25 { unit(e) } else { let h = cross(u, [0.0, 0.0, 1.0]); if len(h) > 0.2 { unit(h) } else { side(u) } };
                 let room = len(sub(s.points[k], s.points[k - 1])).min(len(sub(s.points[k + 1], s.points[k])));
-                rest[k] = mul(e, (1.3 * pre.min_bend * r).max(1.6 * start).min(0.22 * room));
+                rest[k] = mul(e, (1.3 * mb).max(1.6 * start).min(0.22 * room));
             }
         }
         let (mut p, mut hold, mut sag) = (vec![s.points[0]], vec![0.0], vec![]);
@@ -258,20 +263,20 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
         // stiffer until no bend is tighter than this kind allows
         let mut reach = start;
         let (mut q, mut ix) = stiffen(&p, &hold, reach, step);
-        for _ in 0..12 { if tightest(&q).0 >= pre.min_bend * r || reach >= shortest / 2.0 { break; } reach = (reach * 1.25).min(shortest / 2.0); (q, ix) = stiffen(&p, &hold, reach, step); }
+        for _ in 0..12 { if tightest(&q).0 >= mb || reach >= shortest / 2.0 { break; } reach = (reach * 1.25).min(shortest / 2.0); (q, ix) = stiffen(&p, &hold, reach, step); }
         (q, ix, sag)
     };
     let total = *arc(&path).last().unwrap();
     let (tight, where_) = tightest(&path);
-    if tight < pre.min_bend * r * 0.98 {
+    if tight < mb * 0.98 {
         return Err(vec![format!("it would bend to a radius of {tight:.1} mm near {:?}, but a {} of radius {r} needs {:.1}; use less slack, a smaller radius, or move the points further apart",
-            path[where_].map(|x| x.round()), serde_json::to_value(s.kind).unwrap().as_str().unwrap(), pre.min_bend * r)]);
+            path[where_].map(|x| x.round()), serde_json::to_value(s.kind).unwrap().as_str().unwrap(), mb)]);
     }
     // does it run into itself?
     let sa = arc(&path);
     let m = ((total / r).ceil() as usize).clamp(2, 3000);
     let dots: Vec<V3> = (0..=m).map(|i| at(&path, &sa, total * i as f64 / m as f64)).collect();
-    let gap = (std::f64::consts::PI * pre.min_bend * r).max(4.0 * r);
+    let gap = (std::f64::consts::PI * mb).max(4.0 * r);
     for i in 0..dots.len() { for j in i + 1..dots.len() { if (j - i) as f64 * total / m as f64 > gap && len(sub(dots[i], dots[j])) < 1.9 * r {
         return Err(vec![format!("it runs into itself near {:?}; move the points apart or use less slack", dots[i].map(|x| x.round()))]);
     } } }

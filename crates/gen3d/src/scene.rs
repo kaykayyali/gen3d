@@ -5,14 +5,14 @@ use shape::touch::{apart, touch, TOUCH_MM};
 use shape::*;
 use std::collections::HashMap;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Scene { #[serde(default)] pub materials: HashMap<String, Mat>, pub items: Vec<Item>, /** false only reports loose parts instead of refusing */ #[serde(default = "yes")] pub strict: bool }
 fn yes() -> bool { true }
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Mat { #[serde(default)] pub color: Option<String>, #[serde(default)] pub metallic: f64, #[serde(default)] pub roughness: Option<f64>, #[serde(default)] pub glow: Option<String>, #[serde(default)] pub strength: Option<f64> }
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Item {
     pub name: String,
@@ -68,11 +68,11 @@ pub struct Item {
     #[serde(default)]
     pub fix: Option<String>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Mount { #[serde(default)] pub to: Option<String>, /** default: bracket for a pipe or neon tube, clip for anything that bends */ #[serde(default)] pub style: Option<gen_mount::Style>, /** mm between clips */ #[serde(default = "every")] pub every: f64, #[serde(default)] pub material: Option<String> }
 fn every() -> f64 { 240.0 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Repeat { pub count: usize, #[serde(default)] pub step: V3, /** Degrees about the upright line through `about` per copy. */ #[serde(default)] pub turn: f64, #[serde(default)] pub about: V3 }
 
@@ -92,7 +92,44 @@ pub fn call(gen: &str, spec: &Value) -> Result<Made, Vec<String>> {
         _ => Err(vec![format!("there is no generator {gen}; there are run, plate, turned, case, body, lamp, cut, {}", gen_kit::names().join(", "))]),
     }
 }
+/// A bundle is several cables laid as one: each becomes a run of its own, and the scene keeps them side by side
+/// at a fixed pitch for as long as they go the same way, holds them with shared clips, and lets each break out
+/// to its own end. name -> (bundle, place in it, how many, gap between cables in mm)
+fn bundles(s: &Scene) -> Result<(Scene, HashMap<String, (String, usize, usize, f64)>), Vec<String>> {
+    let mut out = s.clone();
+    out.items.clear();
+    let mut of = HashMap::new();
+    let mut bad = vec![];
+    for it in &s.items {
+        if it.gen != "bundle" { out.items.push(it.clone()); continue; }
+        let Some(cables) = it.spec["cables"].as_array() else { bad.push(format!("{}: a bundle needs cables: [{{\"name\": ..., \"points\": [...]}}, ...]", it.name)); continue };
+        if !(2..=6).contains(&cables.len()) { bad.push(format!("{}: a bundle holds 2 to 6 cables", it.name)); continue; }
+        let gap = it.spec["gap"].as_f64().unwrap_or(1.0);
+        if !(0.0..=20.0).contains(&gap) { bad.push(format!("{}: gap is 0 to 20 mm", it.name)); continue; }
+        let mut common = it.spec.clone();
+        if let Some(o) = common.as_object_mut() { o.remove("cables"); o.remove("gap"); o.entry("kind").or_insert(json!("cable")); }
+        for (j, c) in cables.iter().enumerate() {
+            let Some(name) = c["name"].as_str() else { bad.push(format!("{}: cable {j} needs a name", it.name)); continue };
+            let mut spec = common.clone();
+            spec["points"] = c["points"].clone();
+            // the lead bends wide enough for every cable on the inside of its bends
+            let r = common["radius"].as_f64().unwrap_or(1.0);
+            if j == 0 { spec["min_bend"] = json!(4.0 * r + (cables.len() as f64 - 1.0) * (2.0 * r + gap)); }
+            let mut x = it.clone();
+            x.name = name.to_string();
+            x.gen = "run".into();
+            x.spec = spec;
+            if let Some(m) = c["material"].as_str() { x.material = Some(m.to_string()); }
+            of.insert(x.name.clone(), (it.name.clone(), j, cables.len(), gap));
+            out.items.push(x);
+        }
+    }
+    if bad.is_empty() { Ok((out, of)) } else { Err(bad) }
+}
+
 pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
+    let (s, bundle) = bundles(s)?;
+    let s = &s;
     let mut bad = vec![];
     let mut mats: HashMap<&str, Material> = HashMap::new();
     for (n, m) in &s.materials {
@@ -122,6 +159,9 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
         let base = match &it.on { None => Xf::ID, Some(p) => match places.get(p) { Some(f) => *f, None => { bad.push(format!("{}: there is no place {p} yet", it.name)); continue; } } };
         // a point may be given on a place or on a site, so that a run needs no coordinates
         let mut spec = it.spec.clone();
+        // the space between this cable and one it runs beside
+        let gap = bundle.get(&it.name).map(|b| b.3).or(spec["gap"].as_f64()).unwrap_or(3.0);
+        if let Some(o) = spec.as_object_mut() { o.remove("gap"); }
         let mut hosts: Vec<String> = vec![];
         let mut ends = [End::Free; 2];
         let mut glands: Vec<(V3, V3, V3, f64)> = vec![];
@@ -132,9 +172,45 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
             if let (Some(pts), false) = (spec["points"].as_array().map(|a| a.iter().filter_map(|v| serde_json::from_value::<V3>(v.clone()).ok()).collect::<Vec<V3>>()), host.is_empty()) {
                 let r = spec["radius"].as_f64().unwrap_or(1.0);
                 let mut pts = pts;
+                let mine = bundle.get(&it.name).cloned();
+                let group = |no: usize| bundle.get(&s.items[no].name).map(|b| b.0.clone());
+                // a cable of a bundle: where it goes the way the first one goes, it is laid at its pitch beside it, point for point
+                if let Some((g, j, _, gap)) = mine.clone().filter(|b| b.1 > 0) {
+                    if let Some((_, ra, lead, _)) = runs.iter().find(|x| bundle.get(&s.items[x.0].name).is_some_and(|b| b.0 == g && b.1 == 0)) {
+                        let normal = |q: V3| { let (c, n) = host.iter().map(|h| h.nearest(q)).min_by(|a, b| len(sub(a.0, q)).total_cmp(&len(sub(b.0, q)))).unwrap(); if dot(n, sub(q, c)) < 0.0 { mul(n, -1.0) } else { n } };
+                        // the lead's side, carried along it so that it never flips
+                        let mut side: Vec<V3> = vec![];
+                        for i in 0..lead.len() { let t = unit(sub(lead[(i + 1).min(lead.len() - 1)], lead[i.saturating_sub(1)])); let mut sd = unit(cross(t, normal(lead[i]))); if let Some(l) = side.last() { if dot(sd, *l) < 0.0 { sd = mul(sd, -1.0); } } side.push(sd); }
+                        let arc: Vec<f64> = std::iter::once(0.0).chain(lead.windows(2).scan(0.0, |a, w| { *a += len(sub(w[1], w[0])); Some(*a) })).collect();
+                        let proj = |q: V3| (0..lead.len() - 1).map(|i| { let d = sub(lead[i + 1], lead[i]); let k = (dot(sub(q, lead[i]), d) / dot(d, d).max(1e-9)).clamp(0.0, 1.0); (len(sub(q, add(lead[i], mul(d, k)))), arc[i] + k * len(d)) }).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+                        let pitch = ra + r + gap;
+                        let reach = (j as f64 + 1.5) * pitch + 10.0;
+                        let n = pts.len();
+                        let hits: Vec<usize> = (1..n.saturating_sub(2)).filter(|&i| proj(pts[i]).0 < reach).collect();
+                        if let (Some(&a), Some(&b)) = (hits.first(), hits.last()) {
+                            // it joins and leaves the bundle at an easy slant, not with a step sideways
+                            let ease = 4.0 * pitch + 4.0 * r;
+                            let (sa, sb) = (proj(pts[a]).1, proj(pts[b]).1);
+                            let (sa, sb) = if sb - sa > 3.0 * ease { (sa, sb - ease) } else { (sa, sb) };
+                            let at = |sv: f64| { let i = arc.partition_point(|&x| x < sv).clamp(1, lead.len() - 1); let k = ((sv - arc[i - 1]) / (arc[i] - arc[i - 1]).max(1e-9)).clamp(0.0, 1.0); (lerp(lead[i - 1], lead[i], k), unit(lerp(side[i - 1], side[i], k))) };
+                            // which side: the one it breaks out to, so that it never crosses the others; then the side it came from
+                            let (qb, sdb) = at(sb);
+                            let out_side = if b + 1 < n { dot(sub(pts[b + 1], qb), sdb) } else { 0.0 };
+                            let (qa, sda) = at(sa);
+                            let in_side = if a > 0 { dot(sub(pts[a - 1], qa), sda) } else { 0.0 };
+                            let sg = if out_side.abs() > pitch { out_side.signum() } else if in_side.abs() > 0.5 { in_side.signum() } else { 1.0 };
+                            let same = runs.iter().filter(|x| group(x.0).as_deref() == Some(g.as_str()) && bundle[&s.items[x.0].name].1 > 0).count();
+                            let off = sg * (same as f64 + 1.0).min(j as f64) * pitch;
+                            let step = (6.0 * r).max(20.0);
+                            let k = (((sb - sa) / step).floor() as usize).max(1);
+                            let laid: Vec<V3> = (0..=k).map(|q| { let (c, sd) = at(sa + (sb - sa) * q as f64 / k as f64); add(c, mul(sd, off)) }).collect();
+                            pts = pts[..a].iter().copied().chain(laid).chain(pts[b + 1..].iter().copied()).collect();
+                        }
+                    }
+                }
                 let n = pts.len();
                 // each earlier run's side, carried along it so that it never flips at a corner: the lane keeps one side all the way
-                let sided: Vec<(f64, Vec<(V3, V3, V3)>)> = runs.iter().map(|(_, ra, path, _)| {
+                let sided: Vec<(f64, Vec<(V3, V3, V3)>)> = runs.iter().filter(|x| mine.is_none() || group(x.0) != mine.as_ref().map(|b| b.0.clone())).map(|(_, ra, path, _)| {
                     let mut out: Vec<(V3, V3, V3)> = vec![];
                     let mut last: Option<V3> = None;
                     for w in path.windows(2) {
@@ -150,7 +226,7 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
                 }).collect();
                 let near = |p: V3, a: &[(V3, V3, V3)]| -> Option<(V3, V3, V3)> { a.windows(2).map(|w| { let d = sub(w[1].0, w[0].0); let k = (dot(sub(p, w[0].0), d) / dot(d, d).max(1e-9)).clamp(0.0, 1.0); (add(w[0].0, mul(d, k)), w[0].1, w[0].2) }).min_by(|x, y| len(sub(x.0, p)).total_cmp(&len(sub(y.0, p)))) };
                 for (ra, a) in &sided {
-                    let need = ra + r + 3.0;                                      // a finger's gap between them, so that each has its own clip
+                    let need = ra + r + gap;
                     // which side: the side it breaks out to where they part, so that it never has to cross the other on the way out;
                     // where they part with no side to it, the side it was on when it came near
                     let hits: Vec<usize> = (2..n.saturating_sub(2)).filter(|&i| near(pts[i], a).map_or(false, |(q, _, _)| len(sub(pts[i], q)) < need)).collect();
@@ -332,7 +408,19 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
                 let mut host: Vec<&Part> = vec![];
                 for t in &to { match range.get(t.as_str()) { Some(r) => host.extend(&parts[r.clone()]), None => bad.push(format!("{}: mount names {t}, which is not there yet", it.name)) } }
                 if host.is_empty() { bad.push(format!("{}: mount needs \"to\": the item that holds it", it.name)); continue; }
-                match clips(&m, it, &host, mt.every, mt.style, ends) { Ok(c) => { let x = mt.material.as_ref().or(it.trim.as_ref()).and_then(|n| mats.get(n.as_str()).copied()); m.parts.extend(c.into_iter().map(|mut p| { if let (Some(x), false) = (x, p.name == "screw") { p.material = x; } p })); } Err(e) => bad.push(format!("{}: {e}", it.name)) }
+                // a bundle is clipped once all its cables are laid: by its last cable, for all of them
+                let mine = bundle.get(&it.name).cloned();
+                let members: Vec<(Vec<V3>, usize, [End; 2])> = match &mine {
+                    None => vec![(m.path.clone(), no, ends)],
+                    Some((_, j, count, _)) if j + 1 < *count => vec![],
+                    Some((g, _, _, _)) => runs.iter().filter(|x| bundle.get(&s.items[x.0].name).is_some_and(|b| &b.0 == g)).map(|x| (x.2.clone(), x.0, x.3)).chain([(m.path.clone(), no, ends)]).collect(),
+                };
+                let all: Vec<Vec<V3>> = members.iter().map(|x| x.0.clone()).collect();
+                let got: Result<Vec<Part>, String> = members.iter().enumerate().map(|(i, (path, who, e))| {
+                    let others: Vec<Vec<V3>> = if mine.is_some() { all.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, p)| p.clone()).collect() } else { vec![] };
+                    clips(path, &s.items[*who], &host, mt.every, mt.style, *e, &others, i == 0).map(|c| c.into_iter().map(|mut p| { p.name = format!("{}{}", if i == 0 { String::new() } else { format!("c{i}") }, p.name); p }).collect::<Vec<_>>())
+                }).collect::<Result<Vec<_>, _>>().map(|v| v.concat());
+                match got { Ok(c) => { let x = mt.material.as_ref().or(it.trim.as_ref()).and_then(|n| mats.get(n.as_str()).copied()); m.parts.extend(c.into_iter().map(|mut p| { if let (Some(x), false) = (x, p.name == "screw") { p.material = x; } p })); } Err(e) => bad.push(format!("{}: {e}", it.name)) }
             }
             for (at, n, d, o) in &glands { for (i, mut g) in gen_mount::elbow(spec["radius"].as_f64().unwrap_or(1.0), f.p(*at), f.dir(*n), f.dir(*d), *o).into_iter().enumerate() { g.name = format!("mount_gland_{}{i}", g.name); m.parts.push(g); } }
             if it.gen == "run" { runs.push((no, spec["radius"].as_f64().unwrap_or(1.0), m.path.clone(), ends)); }
@@ -580,11 +668,12 @@ fn goes_through(s: &Scene, parts: &[Part], owner: &[usize], runs: &[(usize, f64,
 }
 
 /// Clips along a run: a ring round the tube, a post to the nearest surface of the host, and a foot on it.
-fn clips(m: &Made, it: &Item, host: &[&Part], every: f64, style: Option<gen_mount::Style>, ends: [End; 2]) -> Result<Vec<Part>, String> {
+/// Clips along a run. `others` are the other cables of its bundle: where they lie beside it, the lead holds them all
+/// in one clip, and the others hold nothing there.
+fn clips(mid: &[V3], it: &Item, host: &[&Part], every: f64, style: Option<gen_mount::Style>, ends: [End; 2], others: &[Vec<V3>], lead: bool) -> Result<Vec<Part>, String> {
     if it.gen != "run" { return Err("mount is for a run; use snap for other items".into()); }
     if !(5.0..=1e5).contains(&every) { return Err("mount every must be at least 5 mm".into()); }
     let r = it.spec["radius"].as_f64().unwrap_or(1.0);
-    let mid = &m.path;                                                  // the run's own middle line: nothing is guessed from the mesh
     let stiff = matches!(it.spec["kind"].as_str(), Some("pipe" | "neon"));
     let style = style.unwrap_or(if stiff { gen_mount::Style::Bracket } else { gen_mount::Style::Clip });
     let touching = |p: V3| host.iter().map(|h| h.nearest(p).0).min_by(|a, b| len(sub(*a, p)).total_cmp(&len(sub(*b, p)))).unwrap();
@@ -629,7 +718,17 @@ fn clips(m: &Made, it: &Item, host: &[&Part], every: f64, style: Option<gen_moun
         [mul(dir, 2.5 * r), mul(dir, -2.5 * r), mul(side, 2.5 * r), mul(side, -2.5 * r)].iter().all(|o| { let (c2, n2) = near_n(add(p, *o)); dot(n2, n).abs() > 0.99 && dot(sub(c2, c), n).abs() < 1.0 })
     };
     let spots: Vec<(V3, V3)> = spots.into_iter().filter_map(|(p, dir)| (0..=12).flat_map(|m| [m as f64, -(m as f64)]).map(|m| add(p, mul(dir, m * r))).find(|q| flat(*q, dir)).map(|q| (q, dir))).collect();
+    let reach = (others.len() as f64 + 1.0) * 3.0 * r + 12.0;
+    let beside = |p: V3| -> Vec<V3> { others.iter().filter_map(|o| o.iter().copied().min_by(|a, b| len(sub(*a, p)).total_cmp(&len(sub(*b, p))))).filter(|q| len(sub(*q, p)) < reach).collect() };
     for (k, (p, dir)) in spots.into_iter().enumerate() {
+        let near = beside(p);
+        if !near.is_empty() && !lead { continue; }
+        // one clip round the whole bundle: centred between the cables, as wide as they lie
+        let (p, r) = if near.is_empty() { (p, r) } else {
+            let c = mul(near.iter().fold(p, |a, q| add(a, *q)), 1.0 / (near.len() as f64 + 1.0));
+            let far = near.iter().chain([&p]).map(|q| len(sub(*q, c))).fold(0.0, f64::max);
+            (c, far + r)
+        };
         let (q, _) = (touching(p), ());
         let away = len(sub(q, p));
         if away < 0.9 * r { return Err(format!("it runs through the surface of its host near {:?} (surface at {:?}); keep its middle at least {:.1} mm away", p.map(f64::round), q.map(f64::round), r + 2.0)); }
