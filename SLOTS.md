@@ -7,7 +7,7 @@ last-reviewed: 2026-12-17
 
 # Slots, joins and detail for generators
 
-Status: proposal, not built. Kay's idea (2026-12-17, harness3d#11): every generated item offers snap points at fixed
+Status: approved by Kay 2026-12-17 (D-13, harness3d#13); being built. Kay's idea (2026-12-17, harness3d#11): every generated item offers snap points at fixed
 fractions of each face, in levels and in a row/column matrix, checked against the item's bounds. A designer then says
 "a plate on the back, a lamp on the plate, a wire from the lamp to cell 2,2 of the back plate that does not cross the
 hull" and never types a coordinate.
@@ -210,7 +210,7 @@ into a finished solid. Two ways:
    difference and union on any solid, so a recess or a hole can go into anything. It is a new dependency, needs Kay's OK,
    and its Rust bindings are not checked yet.
 
-Proposal: 1 now; 2 only if insets into bodies prove to matter after the before/after runs. Open question 4.
+Decided: 2, now (D-13). Candidate: `manifold-rust`, a pure-Rust port of Manifold (Apache-2.0), to be proven on Windows first.
 
 ## 12. Mounts that reach: struts and brackets
 
@@ -294,10 +294,9 @@ One build each is a first look, as before; a claim of better needs the repeated 
 
 Steps 1 to 3 can be measured on their own before the router.
 
-## 17. Open questions for Kay
+## 17. Decided and open
 
-1. Levels: odd tiling (1, 3, 5, 7 cells per axis; cells a child can fill) or dyadic nesting (1, 3, 7 points; a coarse
-   point stays valid at every level)? This design takes the odd tiling.
-2. Top and bottom faces: row 1 at the back edge (top) and at the front edge (bottom), as above?
-3. Should `pos` fractions stay for the model at all, or only addresses?
-4. Holes and recesses into lofted bodies: wait for evidence (outline features only), or take a mesh boolean library now?
+Decided by Kay on 2026-12-17 (D-13, harness3d#13): build this design; top and bottom faces read as in section 4; holes
+and recesses on a mesh boolean core now (section 11, way 2), not outline features first.
+
+Open: levels tile the face (1, 3, 5 cells) or nest (1, 3, 7 points). Built as tiling until decided.
