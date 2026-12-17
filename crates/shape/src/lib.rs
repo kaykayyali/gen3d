@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 pub mod touch;
+pub mod csg;
 pub type V3 = [f64; 3];
 /// One UV unit is this many millimetres on the surface, on every part (NAGER's panel tile is 150 cm).
 pub const UV_TILE_MM: f64 = 1500.0;
@@ -295,6 +296,21 @@ impl Part {
             s += step;
         }
         p.outward()
+    }
+
+    /// A solid from bare triangles, such as the result of a boolean. UVs are laid by box mapping: each triangle is
+    /// projected along the axis its face points most along, at the one real scale.
+    pub fn from_tris(name: &str, material: Material, v: Vec<V3>, t: Vec<[u32; 3]>) -> Part {
+        let mut p = Part::new(name, material);
+        p.v = v;
+        for tri in t {
+            let [a, b, c] = tri.map(|i| p.v[i as usize]);
+            let n = cross(sub(b, a), sub(c, a));
+            let k = (0..3).max_by(|&i, &j| n[i].abs().total_cmp(&n[j].abs())).unwrap();
+            let (u, w) = ((k + 1) % 3, (k + 2) % 3);
+            p.tri(tri, [a, b, c].map(|q| [q[u], q[w]]));
+        }
+        p
     }
 
     /// A solid disc or rod: radius r from height h0 to h1 on the frame's z axis.

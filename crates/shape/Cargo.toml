@@ -7,3 +7,4 @@ description = "Solid parts shared by every generator: sweep, revolve, disc, UVs,
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+manifold-rust = "=0.19.8"
