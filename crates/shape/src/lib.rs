@@ -20,7 +20,72 @@ pub fn lerp(a: V3, b: V3, t: f64) -> V3 { add(mul(a, 1.0 - t), mul(b, t)) }
 pub fn side(t: V3) -> V3 { unit(cross(t, if t[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] })) }
 
 #[derive(Clone, Copy, Debug, Serialize)]
-pub struct Material { pub name: &'static str, pub color: [f64; 3], pub metallic: f64, pub roughness: f64 }
+pub struct Material { pub name: &'static str, pub color: [f64; 3], pub metallic: f64, pub roughness: f64, pub emissive: [f64; 3], pub strength: f64 }
+impl Material {
+    pub const fn new(name: &'static str, color: [f64; 3], metallic: f64, roughness: f64) -> Material { Material { name, color, metallic, roughness, emissive: [0.0; 3], strength: 0.0 } }
+    pub const fn glow(name: &'static str, color: [f64; 3], strength: f64) -> Material { Material { name, color: [0.02, 0.02, 0.02], metallic: 0.0, roughness: 0.3, emissive: color, strength } }
+}
+/// Dark steel for every fitting: clamps, flanges, hinges, locks.
+pub const FITTING: Material = Material::new("M_Fitting_DarkSteel", [0.16, 0.17, 0.18], 1.0, 0.45);
+
+/// A turn and a move.
+#[derive(Clone, Copy, Debug)]
+pub struct Xf { pub x: V3, pub y: V3, pub z: V3, pub t: V3 }
+impl Xf {
+    pub const ID: Xf = Xf { x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0], z: [0.0, 0.0, 1.0], t: [0.0; 3] };
+    pub fn dir(&self, v: V3) -> V3 { add(mul(self.x, v[0]), add(mul(self.y, v[1]), mul(self.z, v[2]))) }
+    pub fn p(&self, v: V3) -> V3 { add(self.t, self.dir(v)) }
+    /// First `o`, then self.
+    pub fn after(&self, o: &Xf) -> Xf { Xf { x: self.dir(o.x), y: self.dir(o.y), z: self.dir(o.z), t: self.p(o.t) } }
+    pub fn shift(t: V3) -> Xf { Xf { t, ..Xf::ID } }
+    /// Turn about x, then y, then z, in degrees.
+    pub fn turn(d: V3) -> Xf {
+        let [(sx, cx), (sy, cy), (sz, cz)] = d.map(|a| a.to_radians().sin_cos());
+        let rx = Xf { x: [1.0, 0.0, 0.0], y: [0.0, cx, sx], z: [0.0, -sx, cx], t: [0.0; 3] };
+        let ry = Xf { x: [cy, 0.0, -sy], y: [0.0, 1.0, 0.0], z: [sy, 0.0, cy], t: [0.0; 3] };
+        let rz = Xf { x: [cz, sz, 0.0], y: [-sz, cz, 0.0], z: [0.0, 0.0, 1.0], t: [0.0; 3] };
+        rz.after(&ry.after(&rx))
+    }
+    /// Lays a thing made on the floor (its z up) against a wall facing `n`; on a wall its y points up.
+    pub fn face(n: V3) -> Xf {
+        let z = unit(n);
+        let y = if z[2].abs() > 0.99 { [0.0, z[2].signum(), 0.0] } else { unit(sub([0.0, 0.0, 1.0], mul(z, z[2]))) };
+        Xf { x: cross(y, z), y, z, t: [0.0; 3] }
+    }
+}
+
+/// What every generator returns. `frames` are named places other parts can be put on, such as an open lid.
+pub struct Made { pub parts: Vec<Part>, pub ports: Vec<Port>, pub frames: Vec<(String, Xf)>, pub report: Value }
+impl Made {
+    pub fn apply(&mut self, f: &Xf) {
+        for p in &mut self.parts { for v in &mut p.v { *v = f.p(*v); } }
+        for q in &mut self.ports { q.pos = f.p(q.pos); q.dir = f.dir(q.dir); }
+        for g in &mut self.frames { g.1 = f.after(&g.1); }
+    }
+}
+pub fn bounds(parts: &[Part]) -> (V3, V3) {
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for p in parts { let (a, b) = p.bounds(); for i in 0..3 { lo[i] = lo[i].min(a[i]); hi[i] = hi[i].max(b[i]); } }
+    (lo, hi)
+}
+/// The checks every generator ends with.
+pub fn finish(parts: Vec<Part>, ports: Vec<Port>, frames: Vec<(String, Xf)>) -> Result<Made, Vec<String>> {
+    let faults: Vec<String> = parts.iter().flat_map(|p| p.faults()).map(|x| format!("generator fault, please report: {x}")).collect();
+    if !faults.is_empty() { return Err(faults); }
+    let (lo, hi) = bounds(&parts);
+    let r2 = |x: f64| (x * 100.0).round() / 100.0;
+    let report = json!({"ok": true, "box": [lo.map(r2), hi.map(r2)], "triangles": parts.iter().map(|p| p.t.len()).sum::<usize>(), "parts": parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+        "every_part_closed": true, "ports": ports, "places": frames.iter().map(|f| f.0.clone()).collect::<Vec<_>>()});
+    Ok(Made { parts, ports, frames, report })
+}
+
+/// A rectangle with its four corners cut off at 45 degrees, centred, counter-clockwise; always eight points.
+pub fn cut_rect(x: f64, y: f64, cut: f64) -> Vec<[f64; 2]> {
+    let (a, b, c) = (x / 2.0, y / 2.0, cut.max(1e-3 * x.min(y)));
+    vec![[a - c, -b], [a, -b + c], [a, b - c], [a - c, b], [-a + c, b], [-a, b - c], [-a, -b + c], [-a + c, -b]]
+}
+/// The same outline moved inwards by d on every side.
+pub fn inset(x: f64, y: f64, cut: f64, d: f64) -> Vec<[f64; 2]> { cut_rect(x - 2.0 * d, y - 2.0 * d, cut - d * (2.0 - 2f64.sqrt())) }
 
 #[derive(Clone, Debug)]
 pub struct Part { pub name: String, pub material: Material, pub v: Vec<V3>, pub t: Vec<[u32; 3]>, pub uv: Vec<[[f64; 2]; 3]> }
@@ -148,6 +213,60 @@ impl Part {
         p.outward()
     }
 
+    /// A solid through a stack of outlines with the same number of points, closed by a flat face at both ends. The outlines may go up, over and down inside, which makes a tray.
+    pub fn loft(name: &str, material: Material, rings: &[(Vec<[f64; 2]>, f64)]) -> Part {
+        let mut p = Part::new(name, material);
+        let (m, n) = (rings.len(), rings[0].0.len());
+        for (o, h) in rings { for q in o { p.v.push([q[0], q[1], *h]); } }
+        let mut s = 0.0;
+        for i in 0..m - 1 {
+            let at = |i: usize, k: usize| p.v[i * n + k % n];
+            let step = (0..n).map(|k| len(sub(at(i + 1, k), at(i, k)))).sum::<f64>() / n as f64;
+            let mut u = 0.0;
+            let mut quads = vec![];
+            for k in 0..n {
+                let du = len(sub(at(i, k + 1), at(i, k))).max(len(sub(at(i + 1, k + 1), at(i + 1, k))));
+                quads.push(([i * n + k, i * n + (k + 1) % n, (i + 1) * n + (k + 1) % n, (i + 1) * n + k].map(|x| x as u32), [[u, s], [u + du, s], [u + du, s + step], [u, s + step]]));
+                u += du;
+            }
+            for (q, uv) in quads { p.quad(q, uv); }
+            s += step;
+        }
+        for (i, last) in [(0, false), (m - 1, true)] {
+            let c = p.v.len() as u32;
+            let mid = rings[i].0.iter().fold([0.0, 0.0], |a, q| [a[0] + q[0] / n as f64, a[1] + q[1] / n as f64]);
+            p.v.push([mid[0], mid[1], rings[i].1]);
+            for k in 0..n {
+                let (a, b) = ((i * n + k) as u32, (i * n + (k + 1) % n) as u32);
+                let t = if last { [a, b, c] } else { [b, a, c] };
+                let uv = t.map(|j| [p.v[j as usize][0], p.v[j as usize][1]]);
+                p.tri(t, uv);
+            }
+        }
+        p.outward()
+    }
+
+    /// A ring through outlines that close on themselves: like `loft`, but the last outline joins the first and there are no end faces.
+    pub fn hoop(name: &str, material: Material, rings: &[(Vec<[f64; 2]>, f64)]) -> Part {
+        let mut p = Part::new(name, material);
+        let (m, n) = (rings.len(), rings[0].0.len());
+        for (o, h) in rings { for q in o { p.v.push([q[0], q[1], *h]); } }
+        let mut s = 0.0;
+        for i in 0..m {
+            let j = (i + 1) % m;
+            let q = |i: usize, k: usize| p.v[i * n + k % n];
+            let step = (0..n).map(|k| len(sub(q(j, k), q(i, k)))).sum::<f64>() / n as f64;
+            let du: Vec<f64> = (0..n).map(|k| len(sub(q(i, k + 1), q(i, k))).max(len(sub(q(j, k + 1), q(j, k))))).collect();
+            let mut u = 0.0;
+            for k in 0..n {
+                p.quad([i * n + k, i * n + (k + 1) % n, j * n + (k + 1) % n, j * n + k].map(|x| x as u32), [[u, s], [u + du[k], s], [u + du[k], s + step], [u, s + step]]);
+                u += du[k];
+            }
+            s += step;
+        }
+        p.outward()
+    }
+
     /// A solid disc or rod: radius r from height h0 to h1 on the frame's z axis.
     pub fn rod(name: &str, material: Material, f: Frame, r: f64, h0: f64, h1: f64, n: usize) -> Part {
         let g = |h: f64| Frame { o: f.p(0.0, 0.0, h), ..f };
@@ -235,7 +354,9 @@ pub fn glb(parts: &[Part], ports: &[Port]) -> Vec<u8> {
         acc.push(json!({"bufferView": vi, "componentType": 5125, "count": ix.len(), "type": "SCALAR"}));
         let m = *mat_ix.entry(p.material.name).or_insert_with(|| {
             let c = p.material.color;
-            mats.push(json!({"name": p.material.name, "pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": p.material.metallic, "roughnessFactor": p.material.roughness}}));
+            let mut v = json!({"name": p.material.name, "pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": p.material.metallic, "roughnessFactor": p.material.roughness}});
+            if p.material.strength > 0.0 { v["emissiveFactor"] = json!(p.material.emissive); v["extensions"] = json!({"KHR_materials_emissive_strength": {"emissiveStrength": p.material.strength}}); }
+            mats.push(v);
             mats.len() - 1
         });
         meshes.push(json!({"name": p.name, "primitives": [{"attributes": {"POSITION": a0, "NORMAL": a0 + 1, "TEXCOORD_0": a0 + 2}, "indices": a0 + 3, "material": m}]}));
@@ -243,7 +364,7 @@ pub fn glb(parts: &[Part], ports: &[Port]) -> Vec<u8> {
     }
     for q in ports { nodes.push(json!({"name": format!("PORT_{}", q.name), "translation": yup(q.pos, 0.001), "extras": {"dir": yup(q.dir, 1.0), "radius_m": q.radius / 1000.0}})); }
     let all: Vec<usize> = (0..nodes.len()).collect();
-    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d"}, "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
+    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d"}, "extensionsUsed": ["KHR_materials_emissive_strength"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
         "materials": mats, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": bin.len()}]})).unwrap();
     while j.len() % 4 != 0 { j.push(b' '); }
     let mut o = Vec::new();

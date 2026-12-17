@@ -7,7 +7,7 @@ use shape::*;
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Kind { Pipe, Hose, Cable, Wire, Rope, String }
+pub enum Kind { Pipe, Hose, Cable, Wire, Rope, String, Neon }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -61,10 +61,11 @@ pub enum Slack { All(f64), Each(Vec<f64>) }
 struct Preset { rigid: bool, smooth: f64, min_bend: f64, sides: usize, slack: f64, mat: Material }
 
 fn preset(k: Kind) -> Preset {
-    let m = |name, color, metallic, roughness| Material { name, color, metallic, roughness };
+    let m = Material::new;
     let p = |rigid, smooth, min_bend, sides, slack, mat| Preset { rigid, smooth, min_bend, sides, slack, mat };
     match k {
         Kind::Pipe => p(true, 0.0, 1.5, 32, 0.0, m("M_Pipe_Steel", [0.55, 0.56, 0.58], 1.0, 0.38)),
+        Kind::Neon => p(true, 0.0, 1.5, 16, 0.0, Material::glow("M_Neon", [0.1, 0.9, 1.0], 8.0)),
         Kind::Hose => p(false, 7.0, 4.0, 24, 0.05, m("M_Hose_Rubber", [0.035, 0.035, 0.04], 0.0, 0.7)),
         Kind::Cable => p(false, 6.0, 4.0, 16, 0.04, m("M_Cable_Sheath", [0.02, 0.02, 0.022], 0.0, 0.5)),
         Kind::Wire => p(false, 4.0, 3.0, 12, 0.02, m("M_Wire_Copper", [0.72, 0.38, 0.2], 1.0, 0.35)),
@@ -72,9 +73,6 @@ fn preset(k: Kind) -> Preset {
         Kind::String => p(false, 2.0, 1.5, 8, 0.1, m("M_String_Cotton", [0.75, 0.7, 0.6], 0.0, 0.95)),
     }
 }
-const FITTING: Material = Material { name: "M_Fitting_DarkSteel", color: [0.16, 0.17, 0.18], metallic: 1.0, roughness: 0.45 };
-
-pub struct Made { pub parts: Vec<Part>, pub ports: Vec<Port>, pub report: Value }
 
 /// The hanging curve of length `l` from a to b, sampled about every `step` mm. None when the span is too close to vertical to hang.
 pub fn hang(a: V3, b: V3, l: f64, step: f64) -> Option<Vec<V3>> {
@@ -203,14 +201,14 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     if let Some(g) = &s.sag {
         let g = each(g);
         if s.slack.is_some() { bad.push("give sag or slack, not both".into()); }
-        if pre.rigid { bad.push("a pipe is rigid and does not sag; use hose, cable, wire, rope or string for that".into()); }
+        if pre.rigid { bad.push("a pipe or neon tube is rigid and does not sag; use hose, cable, wire, rope or string for that".into()); }
         else if g.len() != spans { bad.push(format!("sag has {} numbers but there are {spans} spans", g.len())); }
         else if g.iter().any(|x| !(0.0..=1e6).contains(x)) { bad.push("sag is in mm and must not be negative".into()); }
         else { for i in 0..spans { match slack_for(s.points[i], s.points[i + 1], g[i]) { Some(x) => slack[i] = x, None => bad.push(format!("span {i} cannot hang {} mm: it is too steep or too short", g[i])) } } }
     }
     if slack.len() != spans { bad.push(format!("slack has {} numbers but there are {spans} spans", slack.len())); }
     if s.sag.is_none() && slack.iter().any(|x| !(0.0..=3.0).contains(x)) { bad.push("slack must be between 0 and 3".into()); }
-    if pre.rigid && slack.iter().any(|&x| x > 0.0) { bad.push("a pipe is rigid and has no slack; use hose, cable, wire, rope or string for that".into()); }
+    if pre.rigid && slack.iter().any(|&x| x > 0.0) { bad.push("a pipe or neon tube is rigid and has no slack; use hose, cable, wire, rope or string for that".into()); }
     if !pre.rigid && s.bend_radius.is_some() { bad.push("bend_radius is for pipes; flexible kinds bend by themselves".into()); }
     if s.ribbed && s.kind != Kind::Hose { bad.push("ribbed is for a hose".into()); }
     let hollow = matches!(s.kind, Kind::Pipe | Kind::Hose);
@@ -339,12 +337,12 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     let report = json!({"ok": true, "kind": s.kind, "length_mm": r2(total), "box": [lo.map(r2), hi.map(r2)], "sag_mm": sag.iter().map(|&x| r2(x)).collect::<Vec<_>>(),
         "tightest_bend_mm": if tight < 1e6 { json!(r2(tight)) } else { json!("straight") }, "misses_a_holding_point_by_mm": r2(miss), "triangles": tris,
         "parts": parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), "every_part_closed": true, "ports": ports, "warnings": warn});
-    Ok(Made { parts, ports, report })
+    Ok(Made { parts, ports, frames: vec![], report })
 }
 
 pub fn help() -> Value {
     json!({"name": "run", "makes": "pipe, hose, cable, wire, rope or string through the points that hold it", "units": "mm, z up", "fields": {
-        "kind": "pipe | hose | cable | wire | rope | string (needed)", "radius": "outer radius, 0.2 to 1000 (needed)",
+        "kind": "pipe | hose | cable | wire | rope | string | neon (needed); neon is a glowing glass tube that bends like a pipe", "radius": "outer radius, 0.2 to 1000 (needed)",
         "points": "[[x,y,z], ...] start, end, and between them only places where something holds the run (a clamp, hook or post; for a pipe: its corners). Never add a point in the air to make it hang; use sag. At least 4 x radius apart (needed)",
         "sag": "how far it hangs below the straight line between two points, in mm; one number or one per span; 0 is pulled tight; not for pipe. The easiest way to say how much it hangs",
         "slack": "instead of sag: extra length per span: 0 is tight, 0.05 is 5 % longer than straight; one number or one per span; not for pipe. Defaults: hose 0.05, cable 0.04, wire 0.02, rope 0.08, string 0.1",

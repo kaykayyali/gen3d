@@ -3,7 +3,34 @@
 version = 4
 
 [[package]]
+name = "gen-case"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shape",
+]
+
+[[package]]
+name = "gen-plate"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shape",
+]
+
+[[package]]
 name = "gen-run"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shape",
+]
+
+[[package]]
+name = "gen-turned"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -15,7 +42,11 @@ dependencies = [
 name = "gen3d"
 version = "0.1.0"
 dependencies = [
+ "gen-case",
+ "gen-plate",
  "gen-run",
+ "gen-turned",
+ "serde",
  "serde_json",
  "shape",
 ]

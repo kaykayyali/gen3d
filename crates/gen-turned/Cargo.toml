@@ -1,0 +1,10 @@
+[package]
+name = "gen-turned"
+version.workspace = true
+edition.workspace = true
+description = "Round things turned on an axis: rotors, dials, motors, rings, cores"
+
+[dependencies]
+shape = { path = "../shape" }
+serde.workspace = true
+serde_json.workspace = true
