@@ -34,7 +34,7 @@ def gen3d(*a, stdin=None):
     return json.loads(subprocess.run([A.gen3d, *a], input=stdin, capture_output=True, text=True, encoding="utf-8").stdout)
 
 
-MANUAL = "\n".join(json.dumps(gen3d("params", g), ensure_ascii=False) for g in ("case", "plate", "turned", "run", *([] if A.no_library else ["library"]), "scene"))
+MANUAL = "\n".join(json.dumps(gen3d("params", g), ensure_ascii=False) for g in ("body", "case", "plate", "turned", "run", *([] if A.no_library else ["library"]), "scene"))
 HOW_MANY = "8 to 30 items, and use grids" if A.no_library else "with sub-assemblies from the library where they fit and 3 to 25 items in all"
 LIB = "" if A.no_library else """
 - Use the library: where a finished sub-assembly does the job or comes close, place it big enough to be seen and paint it to fit, instead of building it from plates and turned pieces.
@@ -47,6 +47,8 @@ THE GENERATORS
 HOW TO BUILD WELL
 - Stack generators. Every item offers sites; put the next item on a site with `to` and `pos`, then things on that item's own sites: a holder on a wall, a lamp on the holder.
   You need no coordinates for this, it always touches, and you are told when there is no room. Use `at` only when no site will do.
+- Start from a body; a case only when the object has a lid that opens. A body has no hinge or lock, so all of its walls are free.
+  Shape it to the object: round corners, a taper, a bulge or a profile. Skids, legs and wheels go on its bottom site; then lift the body with `at` so they stand on the floor.
 - On a standing wall pos [0, 0] is the lower left seen from outside, [1, 1] the upper right. Inside the case things stand on box.inside_floor; first put a deck or a base there,
   then build the machine on its top.
 - Runs (neon, pipes, cables) take points on sites; they are led round corners and get their mounts by themselves. A cable plugs into both ends with `into`. Keep runs clear of locks, knobs and each other.

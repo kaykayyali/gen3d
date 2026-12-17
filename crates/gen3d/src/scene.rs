@@ -80,9 +80,9 @@ fn hex(s: &str) -> Result<V3, String> {
 pub fn call(gen: &str, spec: &Value) -> Result<Made, Vec<String>> {
     fn read<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Vec<String>> { serde_json::from_value(v.clone()).map_err(|e| vec![format!("the spec is not valid: {e}")]) }
     match gen {
-        "run" => gen_run::make(&read(spec)?), "plate" => gen_plate::make(&read(spec)?), "turned" => gen_turned::make(&read(spec)?), "case" => gen_case::make(&read(spec)?),
+        "run" => gen_run::make(&read(spec)?), "plate" => gen_plate::make(&read(spec)?), "turned" => gen_turned::make(&read(spec)?), "case" => gen_case::make(&read(spec)?), "body" => gen_body::make(&read(spec)?),
         g if gen_kit::is_kit(g) => gen_kit::make(g, &read(spec)?),
-        _ => Err(vec![format!("there is no generator {gen}; there are run, plate, turned, case, {}", gen_kit::names().join(", "))]),
+        _ => Err(vec![format!("there is no generator {gen}; there are run, plate, turned, case, body, {}", gen_kit::names().join(", "))]),
     }
 }
 pub fn make(s: &Scene) -> Result<Made, Vec<String>> {

@@ -1,0 +1,10 @@
+[package]
+name = "gen-body"
+version.workspace = true
+edition.workspace = true
+description = "A plain solid body: rounded, tapered or barrel-shaped, with walls to build on"
+
+[dependencies]
+shape = { path = "../shape" }
+serde.workspace = true
+serde_json.workspace = true

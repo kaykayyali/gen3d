@@ -1,0 +1,14 @@
+C:\Users\kayka\projects\harness3d\.claude\worktrees\dsh\engine\target\debug\deps\serde-aa0b45b54ab15c91.d: C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\lib.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\integer128.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\mod.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\de.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\ser.rs C:\Users\kayka\projects\harness3d\.claude\worktrees\dsh\engine\target\debug\build\serde-1303ca92681bebcc\out/private.rs
+
+C:\Users\kayka\projects\harness3d\.claude\worktrees\dsh\engine\target\debug\deps\libserde-aa0b45b54ab15c91.rlib: C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\lib.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\integer128.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\mod.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\de.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\ser.rs C:\Users\kayka\projects\harness3d\.claude\worktrees\dsh\engine\target\debug\build\serde-1303ca92681bebcc\out/private.rs
+
+C:\Users\kayka\projects\harness3d\.claude\worktrees\dsh\engine\target\debug\deps\libserde-aa0b45b54ab15c91.rmeta: C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\lib.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\integer128.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\mod.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\de.rs C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\ser.rs C:\Users\kayka\projects\harness3d\.claude\worktrees\dsh\engine\target\debug\build\serde-1303ca92681bebcc\out/private.rs
+
+C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\lib.rs:
+C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\integer128.rs:
+C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\mod.rs:
+C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\de.rs:
+C:\Users\kayka\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\ser.rs:
+C:\Users\kayka\projects\harness3d\.claude\worktrees\dsh\engine\target\debug\build\serde-1303ca92681bebcc\out/private.rs:
+
+# env-dep:OUT_DIR=C:\\Users\\kayka\\projects\\harness3d\\.claude\\worktrees\\dsh\\engine\\target\\debug\\build\\serde-1303ca92681bebcc\\out
