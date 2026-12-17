@@ -112,6 +112,7 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
     let mut range: HashMap<&str, std::ops::Range<usize>> = HashMap::new();
     let mut failed: std::collections::HashSet<String> = Default::default();   // refused items, so that what stands on them is not a second fault
     let mut faults = 0;
+    let gens: HashMap<&str, &str> = s.items.iter().map(|i| (i.name.as_str(), i.gen.as_str())).collect();
     for (no, it) in s.items.iter().enumerate() {
         if bad.len() > faults { failed.insert(s.items[no - 1].name.clone()); faults = bad.len(); }
         let mut pick = |n: &String| { let m = mats.get(n.as_str()).copied(); if m.is_none() { bad.push(format!("{}: there is no material {n}", it.name)); } m };
@@ -123,7 +124,7 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
         let mut hosts: Vec<String> = vec![];
         let mut ends = [End::Free; 2];
         let mut glands: Vec<(V3, V3, V3, f64)> = vec![];
-        if it.gen == "run" { match route(&mut spec, &places, &sites, &ports, &mut hosts, &range, &parts, &mut glands) { Ok(e) => ends = e, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue; } } }
+        if it.gen == "run" { match route(&mut spec, &places, &sites, &ports, &mut hosts, &range, &parts, &mut glands, &gens) { Ok(e) => ends = e, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue; } } }
         // fill: the room the item is given on its site, w x h mm
         let room = match (&it.fill, &it.to) {
             (Some(f), Some(key)) => {
@@ -337,7 +338,7 @@ fn edge(a: V3, pa: V3, b: V3, pb: V3, keep: V3) -> V3 {
 }
 /// Turns points on sites, places and ports into coordinates, and leads the run round the edges where it changes from one surface to the next:
 /// along the cut corner between them where the item has one, so that it never swings away from what carries it.
-fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String, (Site, String)>, ports: &[Port], hosts: &mut Vec<String>, range: &HashMap<&str, std::ops::Range<usize>>, parts: &[Part], glands: &mut Vec<(V3, V3, V3, f64)>) -> Result<[End; 2], String> {
+fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String, (Site, String)>, ports: &[Port], hosts: &mut Vec<String>, range: &HashMap<&str, std::ops::Range<usize>>, parts: &[Part], glands: &mut Vec<(V3, V3, V3, f64)>, gens: &HashMap<&str, &str>) -> Result<[End; 2], String> {
     let mut into: Vec<(usize, V3, V3)> = vec![];                           // ends that go into a surface: through an elbow gland, lying along it
     let r = spec["radius"].as_f64().unwrap_or(1.0);
     let off = spec.as_object_mut().and_then(|o| o.remove("off")).and_then(|v| v.as_f64()).unwrap_or(1.5 * r + 6.0);
@@ -367,6 +368,11 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
             let mid = match &cell { Some(c) => { let a = crate::slots::area(c, s.size, k)?; Some([(a[0] + a[2]) / 2.0, (a[1] + a[3]) / 2.0]) } None => None };
             let u: [f64; 2] = serde_json::from_value(q["pos"].clone()).ok().or(mid).unwrap_or([0.5, 0.5]);
             let (it_, o) = (&sites.get(k).unwrap().1, off);
+            // a cable ends on something it serves: a lamp, a box, a plate; never in the bare skin of a body or a case
+            if matches!(gens.get(it_.as_str()).copied(), Some("body" | "case" | "cut")) {
+                let near: Vec<&str> = sites.iter().filter(|(_, (_, i))| !matches!(gens.get(i.as_str()).copied(), Some("body" | "case" | "cut" | "run"))).map(|(n, _)| n.as_str()).filter(|n| n.ends_with(".top")).collect();
+                return Err(format!("{k}: a run ends on what it serves (a lamp's port, a box or a plate), not in the skin of {it_}; put a plate there or end it on {}", if near.is_empty() { "a plate you add".into() } else { near.join(", ") }));
+            }
             here = Some((s, it_, o));
             let at = s.at.p([(u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1], 0.0]);
             into.push((out.len(), at, s.at.z));
@@ -388,7 +394,7 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
                 // the corner between them: the one of this item that faces between the two and lies nearest the line where they would meet;
                 // a round corner's site is only the narrow flat at its middle, so nearness counts against the sides, not against its own width
                 let sharp = edge(a, pa, b, pb, p0);
-                let reach = 0.3 * sa.size[0].min(sb.size[0]).max(60.0);
+                let reach = 0.3 * if ia == ib { sa.size[0].min(sb.size[0]) } else { sa.size[0] }.max(60.0);   // a site on a plate says nothing of the corner of the body under it
                 let corner = sites.values().filter(|(_, i)| i == ia && i == ib).map(|(s, _)| s).filter(|s| between(s) > 0.1)
                     .map(|s| { let d = sub(s.at.p([0.0, 0.0, off]), sharp); let u = unit(cross(a, b)); (len(sub(d, mul(u, dot(u, d)))), s) })
                     .filter(|(d, s)| *d < reach && { let h = dot(sub(sharp, s.at.t), s.at.y); h.abs() <= s.size[1] / 2.0 + 2.0 * off })
@@ -402,10 +408,12 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
                             let n = unit(add(mul(a, 1.0 - t), mul(b, t)));
                             let inner = sub(sharp, mul(unit(add(a, b)), reach));     // about where a round corner's middle is: rays from there meet it square
                             let from = add(inner, mul(n, 600.0));
-                            host.iter().filter_map(|q| q.shoot(from, mul(n, -1.0))).map(|h| h.0).min_by(f64::total_cmp).map(|d| add(from, mul(n, off - d)))
+                            // off the surface along its own normal where the ray meets it, so the run keeps its distance on the curve too
+                            host.iter().filter_map(|q| q.shoot(from, mul(n, -1.0))).min_by(|x, y| x.0.total_cmp(&y.0)).map(|(d, m)| { let m = if dot(m, n) < 0.0 { mul(m, -1.0) } else { m }; add(add(from, mul(n, -d)), mul(m, off)) })
                         };
-                        let arc: Option<Vec<V3>> = [0.0, 0.25, 0.5, 0.75, 1.0].iter().map(|&t| along(t)).collect();
-                        arc.unwrap_or_else(|| vec![sharp])
+                        let arc: Option<Vec<V3>> = (0..=8).map(|k| along(k as f64 / 8.0)).collect();
+                        // thin it to points 4.2 radii apart, keeping both ends: they are where it meets the flat sides
+                        arc.map(|a| { let mut o = vec![a[0]]; for &q in &a[1..a.len() - 1] { if len(sub(q, o[o.len() - 1])) > 4.2 * r && len(sub(q, a[a.len() - 1])) > 4.2 * r { o.push(q); } } o.push(a[a.len() - 1]); o }).unwrap_or_else(|| vec![sharp])
                     }
                 };
                 // a point right at the edge leaves no room to bend: it moves back from the edge on its own surface
@@ -429,8 +437,9 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
         let d = sub(w, mul(n, dot(w, n)));
         if len(d) < 3.0 * r { return Err("an end that goes into a surface needs its next point further along that surface".into()); }
         let d = unit(d);
-        out[i] = add(add(at, mul(n, off)), mul(d, 4.6 * r));
-        glands.push((at, n, d, off));
+        let h = dot(w, n).clamp(off, off + 60.0);                          // in a recess it stands up to where the cable comes in
+        out[i] = add(add(at, mul(n, h)), mul(d, 4.6 * r));
+        glands.push((at, n, d, h));
     }
     if std::env::var("H3D_ROUTE").is_ok() { eprintln!("route {:?}", out.iter().map(|p| p.map(|v| v.round())).collect::<Vec<_>>()); }
     spec["points"] = json!(out);

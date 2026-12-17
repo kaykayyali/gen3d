@@ -57,7 +57,7 @@ HOW TO BUILD WELL
 - Runs (neon, pipes, cables) take points on sites; they are led round corners and get their mounts by themselves. A cable plugs into both ends with `into`. Keep runs clear of locks, knobs and each other.
 - Surfaces are not flat slabs: cut into them. A recess (gen cut, shape recess) makes a bay, and a hatch or panel goes on its floor site; a groove marks a panel seam; a vent is a row of slots; a hole with a flange takes a cable or a pipe.
 - A light is a lamp: a head (can, bell, box, dome, panel, ring) on a mount (fixed, hinge, gimbal, arm); never a glowing disc. Its cable plugs into {"port": "<lamp>_cable"}.
-- A cable runs from what feeds to what uses it: a port, or {"into": "<item>.<site>"} on the box it goes into; it lies along the surfaces between, and its clips come by themselves.
+- A cable runs from what feeds to what uses it: a lamp's port, or {"into": "<item>.<site>"} on the box or plate it serves, never into the bare body; it lies along the surfaces between, and its clips come by themselves.
 - Every plate is screwed on by itself; choose "fix": "rivets" for thin skins, "bolts" for heavy parts, "none" for a lens or a label. Anything else placed with fix gets two lugs at its foot.
 - Mounts, screws and end blocks should be seen: give them a material lighter or brighter than what they sit on (in `mount`, field material).
 - A turned piece lies along x with turn [0, 90, 0], along y with turn [90, 0, 0].
