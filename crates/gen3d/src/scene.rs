@@ -112,6 +112,7 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
     let mut range: HashMap<&str, std::ops::Range<usize>> = HashMap::new();
     let mut failed: std::collections::HashSet<String> = Default::default();   // refused items, so that what stands on them is not a second fault
     let mut faults = 0;
+    let mut cable_ends: Vec<(String, [f64; 4], String)> = vec![];          // the places on sites that cable ends have taken
     let gens: HashMap<&str, &str> = s.items.iter().map(|i| (i.name.as_str(), i.gen.as_str())).collect();
     for (no, it) in s.items.iter().enumerate() {
         if bad.len() > faults { failed.insert(s.items[no - 1].name.clone()); faults = bad.len(); }
@@ -124,7 +125,71 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
         let mut hosts: Vec<String> = vec![];
         let mut ends = [End::Free; 2];
         let mut glands: Vec<(V3, V3, V3, f64)> = vec![];
-        if it.gen == "run" { match route(&mut spec, &places, &sites, &ports, &mut hosts, &range, &parts, &mut glands, &gens) { Ok(e) => ends = e, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue; } } }
+        if it.gen == "run" { match route(&mut spec, &places, &sites, &ports, &mut hosts, &range, &parts, &mut glands, &gens, &mut cable_ends, &it.name) { Ok(e) => { ends = e; for (k, t, w) in cable_ends.iter().filter(|c| c.2 == it.name) { if let Some((site, _)) = sites.get_mut(k) { site.taken.push(*t); } owners.entry(k.clone()).or_default().push((*t, w.clone())); } }, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue; } } }
+        // a cable that would lie on one laid before it runs beside it instead: a lane on the surface, on the side it leaves to
+        if it.gen == "run" && !runs.is_empty() {
+            let host: Vec<&Part> = hosts.iter().filter_map(|h| range.get(h.as_str())).flat_map(|r| parts[r.clone()].iter()).collect();
+            if let (Some(pts), false) = (spec["points"].as_array().map(|a| a.iter().filter_map(|v| serde_json::from_value::<V3>(v.clone()).ok()).collect::<Vec<V3>>()), host.is_empty()) {
+                let r = spec["radius"].as_f64().unwrap_or(1.0);
+                let mut pts = pts;
+                let n = pts.len();
+                // each earlier run's side, carried along it so that it never flips at a corner: the lane keeps one side all the way
+                let sided: Vec<(f64, Vec<(V3, V3, V3)>)> = runs.iter().map(|(_, ra, path, _)| {
+                    let mut out: Vec<(V3, V3, V3)> = vec![];
+                    let mut last: Option<V3> = None;
+                    for w in path.windows(2) {
+                        let t = unit(sub(w[1], w[0]));
+                        let (sp, sn) = host.iter().map(|h| h.nearest(w[0])).min_by(|a, b| len(sub(a.0, w[0])).total_cmp(&len(sub(b.0, w[0])))).unwrap();
+                        let sn = if dot(sn, sub(w[0], sp)) < 0.0 { mul(sn, -1.0) } else { sn };
+                        let mut side = unit(cross(t, sn));
+                        if let Some(l) = last { if dot(side, l) < 0.0 { side = mul(side, -1.0); } }
+                        last = Some(side);
+                        out.push((w[0], t, side));
+                    }
+                    (*ra, out)
+                }).collect();
+                let near = |p: V3, a: &[(V3, V3, V3)]| -> Option<(V3, V3, V3)> { a.windows(2).map(|w| { let d = sub(w[1].0, w[0].0); let k = (dot(sub(p, w[0].0), d) / dot(d, d).max(1e-9)).clamp(0.0, 1.0); (add(w[0].0, mul(d, k)), w[0].1, w[0].2) }).min_by(|x, y| len(sub(x.0, p)).total_cmp(&len(sub(y.0, p)))) };
+                for (ra, a) in &sided {
+                    let need = ra + r + 3.0;                                      // a finger's gap between them, so that each has its own clip
+                    // which side: the side it breaks out to where they part, so that it never has to cross the other on the way out;
+                    // where they part with no side to it, the side it was on when it came near
+                    let hits: Vec<usize> = (2..n.saturating_sub(2)).filter(|&i| near(pts[i], a).map_or(false, |(q, _, _)| len(sub(pts[i], q)) < need)).collect();
+                    let Some(&last) = hits.last() else { continue };
+                    let k = {
+                        let (q, _, side) = near(pts[last], a).unwrap();
+                        let out = dot(sub(pts[last + 1], q), side);
+                        let (qb, _, sb) = near(pts[hits[0] - 1], a).unwrap();
+                        let came = dot(sub(pts[hits[0] - 1], qb), sb);
+                        if out.abs() > need { out.signum() } else if came.abs() > 1.0 { came.signum() } else { 1.0 }
+                    };
+                    for &i in &hits {
+                        let p = pts[i];
+                        let (q, _, side) = near(p, a).unwrap();
+                        let sn = unit(cross(side, near(p, a).unwrap().1));
+                        let h = dot(sub(p, q), sn);
+                        pts[i] = add(add(q, mul(side, k * need)), mul(sn, h));
+                    }
+                    // a turn next to the other run is cut short until the stretch after it clears that run: the inner lane turns first
+                    for i in 1..n.saturating_sub(2) {
+                        let clear = |pts: &[V3]| (1..10).all(|s| { let c = lerp(pts[i], pts[i + 1], s as f64 / 10.0); near(c, a).map_or(true, |(q, _, _)| len(sub(c, q)) >= need - 0.5) });
+                        if clear(&pts) { continue; }
+                        // the inner lane turns sooner, the outer one later: try both, keep the smaller move that clears
+                        let back = unit(sub(pts[i - 1], pts[i]));
+                        let room = 0.6 * len(sub(pts[i - 1], pts[i]));
+                        let start = pts[i];
+                        let found = (1..=(3.0 * need).ceil() as usize).flat_map(|m| [m as f64, -(m as f64)]).filter(|m| *m <= room).find(|m| { let mut t = pts.clone(); t[i] = add(start, mul(back, *m)); clear(&t) });
+                        if let Some(m) = found { pts[i] = add(start, mul(back, m)); }
+                    }
+                }
+                // a lane on the inside of a bend is shorter: points that came too close together go
+                let mut kept: Vec<V3> = vec![pts[0]];
+                for i in 1..pts.len() - 1 { if len(sub(pts[i], kept[kept.len() - 1])) >= 4.2 * r && len(sub(pts[i], pts[pts.len() - 1])) >= 4.2 * r { kept.push(pts[i]); } }
+                kept.push(pts[pts.len() - 1]);
+                let pts = kept;
+                if std::env::var("H3D_ROUTE").is_ok() { eprintln!("lanes {} {:?}", it.name, pts.iter().map(|p| p.map(|v| v.round())).collect::<Vec<_>>()); }
+                spec["points"] = json!(pts);
+            }
+        }
         // fill: the room the item is given on its site, w x h mm
         let room = match (&it.fill, &it.to) {
             (Some(f), Some(key)) => {
@@ -338,8 +403,8 @@ fn edge(a: V3, pa: V3, b: V3, pb: V3, keep: V3) -> V3 {
 }
 /// Turns points on sites, places and ports into coordinates, and leads the run round the edges where it changes from one surface to the next:
 /// along the cut corner between them where the item has one, so that it never swings away from what carries it.
-fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String, (Site, String)>, ports: &[Port], hosts: &mut Vec<String>, range: &HashMap<&str, std::ops::Range<usize>>, parts: &[Part], glands: &mut Vec<(V3, V3, V3, f64)>, gens: &HashMap<&str, &str>) -> Result<[End; 2], String> {
-    let mut into: Vec<(usize, V3, V3)> = vec![];                           // ends that go into a surface: through an elbow gland, lying along it
+fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String, (Site, String)>, ports: &[Port], hosts: &mut Vec<String>, range: &HashMap<&str, std::ops::Range<usize>>, parts: &[Part], glands: &mut Vec<(V3, V3, V3, f64)>, gens: &HashMap<&str, &str>, taken: &mut Vec<(String, [f64; 4], String)>, name: &str) -> Result<[End; 2], String> {
+    let mut into: Vec<(usize, String, Option<[f64; 2]>)> = vec![];         // ends that go into a surface: the site, and the place if one was named
     let r = spec["radius"].as_f64().unwrap_or(1.0);
     let off = spec.as_object_mut().and_then(|o| o.remove("off")).and_then(|v| v.as_f64()).unwrap_or(1.5 * r + 6.0);
     let Some(ps) = spec.get("points").and_then(Value::as_array).cloned() else { return Ok([End::Free; 2]) };
@@ -366,7 +431,8 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
             let k = k.as_str();
             let Some((s, _)) = sites.get(k) else { return Err(no_site(k, sites, range)) };
             let mid = match &cell { Some(c) => { let a = crate::slots::area(c, s.size, k)?; Some([(a[0] + a[2]) / 2.0, (a[1] + a[3]) / 2.0]) } None => None };
-            let u: [f64; 2] = serde_json::from_value(q["pos"].clone()).ok().or(mid).unwrap_or([0.5, 0.5]);
+            let want: Option<[f64; 2]> = serde_json::from_value(q["pos"].clone()).ok().or(mid);
+            let u = want.unwrap_or([0.5, 0.5]);
             let (it_, o) = (&sites.get(k).unwrap().1, off);
             // a cable ends on something it serves: a lamp, a box, a plate; never in the bare skin of a body or a case
             if matches!(gens.get(it_.as_str()).copied(), Some("body" | "case" | "cut")) {
@@ -374,8 +440,7 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
                 return Err(format!("{k}: a run ends on what it serves (a lamp's port, a box or a plate), not in the skin of {it_}; put a plate there or end it on {}", if near.is_empty() { "a plate you add".into() } else { near.join(", ") }));
             }
             here = Some((s, it_, o));
-            let at = s.at.p([(u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1], 0.0]);
-            into.push((out.len(), at, s.at.z));
+            into.push((out.len(), k.to_string(), want));
             (s.at.p([(u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1], o]), End::Into)
         } else if let Some(k) = q.get("port").and_then(Value::as_str) {
             let Some(x) = ports.iter().find(|x| x.name == k) else { return Err(format!("there is no port {k}")) };
@@ -430,9 +495,40 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
         match lead { Some(l) if !out.is_empty() => { out.push(l); out.push(p); } Some(l) => { out.push(p); out.push(l); } None => out.push(p) }
     }
     // an elbow gland stands on the surface at the cable's height and turns its mouth towards where the cable comes from
-    for (k, at, n) in into {
+    for (k, key, want) in into {
         let i = if k == 0 { 0 } else { out.len() - 1 };
         let nb = if i == 0 { out.get(1) } else { out.get(i - 1) }.copied().ok_or("a run needs two points")?;
+        // where on the site: the place named, if it is free; else the free cell nearest to where the cable arrives
+        let s = &sites.get(&key).unwrap().0;
+        let hf = 2.4 * r;                                                  // the gland nut; its nose may reach past the edge, towards the cable
+        // a terminal or a socket is smaller than a gland: it takes one cable, in its middle
+        let small = s.size[0] < 2.0 * hf || s.size[1] < 2.0 * hf;
+        let busy = |x: f64, y: f64| (!small && !s.free(x, y, hf, hf)) || taken.iter().any(|(k2, t, _)| *k2 == key && x + hf > t[0] && x - hf < t[2] && y + hf > t[1] && y - hf < t[3]);
+        let [cols, rows] = crate::slots::grid(s.size, 2);
+        let cells: Vec<(String, f64, f64)> = (1..=rows).flat_map(|rr| (1..=cols).map(move |cc| (rr, cc))).map(|(rr, cc)| {
+            let a = crate::slots::area(&crate::slots::Cell { level: 2, from: [rr, cc], to: [rr, cc] }, s.size, &key).unwrap();
+            (format!("{rr},{cc}"), ((a[0] + a[2]) / 2.0 - 0.5) * s.size[0], ((a[1] + a[3]) / 2.0 - 0.5) * s.size[1])
+        }).collect();
+        let cells = if small { vec![("1,1".to_string(), 0.0, 0.0)] } else { cells };
+        let free: Vec<&(String, f64, f64)> = cells.iter().filter(|c| !busy(c.1, c.2)).collect();
+        let arrive = { let d = sub(nb, s.at.t); [dot(d, s.at.x), dot(d, s.at.y)] };
+        if std::env::var("H3D_ROUTE").is_ok() { eprintln!("  end {key}: arrive {:?} from {:?} site at {:?} x {:?}; free {:?}", arrive.map(f64::round), nb.map(f64::round), s.at.t.map(f64::round), s.at.x, free); }
+        let (x, y) = match want {
+            Some(u) => {
+                let (x, y) = ((u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1]);
+                if busy(x, y) {
+                    let who = taken.iter().find(|(k2, t, _)| *k2 == key && x + hf > t[0] && x - hf < t[2] && y + hf > t[1] && y - hf < t[3]).map(|t| format!(" by the end of {}", t.2)).unwrap_or_default();
+                    return Err(format!("{key}: that place is taken{who}; free cells there: {}; or leave the cell out and the nearest free one is taken", if free.is_empty() { "none".into() } else { free.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(" ") }));
+                }
+                (x, y)
+            }
+            None => match free.iter().min_by(|a, b| (a.1 - arrive[0]).hypot(a.2 - arrive[1]).total_cmp(&(b.1 - arrive[0]).hypot(b.2 - arrive[1]))) {
+                Some(c) => (c.1, c.2),
+                None => match s.nearest_free(arrive[0], arrive[1], hf, hf) { Some(u) => ((u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1]), None => return Err(format!("{key}: no room is left for another cable end; end it on another plate")) },
+            },
+        };
+        taken.push((key.clone(), [x - hf, y - hf, x + hf, y + hf], name.to_string()));
+        let (at, n) = (s.at.p([x, y, 0.0]), s.at.z);
         let w = sub(nb, at);
         let d = sub(w, mul(n, dot(w, n)));
         // coming from above (a terminal, a socket) it plugs straight in; only a cable that lies along the surface needs the elbow
@@ -524,6 +620,15 @@ fn clips(m: &Made, it: &Item, host: &[&Part], every: f64, style: Option<gen_moun
         for q in 0..k { let w = total * (q as f64 + 0.5) / k as f64; let i = s.partition_point(|&x| x < w).min(s.len() - 1); let (a, b) = (mid[i], mid[i + 1]); let l = len(sub(b, a)); spots.push((lerp(a, b, 1.0 - (s[i] - w) / l), unit(sub(b, a)))); }
     }
     if spots.is_empty() && !held[0] && !held[1] { return Err("it has no straight stretch to clip on; make one at least 2.2 x radius long".into()); }
+    // a clip is screwed to flat ground: where the surface under it bends (a lip, the edge of a cut, a round corner) it slides along the run
+    let near_n = |p: V3| host.iter().map(|h| h.nearest(p)).min_by(|a, b| len(sub(a.0, p)).total_cmp(&len(sub(b.0, p)))).unwrap();
+    let flat = |p: V3, dir: V3| {
+        let (c, n) = near_n(p);
+        let n = if dot(n, sub(p, c)) < 0.0 { mul(n, -1.0) } else { n };
+        let side = unit(cross(dir, n));
+        [mul(dir, 2.5 * r), mul(dir, -2.5 * r), mul(side, 2.5 * r), mul(side, -2.5 * r)].iter().all(|o| { let (c2, n2) = near_n(add(p, *o)); dot(n2, n).abs() > 0.99 && dot(sub(c2, c), n).abs() < 1.0 })
+    };
+    let spots: Vec<(V3, V3)> = spots.into_iter().filter_map(|(p, dir)| (0..=12).flat_map(|m| [m as f64, -(m as f64)]).map(|m| add(p, mul(dir, m * r))).find(|q| flat(*q, dir)).map(|q| (q, dir))).collect();
     for (k, (p, dir)) in spots.into_iter().enumerate() {
         let (q, _) = (touching(p), ());
         let away = len(sub(q, p));

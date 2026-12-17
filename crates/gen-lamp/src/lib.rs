@@ -26,7 +26,11 @@ pub struct Spec {
     /// screws or bolts through the base.
     #[serde(default = "bolts")]
     pub fix: String,
+    /// Cable glands at the back: 1 (power) or 2 (power and a second line, such as control). Ports cable and cable2.
+    #[serde(default = "one")]
+    pub cables: usize,
 }
+fn one() -> usize { 1 }
 fn can() -> String { "can".into() }
 fn fixed() -> String { "fixed".into() }
 fn bolts() -> String { "bolts".into() }
@@ -133,12 +137,16 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     // the gland on the back of the head: the cable goes in here
     let gl = (0.1 * m).clamp(3.0, 20.0);
     let gland_at = if s.head == "box" || s.head == "panel" { [0.0, -0.3 * h, 0.0] } else if s.head == "ring" { [0.0, -0.78 * m, 0.0] } else { [0.0, -0.5 * m, 0.03 * m] };
-    let gx = Xf { t: gland_at, ..Xf::face([0.0, -1.0, -0.3]) };
+    if !(1..=2).contains(&s.cables) { return Err(vec!["cables is 1 or 2".into()]); }
     let mut head = hp;
-    head.push(put(turned("metal_gland", TRIM, &[(0.5 * gl, -0.5 * gl), (gl, -0.5 * gl), (gl, 0.6 * gl), (0.5 * gl, 0.6 * gl)], 6), &gx));
-    head.push(put(turned("metal_gland_cap", TRIM, &[(0.45 * gl, 0.55 * gl), (0.85 * gl, 0.55 * gl), (0.8 * gl, 1.2 * gl), (0.5 * gl, 1.5 * gl), (0.45 * gl, 1.5 * gl)], 24), &gx));
-    let port_local = gx.p([0.0, 0.0, 1.5 * gl]);
-    let port_dir = gx.dir([0.0, 0.0, 1.0]);
+    let mut glands = vec![];
+    for c in 0..s.cables {
+        let dx = if s.cables == 1 { 0.0 } else { (c as f64 - 0.5) * 4.0 * gl };
+        let gx = Xf { t: add(gland_at, [dx, 0.0, 0.0]), ..Xf::face([0.0, -1.0, -0.3]) };
+        head.push(put(turned("metal_gland", TRIM, &[(0.5 * gl, -0.5 * gl), (gl, -0.5 * gl), (gl, 0.6 * gl), (0.5 * gl, 0.6 * gl)], 6), &gx));
+        head.push(put(turned("metal_gland_cap", TRIM, &[(0.45 * gl, 0.55 * gl), (0.85 * gl, 0.55 * gl), (0.8 * gl, 1.2 * gl), (0.5 * gl, 1.5 * gl), (0.45 * gl, 1.5 * gl)], 24), &gx));
+        glands.push((if c == 0 { "cable".to_string() } else { format!("cable{}", c + 1) }, gx.p([0.0, 0.0, 1.5 * gl]), gx.dir([0.0, 0.0, 1.0])));
+    }
     // where the head hangs and how it is held
     let base_w = (2.0 * reach).max(1.6 * m);
     let (head_xf, mount_parts): (Xf, Vec<Part>) = match s.mount.as_str() {
@@ -185,8 +193,8 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     let i = parts.iter().position(|q| q.name == "body_housing").unwrap();
     let hsg = parts.remove(i);
     parts.insert(0, hsg);
-    let port = Port { name: "cable".into(), pos: head_xf.p(port_local), dir: head_xf.dir(port_dir), radius: 0.4 * gl };
-    let mut made = finish(parts, vec![port], vec![])?;
+    let ports = glands.into_iter().map(|(name, at, dir)| Port { name, pos: head_xf.p(at), dir: head_xf.dir(dir), radius: 0.4 * gl }).collect();
+    let mut made = finish(parts, ports, vec![])?;
     made.report["shines"] = json!(head_xf.dir([0.0, 0.0, 1.0]).map(|v| (v * 1000.0).round() / 1000.0));
     Ok(made)
 }
@@ -194,7 +202,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
 pub fn help() -> Value {
     json!({"name": "lamp", "makes": "a lamp: head on a mount on a fixed base, with a cable gland at the back (port cable)", "units": "mm; lies on z = 0, shines along +z, so on a wall it shines out of it",
         "fields": {"size": "head across (needed); [width, height] for box and panel", "head": HEADS.join(", "), "mount": "fixed, hinge (tilt), gimbal (tilt and pan), arm (tilt and pan)",
-            "tilt": "degrees up (+) or down (-)", "pan": "degrees left or right", "fix": "bolts (default) or screws through the base"},
+            "tilt": "degrees up (+) or down (-)", "cables": "1 or 2 glands (ports cable, cable2)", "pan": "degrees left or right", "fix": "bolts (default) or screws through the base"},
         "plug a cable in": "a run point {\"port\": \"<item>_cable\"}", "example": {"size": 90, "head": "can", "mount": "hinge", "tilt": -15}})
 }
 
