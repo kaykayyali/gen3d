@@ -91,7 +91,7 @@ def cable(name, pts, r, sag, mat="cable", ends=("connector", "connector"), kind=
 
 
 for s, n in ((-1, "l"), (1, "r")):
-    cable(f"lid_cable_{n}", [[s * 62, 190, 128], swing([s * 92, 66, H + 6])], 5.5, 34, kind="hose")
+    cable(f"lid_cable_{n}", [[s * 62, 190, 128], swing([s * 92, 66, H + 6])], 5.5, 62, kind="hose")
     cable(f"lid_cable2_{n}", [[s * 40, 186, 128], swing([s * 48, 74, H + 12])], 3.2, 46, "cable_hot")
     cable(f"motor_cable_{n}", [[s * 78, 178, 126], [s * 188, AY + 16, AZ + 2]], 3.6, 16)
     cable(f"body_cable_{n}", [[s * 90, 196, 30], [s * 176, Y + 4, 34]], 5, 16, "cable_hot" if s > 0 else "cable")
@@ -152,7 +152,7 @@ for k in range(4):
     tip, end = [px, py, Z + 55], [17 * math.cos(a), -44 + 17 * math.sin(a), OZ + 6]
     for j in range(2):                                    # energy jumping from the pylons to the orb
         pts = [tip] + [[tip[i] + (end[i] - tip[i]) * t + rnd.uniform(-7, 7) for i in range(3)] for t in (0.2, 0.4, 0.6, 0.8)] + [end]
-        add(f"arc{k}_{j}", "run", {"kind": "string", "radius": 0.8 - 0.25 * j, "points": [[round(v, 2) for v in p] for p in pts], "sag": 0, "sides": 8}, material="core" if j == 0 else "violet")
+        add(f"arc{k}_{j}", "run", {"kind": "string", "radius": 0.8 - 0.25 * j, "points": [[round(v, 2) for v in p] for p in pts], "sag": 0, "sides": 8}, material="core" if j == 0 else "violet", hover="an arc of energy")
 # keys on the left
 rnd = random.Random(7)
 for r in range(4):
@@ -170,7 +170,7 @@ for i in range(13):
     add(f"wave{i}", "plate", {"size": [4, round(h, 1)], "thickness": 0.8, "corner": 0.8}, at=[94 + 7 * i, -30, Z + 9.9], material="purple" if i % 4 else "cyan")
 # looms inside
 for i, (a, b, m) in enumerate([([-160, 48, Z + 8], [-52, -20, Z + 8], "cable"), ([160, 48, Z + 8], [52, -20, Z + 8], "cable"), ([-150, 40, Z + 7], [-44, -6, Z + 9], "cable_hot"), ([150, 40, Z + 7], [44, -6, Z + 9], "cable_hot")]):
-    mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + (6 if i < 2 else -8), Z + 24]
+    mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + (10 if i < 2 else -10), Z + (20 if i < 2 else 36)]
     cable(f"loom{i}", [a, mid, b], 3.4 if i < 2 else 2.4, 0, m)
 
 # ---- inside the lid

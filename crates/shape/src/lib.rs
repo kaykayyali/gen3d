@@ -27,7 +27,7 @@ impl Material {
     pub const fn glow(name: &'static str, color: [f64; 3], strength: f64) -> Material { Material { name, color: [0.02, 0.02, 0.02], metallic: 0.0, roughness: 0.3, emissive: color, strength } }
 }
 /// Dark steel for every fitting: clamps, flanges, hinges, locks.
-pub const FITTING: Material = Material::new("M_Fitting_DarkSteel", [0.16, 0.17, 0.18], 1.0, 0.45);
+pub const FITTING: Material = Material::new("M_Fitting_Steel", [0.42, 0.43, 0.45], 1.0, 0.4);
 
 /// A turn and a move.
 #[derive(Clone, Copy, Debug)]

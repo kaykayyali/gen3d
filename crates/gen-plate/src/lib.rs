@@ -53,7 +53,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
 }
 pub fn help() -> Value {
     json!({"name": "plate", "makes": "a slab with cut corners and a bevel: panel, housing, button, screen; with bars a vent", "units": "mm; lies on z = 0, centred", "fields": {
-        "size": "[width, height] (needed)", "thickness": "(needed)", "corner": "45 degree corner cut, up to 0.49 x the short side", "bevel": "top edge bevel, default 0.12 x thickness", "bars": "number of raised bars"},
+        "size": "[width, height] (needed)", "thickness": "(needed)", "corner": "45 degree corner cut, up to 0.49 x the short side", "bevel": "top edge bevel, default 0.12 x thickness", "bars": "number of raised bars over the whole top; such a vent has no top to build on, so make a housing plain and put a small vent plate on it"},
         "example": {"size": [120, 60], "thickness": 6, "corner": 10, "bars": 6}})
 }
 #[cfg(test)]

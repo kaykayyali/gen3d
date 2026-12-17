@@ -7,20 +7,31 @@ use shape::*;
 pub enum Style { Clip, Block, Bracket }
 pub const STYLES: &str = "clip (ring, post and round foot), block (solid block with a strap), bracket (base plate with two screws, rib and ring)";
 
+/// A slab whose top points away from the surface, its long side across the run. `from` and `to` are measured from the middle of the run towards the surface.
+fn slab(name: &str, p: V3, along: V3, down: V3, x: f64, y: f64, from: f64, to: f64) -> Part {
+    let z = mul(down, -1.0);
+    let u = unit(sub(along, mul(z, dot(along, z))));
+    let base = Xf { x: cross(u, z), y: u, z, t: add(p, mul(down, to)) };
+    let h = to - from;
+    let mut q = Part::loft(name, FITTING, &[(cut_rect(x, y, 0.15 * x.min(y)), 0.0), (cut_rect(x, y, 0.15 * x.min(y)), 0.85 * h), (inset(x, y, 0.15 * x.min(y), 0.1 * h.min(x.min(y))), h)]);
+    for v in &mut q.v { *v = base.p(*v); }
+    q
+}
+/// What a run's end sits in: a block screwed to the surface with the end inside it. `out` points out of the run.
+pub fn holder(r: f64, end: V3, out: V3, surface: V3) -> Vec<Part> {
+    let (away, down) = (len(sub(surface, end)), unit(sub(surface, end)));
+    let p = sub(end, mul(out, 0.9 * r));
+    let t = (0.45 * r).max(1.2).min(0.6 * away);
+    let mut o = vec![slab("block", p, out, down, 3.4 * r, 4.2 * r, -1.6 * r, away - 0.5 * t), slab("base", p, out, down, 6.4 * r, 4.2 * r, away - t, away + 0.4)];
+    let across = unit(cross(out, down));
+    for s in [-1.0, 1.0] { o.push(Part::rod("screw", FITTING, Frame::at(add(add(p, mul(down, away - t)), mul(across, s * 2.4 * r)), mul(down, -1.0)), 0.5 * r, -0.2 * t, 0.4 * r, 6)); }
+    o
+}
 pub fn make(style: Style, r: f64, p: V3, along: V3, surface: V3) -> Vec<Part> {
     let away = len(sub(surface, p));
     let ring = |k: f64, w: f64| Part::ring("ring", FITTING, Frame::at(p, along), &[(0.94 * r, -w), (k * r, -w), (k * r, w), (0.94 * r, w)], 24);
     let f = Frame::at(p, sub(surface, p));
-    // a slab whose top points away from the surface, its long side across the run
-    let slab = |name: &str, x: f64, y: f64, from: f64, to: f64| {
-        let z = mul(f.z, -1.0);
-        let u = unit(sub(along, mul(z, dot(along, z))));
-        let base = Xf { x: cross(u, z), y: u, z, t: add(p, mul(f.z, to)) };
-        let h = to - from;
-        let mut q = Part::loft(name, FITTING, &[(cut_rect(x, y, 0.15 * x.min(y)), 0.0), (cut_rect(x, y, 0.15 * x.min(y)), 0.85 * h), (inset(x, y, 0.15 * x.min(y), 0.1 * h.min(x.min(y))), h)]);
-        for v in &mut q.v { *v = base.p(*v); }
-        q
-    };
+    let slab = |name: &str, x: f64, y: f64, from: f64, to: f64| slab(name, p, along, f.z, x, y, from, to);
     let w = (0.9 * r).max(1.5);
     let down = away + 0.4;
     match style {
@@ -50,6 +61,16 @@ pub fn make(style: Style, r: f64, p: V3, along: V3, surface: V3) -> Vec<Part> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_holder_holds_the_end_and_sits_on_the_wall() {
+        for (r, gap) in [(1.0, 5.0), (4.0, 9.0), (4.0, 30.0), (20.0, 28.0)] {
+            let wall = Part::loft("wall", FITTING, &[(cut_rect(400.0, 400.0, 0.0), -20.0), (cut_rect(400.0, 400.0, 0.0), 0.0)]);
+            let tube = Part::rod("tube", FITTING, Frame::at([0.0, 0.0, gap], [1.0, 0.0, 0.0]), r, -100.0, 0.0, 24);
+            let m = holder(r, [0.0, 0.0, gap], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]);
+            assert!(m.iter().all(|p| p.faults().is_empty()), "{r} {gap}");
+            assert!(touch::touch(&m[0], &tube) && touch::touch(&m[1], &wall) && touch::touch(&m[0], &m[1]) && m[2..].iter().all(|q| touch::touch(q, &m[1])), "{r} {gap}");
+        }
+    }
     #[test]
     fn every_style_reaches_the_run_and_the_wall() {
         for style in [Style::Clip, Style::Block, Style::Bracket] {

@@ -1,10 +1,14 @@
 """A local model designs an object from a plain brief, with the generators only. The harness keeps the plan, the scene and the checks; the model sees one
 group at a time in a fresh conversation (D-4). One conversation is the director, who plans; the others are workers, and with --workers 2 two of them run at once,
 one per card. All start with the same two messages, so each card reads them once. Nothing here knows what is being made.
+With --look the model sees what it made: after each group, and then a critic who did not build it looks at the whole, names the worst faults, the workers mend them,
+and a judge who does not know which is which picks the better of before and after, so a round can never make it worse.
   python design.py brief.txt out_dir --gen3d path/to/gen3d --url http://host/v1 --model qwen38 [--seed 1]"""
 import argparse
+import base64
 import json
 import re
+import shlex
 import subprocess
 import threading
 import time
@@ -16,10 +20,11 @@ from pathlib import Path
 ap = argparse.ArgumentParser()
 ap.add_argument("brief"); ap.add_argument("out"); ap.add_argument("--gen3d", required=True); ap.add_argument("--url", required=True)
 ap.add_argument("--model", required=True); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--replies", type=int, default=6); ap.add_argument("--workers", type=int, default=1)
+ap.add_argument("--look", default="", help="command that makes pictures: called with <model.glb> <out_dir> <start of the names to look at closely>"); ap.add_argument("--rounds", type=int, default=2)
 A = ap.parse_args()
 OUT = Path(A.out); OUT.mkdir(parents=True, exist_ok=True)
 BRIEF = Path(A.brief).read_text(encoding="utf-8").strip()
-ST = {"replies": 0, "tokens": 0, "thinking": 0, "prompt": 0, "cached": 0, "refused": 0}
+ST = {"replies": 0, "tokens": 0, "thinking": 0, "prompt": 0, "cached": 0, "refused": 0, "pictures": 0}
 T0 = time.time()
 LOCK = threading.Lock()
 
@@ -39,7 +44,8 @@ HOW TO BUILD WELL
   You need no coordinates for this, it always touches, and you are told when there is no room. Use `at` only when no site will do.
 - On a standing wall pos [0, 0] is the lower left seen from outside, [1, 1] the upper right. Inside the case things stand on box.inside_floor; first put a deck or a base there,
   then build the machine on its top.
-- Runs (neon, pipes, cables) take points on sites; they are led round corners and get their mounts by themselves. A cable plugs into both ends with `into`.
+- Runs (neon, pipes, cables) take points on sites; they are led round corners and get their mounts by themselves. A cable plugs into both ends with `into`. Keep runs clear of locks, knobs and each other.
+- Mounts, screws and end blocks should be seen: give them a material lighter or brighter than what they sit on (`mount`: {"material": ...}).
 - A turned piece lies along x with turn [0, 90, 0], along y with turn [90, 0, 0].
 - Detail is made of many small items: use grid for keys, lights, screws, cells. Layer: big shape, panel on it, parts on the panel, small lights on those.
 - Materials with glow are light sources: strength 1.5 to 4 reads as coloured light, more washes out to white. Use few glow colours, and dark or metal parts between them."""
@@ -48,6 +54,8 @@ HOW TO BUILD WELL
 def ask(messages, tool, think, seed):
     b = {"model": A.model, "messages": messages, "tools": [tool], "temperature": 0.6, "top_p": 0.95, "seed": seed, "max_tokens": think + 14000, "reasoning_budget_tokens": think,
          "strata_prefix": {"messages": 2}}
+    if any(isinstance(m.get("content"), list) for m in messages):
+        del b["strata_prefix"]                                        # the engine cannot pin a start that is followed by pictures
     for _ in range(40):
         try:
             j = json.loads(urllib.request.urlopen(urllib.request.Request(A.url.rstrip("/") + "/chat/completions", json.dumps(b).encode(), {"Content-Type": "application/json"}), timeout=1800).read())
@@ -62,6 +70,23 @@ def ask(messages, tool, think, seed):
         ST["thinking"] += (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
         ST["cached"] += (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
     return {k: m[k] for k in ("role", "content", "reasoning_content", "tool_calls") if m.get(k)}
+
+
+def see(glb, name, focus=""):
+    """Pictures of a model as message parts: [(view, part)]; empty when there is no --look or it fails."""
+    if not A.look:
+        return []
+    d = OUT / "looks" / name
+    r = subprocess.run([*shlex.split(A.look), Path(glb).resolve().as_posix(), d.resolve().as_posix(), focus], capture_output=True, text=True)
+    out = []
+    for v in ("front", "back", "top", "close"):
+        if (d / f"{v}.png").exists():
+            out += [(v, {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode((d / f"{v}.png").read_bytes()).decode()}})]
+    if not out:
+        print(f"  no pictures: {r.stderr[-300:]}", flush=True)
+    with LOCK:
+        ST["pictures"] += len(out)
+    return out
 
 
 def args_of(call):
@@ -117,88 +142,167 @@ facts = {k: alone[k] for k in ("box", "inside", "hinge_axis", "places", "sites")
 (OUT / "plan.json").write_text(json.dumps(plan, indent=1, ensure_ascii=False), encoding="utf-8")
 print(f"plan: {len(plan['groups'])} groups: {', '.join(g['name'] for g in plan['groups'])}\n  {plan['idea'][:600]}", flush=True)
 
-ITEMS, log = [first], []
+GROUPS, ORDER, log = {}, [], []                                       # items per group, in the order in which the groups were finished
+TAG = {gi: re.sub(r"\W+", "_", g["name"].lower()).strip("_")[:24] for gi, g in enumerate(plan["groups"])}
+JUDGE = ("These pictures are in plain studio light, so judge shape, place and detail, not mood. Look for: parts that stick out or stand apart for no reason, tubes or cables that start or end nowhere, "
+         "things hidden behind others or too small to see, big empty or plain faces, crowded spots, things that do not look like what they should be.")
 
 
-def work(job):
-    gi, g = job
+def scene_of(groups):
+    return [first] + [x for gi in ORDER for x in groups.get(gi, [])] + [x for gi, g in groups.items() if gi not in ORDER for x in g]
+
+
+def build(items, out=None):
+    return make({"materials": plan["materials"], "items": items}, out)
+
+
+def own_names(items, tag):
+    """Two workers may pick the same name: every name starts with its group."""
+    new = {x["name"]: f"{tag}_{x['name']}" for x in items if not x["name"].startswith(tag)}
+
+    def fix(k):
+        h, _, t = k.partition("."); return new.get(h, h) + ("." + t if t else "")
+    for x in items:
+        x["name"] = new.get(x["name"], x["name"])
+        for key in ("to", "snap", "on"):
+            if isinstance(x.get(key), str): x[key] = fix(x[key])
+        if isinstance(x.get("mount"), dict) and isinstance(x["mount"].get("to"), str): x["mount"]["to"] = fix(x["mount"]["to"])
+        for q in (x["spec"].get("points") or []) if isinstance(x.get("spec"), dict) else []:
+            for key in ("to", "into", "on", "port"):
+                if isinstance(q, dict) and isinstance(q.get(key), str): q[key] = fix(q[key])
+    return items
+
+
+def work(gi, fault=None):
+    """Make group gi, or mend it when a fault is given. Returns its items; the caller's copy is only changed at the end."""
+    g, tag = plan["groups"][gi], TAG[gi]
     with LOCK:
-        items = list(ITEMS)                                           # what is there when this worker starts
-    have = make({"materials": plan["materials"], "items": items})
-    tag = re.sub(r"\W+", "_", g["name"].lower()).strip("_")[:24]
-    txt = (f"STEP: make the group \"{g['name']}\" and nothing else.\n{g['what']}\n\nThe idea of the whole: {plan['idea']}\nAll groups: " + "; ".join(f"{x['name']}" for x in plan["groups"]) +
-           (f"\nBeing made by someone else right now or later, so leave room: " + "; ".join(f"{x['name']}: {x['what'][:260]}" for x in plan["groups"][gi + 1:gi + A.workers]) if A.workers > 1 else "") +
+        groups = {k: list(v) for k, v in GROUPS.items()}              # what is there when this worker starts
+    old = groups.pop(gi, None)
+    have = build(scene_of(groups))
+    if not have["ok"]:                                                # others stand on this group: then show everything
+        have = build(scene_of({**groups, gi: old}))
+    txt = (f"STEP: {'mend' if fault else 'make'} the group \"{g['name']}\" and nothing else.\n{g['what']}\n\nThe idea of the whole: {plan['idea']}\nAll groups: " + "; ".join(f"{x['name']}" for x in plan["groups"]) +
+           (f"\nBeing made by someone else right now or later, so leave room: " + "; ".join(f"{x['name']}: {x['what'][:260]}" for x in plan["groups"][gi + 1:gi + A.workers]) if A.workers > 1 and not fault else "") +
            f"\nMaterials you can use: {json.dumps(plan['materials'])}\nThe main item \"{first['name']}\" ({first['gen']}): {json.dumps(first['spec'])}; measured: {json.dumps(facts)}\nAlready there (name: lowest to highest corner, mm):\n" +
            "\n".join(f"{r['name']}: {r['box'][0]} to {r['box'][1]}" for r in have["items"]) +
-           "\nSites you can build on (width x height, mm): " + ", ".join(f"{k} {v[0]:.0f}x{v[1]:.0f}" for k, v in sorted(have["sites"].items()) if v[0] * v[1] > 300 and not re.search(r"[0-9]+\\.", k)) +
-           f"\n\nCall add_items with all items of this group; be generous with detail, 8 to 30 items, and use repeat. Start names with \"{tag}_\". You get {A.replies} replies; each call replaces the group. When it looks right, answer with one sentence.")
-    ms, best, best_notes, tried = base + [{"role": "user", "content": txt}], None, 99, None
+           "\nSites you can build on (width x height, mm): " + ", ".join(f"{k} {v[0]:.0f}x{v[1]:.0f}" for k, v in sorted(have["sites"].items()) if v[0] * v[1] > 300 and not re.search(r"[0-9]+\.", k)))
+    if fault:
+        txt += (f"\n\nThe group as it is now: {json.dumps(old)}\n\nA critic looked at the whole and said about this group: {fault}\nMend that and keep what is good. Call add_items with ALL items of the group as it should be, changed and unchanged ones.")
+    else:
+        txt += (f"\n\nCall add_items with all items of this group; be generous with detail, 8 to 30 items, and use grids. Start names with \"{tag}_\". You get {A.replies} replies; each call replaces the group. "
+                + ("After a call you see pictures of it. " if A.look else "") + "When it looks right, answer with one sentence.")
+    ms, best, tried, looks, k = base + [{"role": "user", "content": txt}], None, None, 0, 0
+    if fault and A.look:
+        now = see(OUT / "now.glb", f"fix_{gi}_before", tag)
+        ms[-1]["content"] = [{"type": "text", "text": txt + "\nIt looks like this now, " + ", ".join(v for v, _ in now) + ":"}] + [p for _, p in now]
     for k in range(A.replies):
-        m = ask(ms, ADD, 5000, 100 * A.seed + 10 * (gi + 1) + k); ms.append(m)
+        m = ask(ms, ADD, 5000, 100 * A.seed + 10 * (gi + 1) + k + (500 if fault else 0)); ms.append(m)
         if not m.get("tool_calls"):
             if best is not None:
                 break
             ms.append({"role": "user", "content": "Call add_items."}); continue
+        good = None
         for c in m["tool_calls"]:
             try:
-                new = args_of(c)["items"]
-                taken = {i["name"] for i in items}
-                for i in new:
-                    if i["name"] in taken:
-                        i["name"] = f"{tag}_{i['name']}"
+                new = own_names(args_of(c)["items"], tag)
                 tried = new
-                r = make({"materials": plan["materials"], "items": items + new})
+                glb = OUT / f"_try{threading.get_ident()}.glb"
+                r = build(scene_of({**groups, gi: new}), glb)
             except Exception as e:  # noqa: BLE001
                 new, r = None, {"ok": False, "errors": [f"cannot read that: {type(e).__name__} {e}"]}
             if r["ok"]:
-                t = look(r, [i["name"] for i in new])
-                best, best_notes = new, 0
+                t, best, good = look(r, [i["name"] for i in new]), new, glb
             else:
                 ST["refused"] += 1
-                t = "Refused, nothing was added:\n" + "\n".join(r["errors"])[:2500]
+                t = "Refused, nothing was changed:\n" + "\n".join(r["errors"])[:2500]
             ms.append({"role": "tool", "tool_call_id": c["id"], "content": t[:6000]})
-    if best is None and tried:                                        # keep what holds, one item at a time
+        if good and looks < 2 and k < A.replies - 1:
+            looks += 1
+            pics = see(good, f"{'fix' if fault else 'make'}_{gi}_{looks}", tag)
+            if pics:
+                ms.append({"role": "user", "content": [{"type": "text", "text": "This is what is there now, seen from " + ", ".join("close by, with your group in the middle" if v == "close" else v for v, _ in pics) + f". {JUDGE}\n"
+                           "If your group has such a fault, or could clearly be richer or better placed, call add_items again with the whole group. If it is good, answer with one sentence."}] + [p for _, p in pics]})
+    dropped = 0
+    if best is None and tried and not fault:                          # keep what holds, one item at a time
         best = []
         for x in tried:
             try:
-                if make({"materials": plan["materials"], "items": items + best + [x]})["ok"]:
-                    best.append(x)
+                if build(scene_of({**groups, gi: best + [x]}))["ok"]: best.append(x)
             except Exception:  # noqa: BLE001
                 pass
-        best_notes = len(tried) - len(best)
-    re_name = {x["name"]: f"{tag}_{x['name']}" for x in best or [] if not x["name"].startswith(tag)}    # two workers may pick the same name
-    for x in best or []:
-        x["name"] = re_name.get(x["name"], x["name"])
-        for key in ("to", "snap", "on"):
-            if isinstance(x.get(key), str):
-                h, _, t = x[key].partition("."); x[key] = re_name.get(h, h) + ("." + t if t else "")
-        if isinstance(x.get("mount"), dict) and x["mount"].get("to") in re_name:
-            x["mount"]["to"] = re_name[x["mount"]["to"]]
-        for q in (x["spec"].get("points") or []) if isinstance(x.get("spec"), dict) else []:
-            for key in ("to", "into", "on", "port"):
-                if isinstance(q, dict) and isinstance(q.get(key), str):
-                    h, _, t = q[key].partition("."); q[key] = re_name.get(h, h) + ("." + t if t else "")
+        dropped = len(tried) - len(best)
+    (OUT / f"talk_{'fix' if fault else 'make'}_{gi}_{tag}.json").write_text(json.dumps([{**m, "content": [p if p["type"] == "text" else "(picture)" for p in m["content"]]} if isinstance(m.get("content"), list) else m for m in ms[2:]], indent=1, ensure_ascii=False), encoding="utf-8")
     with LOCK:
-        ITEMS.extend(best or [])
-        if not make({"materials": plan["materials"], "items": ITEMS})["ok"]:      # the other worker took the same room meanwhile
-            good = ITEMS[:len(ITEMS) - len(best or [])]
-            for x in best or []:
-                if make({"materials": plan["materials"], "items": good + [x]})["ok"]:
-                    good.append(x)
-            best_notes = len(ITEMS) - len(good); ITEMS[:] = good
+        if best is not None:
+            before = GROUPS.get(gi)
+            GROUPS[gi] = best
+            if gi not in ORDER: ORDER.append(gi)
+            if not build(scene_of(GROUPS))["ok"]:                     # the other worker took the same room meanwhile
+                if fault:
+                    GROUPS[gi], best = before, None
+                else:
+                    GROUPS[gi] = []
+                    for x in best:
+                        if build(scene_of({**GROUPS, gi: GROUPS[gi] + [x]}))["ok"]: GROUPS[gi].append(x)
+                    dropped += len(best) - len(GROUPS[gi])
         n = len(list(OUT.glob("stage_*.glb"))) + 1
-        make({"materials": plan["materials"], "items": ITEMS}, OUT / f"stage_{n:02d}.glb")      # a model after every group, to watch it grow
-    log.append({"group": g["name"], "items": len(best or []), "replies": k + 1, "notes_left": best_notes if best else None})
-    (OUT / f"talk_{gi}_{tag}.json").write_text(json.dumps(ms[2:], indent=1, ensure_ascii=False), encoding="utf-8")
-    print(f"  {g['name']}: {len(best or [])} items, {k + 1} replies, dropped {best_notes if best else 'all'}, {(time.time() - T0) / 60:.1f} min", flush=True)
+        build(scene_of(GROUPS), OUT / f"stage_{n:02d}.glb")           # a model after every group, to watch it grow
+    log.append({"group": g["name"], "fix": bool(fault), "items": len(GROUPS.get(gi, [])), "replies": k + 1, "dropped": dropped})
+    print(f"  {'mended ' if fault else ''}{g['name']}: {'not changed' if best is None else str(len(GROUPS.get(gi, []))) + ' items'}, {k + 1} replies, dropped {dropped}, {(time.time() - T0) / 60:.1f} min", flush=True)
+
+
+REVIEW = {"type": "function", "function": {"name": "save_review", "description": "Save the faults to mend, worst first.", "parameters": {"type": "object", "required": ["faults"], "properties": {"faults": {"type": "array", "maxItems": 4, "items": {
+    "type": "object", "required": ["group", "what"], "properties": {"group": {"type": "string", "enum": [g["name"] for g in plan["groups"]]}, "what": {"type": "string", "description": "what is wrong, where, and what it should be instead"}}}}}}}}
+PICK = {"type": "function", "function": {"name": "pick", "description": "Say which is better.", "parameters": {"type": "object", "required": ["better", "why"], "properties": {"better": {"type": "string", "enum": ["A", "B"]}, "why": {"type": "string"}}}}}
+
+
+def call_once(text, pics, tool, seed):
+    ms = base + [{"role": "user", "content": [{"type": "text", "text": text}] + pics}]
+    for k in range(3):
+        m = ask(ms, tool, 4000, seed + k)
+        try:
+            return args_of(m["tool_calls"][0])
+        except Exception:  # noqa: BLE001
+            ms += [m, {"role": "user", "content": f"Call {tool['function']['name']}."}]
+    return None
 
 
 with ThreadPoolExecutor(A.workers) as ex:
-    list(ex.map(work, enumerate(plan["groups"])))
-items = ITEMS
+    list(ex.map(work, range(len(plan["groups"]))))
+build(scene_of(GROUPS), OUT / "now.glb")
+for rnd in range(1, A.rounds + 1 if A.look else 1):
+    was, pics = {k: list(v) for k, v in GROUPS.items()}, see(OUT / "now.glb", f"round{rnd}_before")
+    rep = call_once("STEP: you are the critic. You did not build this. The pictures show it from " + ", ".join(v for v, _ in pics) + f". {JUDGE}\nCompare it with the brief and with the plan:\n" +
+                    "\n".join(f"- {g['name']}: {g['what']}" + ("" if GROUPS.get(gi) else " (NOTHING OF THIS WAS BUILT)") for gi, g in enumerate(plan["groups"])) +
+                    "\nCall save_review with at most 4 faults that matter most to a customer, each for a different group, with where it is and what it should be instead.", [p for _, p in pics], REVIEW, 7000 * A.seed + 10 * rnd)
+    todo = {}
+    for f in (rep or {}).get("faults", []):
+        gi = next((i for i, g in enumerate(plan["groups"]) if g["name"] == f.get("group")), None)
+        if gi is not None: todo[gi] = (todo[gi] + " " if gi in todo else "") + f["what"]
+    print(f"critic, round {rnd}: " + (" | ".join(f"{plan['groups'][gi]['name']}: {w}" for gi, w in todo.items()) or "nothing to mend"), flush=True)
+    if not todo:
+        break
+    with ThreadPoolExecutor(A.workers) as ex:
+        list(ex.map(lambda q: work(*q), todo.items()))
+    build(scene_of(GROUPS), OUT / "next.glb")
+    new = see(OUT / "next.glb", f"round{rnd}_after")
+    votes = 0
+    for v in range(2):                                                # asked twice with the places swapped: a judge likes the first or the last
+        flip = v == 1
+        a_, b_ = (new, pics) if flip else (pics, new)
+        ans = call_once(f"STEP: you are the judge. Two versions of the same design, A first ({len(a_)} pictures) and then B ({len(b_)} pictures). {JUDGE}\nWhich one fits the brief better and is better made? Call pick.",
+                        [{"type": "text", "text": "VERSION A"}] + [p for _, p in a_] + [{"type": "text", "text": "VERSION B"}] + [p for _, p in b_], PICK, 8000 * A.seed + 10 * rnd + v) or {}
+        votes += (ans.get("better") == "A") == flip
+        print(f"  judge: {'new' if (ans.get('better') == 'A') == flip else 'old'} one is better: {ans.get('why', '')[:300]}", flush=True)
+    if votes == 0:                                                    # both times the old one
+        GROUPS.clear(); GROUPS.update(was); print(f"  round {rnd} taken back", flush=True)
+    else:
+        (OUT / "next.glb").replace(OUT / "now.glb")
+items = scene_of(GROUPS)
 
 scene = {"materials": plan["materials"], "items": items}
 (OUT / "scene.json").write_text(json.dumps(scene, indent=1, ensure_ascii=False), encoding="utf-8")
 r = make(scene, OUT / "box.glb")
-print(f"done: {len(items)} generator calls, {r.get('parts')} solids, {r.get('triangles')} triangles | {ST['replies']} replies, {ST['refused']} refused, {ST['tokens']} tokens "
+print(f"done: {len(items)} generator calls, {r.get('parts')} solids, {r.get('triangles')} triangles | {ST['replies']} replies, {ST['refused']} refused, {ST['pictures']} pictures seen, {ST['tokens']} tokens "
       f"({100 * ST['thinking'] // max(1, ST['tokens'])} % thinking), {100 * ST['cached'] // max(1, ST['prompt'])} % of the prompt from cache, {(time.time() - T0) / 60:.1f} minutes")
