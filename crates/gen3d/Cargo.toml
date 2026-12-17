@@ -1,0 +1,10 @@
+[package]
+name = "gen3d"
+version.workspace = true
+edition.workspace = true
+description = "Command line over the generators: list, params, make"
+
+[dependencies]
+shape = { path = "../shape" }
+gen-run = { path = "../gen-run" }
+serde_json.workspace = true

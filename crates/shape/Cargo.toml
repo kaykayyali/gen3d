@@ -1,0 +1,9 @@
+[package]
+name = "shape"
+version.workspace = true
+edition.workspace = true
+description = "Solid parts shared by every generator: sweep, revolve, disc, UVs, checks, GLB and STL"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
