@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
+pub mod touch;
 pub type V3 = [f64; 3];
 /// One UV unit is this many millimetres on the surface, on every part (NAGER's panel tile is 150 cm).
 pub const UV_TILE_MM: f64 = 1500.0;
@@ -54,13 +55,35 @@ impl Xf {
     }
 }
 
+/// A place on a surface where other things can be attached: a flat rectangle with its middle, its outward direction and what is already taken there.
+#[derive(Clone, Debug)]
+pub struct Site { pub name: String, pub at: Xf, pub size: [f64; 2], pub taken: Vec<[f64; 4]> }
+impl Site {
+    pub fn new(name: &str, face: V3, middle: V3, size: [f64; 2]) -> Site { Site { name: name.into(), at: Xf { t: middle, ..Xf::face(face) }, size, taken: vec![] } }
+    pub fn taken(mut self, r: [f64; 4]) -> Site { self.taken.push(r); self }
+    /// Is there room for a rectangle with these half sizes at x, y?
+    pub fn free(&self, x: f64, y: f64, hx: f64, hy: f64) -> bool {
+        x.abs() + hx <= self.size[0] / 2.0 + 0.01 && y.abs() + hy <= self.size[1] / 2.0 + 0.01
+            && !self.taken.iter().any(|t| x + hx > t[0] + 0.01 && x - hx < t[2] - 0.01 && y + hy > t[1] + 0.01 && y - hy < t[3] - 0.01)
+    }
+    /// The free place nearest to x, y, as shares of the site.
+    pub fn nearest_free(&self, x: f64, y: f64, hx: f64, hy: f64) -> Option<[f64; 2]> {
+        let n = 40;
+        (0..=n).flat_map(|i| (0..=n).map(move |j| [i as f64 / n as f64, j as f64 / n as f64]))
+            .filter(|q| self.free((q[0] - 0.5) * self.size[0], (q[1] - 0.5) * self.size[1], hx, hy))
+            .min_by(|a, b| { let d = |q: &[f64; 2]| ((q[0] - 0.5) * self.size[0] - x).hypot((q[1] - 0.5) * self.size[1] - y); d(a).total_cmp(&d(b)) })
+    }
+}
+
 /// What every generator returns. `frames` are named places other parts can be put on, such as an open lid.
-pub struct Made { pub parts: Vec<Part>, pub ports: Vec<Port>, pub frames: Vec<(String, Xf)>, pub report: Value }
+pub struct Made { pub parts: Vec<Part>, pub ports: Vec<Port>, pub frames: Vec<(String, Xf)>, pub sites: Vec<Site>, /** the exact middle line of a run */ pub path: Vec<V3>, pub report: Value }
 impl Made {
     pub fn apply(&mut self, f: &Xf) {
         for p in &mut self.parts { for v in &mut p.v { *v = f.p(*v); } }
         for q in &mut self.ports { q.pos = f.p(q.pos); q.dir = f.dir(q.dir); }
         for g in &mut self.frames { g.1 = f.after(&g.1); }
+        for g in &mut self.sites { g.at = f.after(&g.at); }
+        for q in &mut self.path { *q = f.p(*q); }
     }
 }
 pub fn bounds(parts: &[Part]) -> (V3, V3) {
@@ -76,7 +99,14 @@ pub fn finish(parts: Vec<Part>, ports: Vec<Port>, frames: Vec<(String, Xf)>) -> 
     let r2 = |x: f64| (x * 100.0).round() / 100.0;
     let report = json!({"ok": true, "box": [lo.map(r2), hi.map(r2)], "triangles": parts.iter().map(|p| p.t.len()).sum::<usize>(), "parts": parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
         "every_part_closed": true, "ports": ports, "places": frames.iter().map(|f| f.0.clone()).collect::<Vec<_>>()});
-    Ok(Made { parts, ports, frames, report })
+    Ok(Made { parts, ports, frames, sites: vec![], path: vec![], report })
+}
+impl Made {
+    pub fn with(mut self, sites: Vec<Site>) -> Made {
+        self.report["sites"] = sites.iter().map(|s| (s.name.clone(), json!(s.size.map(f64::round)))).collect::<serde_json::Map<_, _>>().into();
+        self.sites = sites;
+        self
+    }
 }
 
 /// A rectangle with its four corners cut off at 45 degrees, centred, counter-clockwise; always eight points.

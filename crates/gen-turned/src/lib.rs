@@ -49,7 +49,11 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
         for i in [0, n - 1] { if o[i][0] < eps { o[i][0] = eps; } }
         Part::loft("turned", mat, &o.iter().map(|p| (round(p[0]), p[1])).collect::<Vec<_>>())
     };
-    finish(vec![part], vec![], vec![])
+    // a flat top is a place for the next thing
+    let n = o.len();
+    let flat = if ring { None } else if n > 2 && (o[n - 1][1] - o[n - 2][1]).abs() < 1e-6 { Some((o[n - 2][0], o[n - 1][1])) } else if o[n - 1][0] > 3e-3 * top { Some((o[n - 1][0], o[n - 1][1])) } else { None };
+    let sites = flat.map(|(r, h)| Site::new("top", [0.0, 0.0, 1.0], [0.0, 0.0, h], [1.41 * r, 1.41 * r])).into_iter().collect();
+    Ok(finish(vec![part], vec![], vec![])?.with(sites))
 }
 pub fn help() -> Value {
     json!({"name": "turned", "makes": "anything round about an axis: rotor, gear, dial, motor, ring, post, dome, orb", "units": "mm; the axis is z", "fields": {

@@ -93,7 +93,36 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     let swing = Xf::shift(axis).after(&Xf::turn([-s.open, 0.0, 0.0])).after(&Xf::shift(mul(axis, -1.0)));
     for p in &mut lid { for v in &mut p.v { *v = swing.p(*v); } }
     parts.extend(lid);
-    let mut m = finish(parts, vec![], vec![("lid".into(), swing)])?;
+    // where other things go: the walls, the cut corners, the floor inside and the lid, with the hinge and the lock already taken
+    let c2 = c.max(1.2 * t);
+    let (top, l) = (b - gap, s.lid);
+    let mut sites = vec![];
+    {
+        let (w, d, hb) = (x - 2.0 * c2, y - 2.0 * c2, top - 2.0 * e);
+        let zb = top / 2.0;
+        let mut front = Site::new("front", [0.0, -1.0, 0.0], [0.0, -y / 2.0, zb], [w, hb]);
+        if s.lock { let lw = 0.16 * x; let hh = (0.55 * b).min(lw); let zc = b - 0.12 * hh - hh / 2.0 - zb; front = front.taken([-lw / 2.0, zc - hh / 2.0, lw / 2.0, zc + hh / 2.0]); }
+        let mut back = Site::new("back", [0.0, 1.0, 0.0], [0.0, y / 2.0, zb], [w, hb]);
+        for cx in [-0.28 * x, 0.28 * x] { back = back.taken([cx - wide / 2.0 - r, top / 2.0 - 3.6 * r, cx + wide / 2.0 + r, top / 2.0 + 10.0]); }
+        sites.extend([front, back, Site::new("left", [-1.0, 0.0, 0.0], [-x / 2.0, 0.0, zb], [d, hb]), Site::new("right", [1.0, 0.0, 0.0], [x / 2.0, 0.0, zb], [d, hb])]);
+        let (cw, k) = (c2 * 2f64.sqrt(), c2 / 2.0);
+        for (n, sx, sy) in [("corner_front_left", -1.0, -1.0), ("corner_front_right", 1.0, -1.0), ("corner_back_left", -1.0, 1.0), ("corner_back_right", 1.0, 1.0)] {
+            sites.push(Site::new(n, [sx, sy, 0.0], [sx * (x / 2.0 - k), sy * (y / 2.0 - k), zb], [cw, hb]));
+        }
+        let i = [x - 2.0 * t - 0.2 * t, y - 2.0 * t - 0.2 * t];
+        sites.push(Site::new("inside_floor", [0.0, 0.0, 1.0], [0.0, 0.0, t], i));
+        let hi = top - t - 2.0 * e;
+        for (n, q, at, ww) in [("inside_back", [0.0, -1.0, 0.0], [0.0, y / 2.0 - t, t + hi / 2.0], i[0]), ("inside_front", [0.0, 1.0, 0.0], [0.0, -y / 2.0 + t, t + hi / 2.0], i[0]),
+                               ("inside_left", [1.0, 0.0, 0.0], [-x / 2.0 + t, 0.0, t + hi / 2.0], i[1]), ("inside_right", [-1.0, 0.0, 0.0], [x / 2.0 - t, 0.0, t + hi / 2.0], i[1])] { sites.push(Site::new(n, q, at, [ww - 2.0 * c2, hi])); }
+        let zl = h - l / 2.0;
+        let mut lids = vec![Site::new("lid_top", [0.0, 0.0, 1.0], [0.0, 0.0, h], [x - 2.0 * e, y - 2.0 * e]), Site::new("lid_inside", [0.0, 0.0, -1.0], [0.0, 0.0, h - t], i),
+            Site::new("lid_front", [0.0, -1.0, 0.0], [0.0, -y / 2.0, zl], [w, l - 2.0 * e]), Site::new("lid_left", [-1.0, 0.0, 0.0], [-x / 2.0, 0.0, zl], [d, l - 2.0 * e]), Site::new("lid_right", [1.0, 0.0, 0.0], [x / 2.0, 0.0, zl], [d, l - 2.0 * e]),
+            Site::new("lid_corner_front_left", [-1.0, -1.0, 0.0], [-(x / 2.0 - k), -(y / 2.0 - k), zl], [cw, l - 2.0 * e]), Site::new("lid_corner_front_right", [1.0, -1.0, 0.0], [x / 2.0 - k, -(y / 2.0 - k), zl], [cw, l - 2.0 * e])];
+        if s.lock { let hw = 0.08 * x; lids[2].taken.push([-hw / 2.0, -0.5 * l, hw / 2.0, 0.23 * l]); }
+        for q in &mut lids { q.at = swing.after(&q.at); }
+        sites.extend(lids);
+    }
+    let mut m = finish(parts, vec![], vec![("lid".into(), swing)])?.with(sites);
     let i = [x - 2.0 * t, y - 2.0 * t];
     m.report["inside"] = json!({"width_depth": i, "floor_z": t, "rim_z": b - gap, "lid_ceiling_z_when_closed": h - t});
     m.report["hinge_axis"] = json!({"y": axis[1], "z": axis[2]});

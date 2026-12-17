@@ -1,12 +1,14 @@
 //! A scene: materials and a list of generator calls, each with a place. Nothing here makes geometry; it only calls generators and puts the results in position.
 use serde::Deserialize;
 use serde_json::{json, Value};
+use shape::touch::{apart, touch, TOUCH_MM};
 use shape::*;
 use std::collections::HashMap;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Scene { #[serde(default)] pub materials: HashMap<String, Mat>, pub items: Vec<Item> }
+pub struct Scene { #[serde(default)] pub materials: HashMap<String, Mat>, pub items: Vec<Item>, /** false only reports loose parts instead of refusing */ #[serde(default = "yes")] pub strict: bool }
+fn yes() -> bool { true }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mat { #[serde(default)] pub color: Option<String>, #[serde(default)] pub metallic: f64, #[serde(default)] pub roughness: Option<f64>, #[serde(default)] pub glow: Option<String>, #[serde(default)] pub strength: Option<f64> }
@@ -38,7 +40,32 @@ pub struct Item {
     pub on: Option<String>,
     #[serde(default)]
     pub repeat: Option<Repeat>,
+    /// Move the item along the way it faces until it sits on this item.
+    #[serde(default)]
+    pub snap: Option<String>,
+    /// For a run: clips with posts that hold it to this item.
+    #[serde(default)]
+    pub mount: Option<Mount>,
+    /// Attach it to a site of another item, "<item>.<site>": it is laid on that surface and must fit there.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Where on the site, as shares of its width and height from the lower left; [0.5, 0.5] is the middle.
+    #[serde(default)]
+    pub pos: Option<[f64; 2]>,
+    /// Attach copies in a grid of [columns, rows] spread over the site, or over the part of it that `area` [x0, y0, x1, y1] names.
+    #[serde(default)]
+    pub grid: Option<[usize; 2]>,
+    #[serde(default)]
+    pub area: Option<[f64; 4]>,
+    /// Why this item may hang in the air: only for energy, light or something held by magnetism.
+    #[serde(default)]
+    pub hover: Option<String>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mount { #[serde(default)] pub to: Option<String>, #[serde(default = "clip")] pub style: gen_mount::Style, /** mm between clips */ #[serde(default = "every")] pub every: f64, #[serde(default)] pub material: Option<String> }
+fn every() -> f64 { 110.0 }
+fn clip() -> gen_mount::Style { gen_mount::Style::Clip }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Repeat { pub count: usize, #[serde(default)] pub step: V3, /** Degrees about the upright line through `about` per copy. */ #[serde(default)] pub turn: f64, #[serde(default)] pub about: V3 }
@@ -68,45 +95,261 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
             (a, g) => bad.extend([a.err(), g.err()].into_iter().flatten().map(|e| format!("material {n}: {e}"))),
         }
     }
-    let (mut parts, mut ports, mut places, mut rows) = (vec![], vec![], HashMap::<String, Xf>::new(), vec![]);
-    for it in &s.items {
+    let (mut parts, mut ports, mut places, mut rows) = (Vec::<Part>::new(), vec![], HashMap::<String, Xf>::new(), vec![]);
+    let mut sites: HashMap<String, (Site, String)> = HashMap::new();
+    let mut owner: Vec<usize> = vec![];                                // which item each part belongs to
+    let mut range: HashMap<&str, std::ops::Range<usize>> = HashMap::new();
+    for (no, it) in s.items.iter().enumerate() {
         let mut pick = |n: &String| { let m = mats.get(n.as_str()).copied(); if m.is_none() { bad.push(format!("{}: there is no material {n}", it.name)); } m };
         let (main, trim) = (it.material.as_ref().and_then(&mut pick), it.trim.as_ref().and_then(&mut pick));
         let paint: HashMap<&str, Material> = it.paint.iter().filter_map(|(k, v)| pick(v).map(|m| (k.as_str(), m))).collect();
         let base = match &it.on { None => Xf::ID, Some(p) => match places.get(p) { Some(f) => *f, None => { bad.push(format!("{}: there is no place {p} yet", it.name)); continue; } } };
-        let made = match call(&it.gen, &it.spec) { Ok(m) => m, Err(e) => { bad.extend(e.into_iter().map(|x| format!("{}: {x}", it.name))); continue; } };
+        // a point may be given on a place or on a site, so that a run needs no coordinates
+        let mut spec = it.spec.clone();
+        let mut hosts: Vec<String> = vec![];
+        if it.gen == "run" { if let Err(e) = route(&mut spec, &places, &sites, &ports, &mut hosts) { bad.push(format!("{}: {e}", it.name)); continue; } }
+        let made = match call(&it.gen, &spec) { Ok(m) => m, Err(e) => { bad.extend(e.into_iter().map(|x| format!("{}: {x}", it.name))); continue; } };
         for k in paint.keys() { if !made.parts.iter().any(|p| p.name == *k) { bad.push(format!("{}: paint names a part {k} that is not there; parts are {}", it.name, made.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "))); } }
+        // on a site: work out every spot, check that it fits and that nothing else is there
+        let mut spots: Vec<Xf> = vec![];
+        if let Some(key) = &it.to {
+            if it.gen == "run" { bad.push(format!("{}: a run goes along sites with its points, as in {{\"to\": \"box.front\", \"pos\": [0.2, 0.5]}}", it.name)); continue; }
+            let Some((site, _)) = sites.get_mut(key) else { bad.push(format!("{}: there is no site {key}; sites are {}", it.name, names(&sites))); continue };
+            let turned = Xf::turn(it.turn);
+            let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+            for p in &made.parts { for v in &p.v { let q = turned.p(*v); for i in 0..3 { lo[i] = lo[i].min(q[i]); hi[i] = hi[i].max(q[i]); } } }
+            let (hx, hy, mx, my) = ((hi[0] - lo[0]) / 2.0, (hi[1] - lo[1]) / 2.0, (hi[0] + lo[0]) / 2.0, (hi[1] + lo[1]) / 2.0);
+            let g = it.grid.unwrap_or([1, 1]);
+            let a = it.area.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            if g[0] * g[1] == 0 || g[0] * g[1] > 600 { bad.push(format!("{}: grid must make 1 to 600 copies", it.name)); continue; }
+            let mut wrong = None;
+            for r in 0..g[1] { for c in 0..g[0] {
+                let q = match it.pos { Some(p) if it.grid.is_none() => p, _ => [a[0] + (a[2] - a[0]) * (c as f64 + 0.5) / g[0] as f64, a[1] + (a[3] - a[1]) * (r as f64 + 0.5) / g[1] as f64] };
+                let (x, y) = ((q[0] - 0.5) * site.size[0], (q[1] - 0.5) * site.size[1]);
+                if !site.free(x, y, hx, hy) && wrong.is_none() {
+                    let why = if 2.0 * hx > site.size[0] || 2.0 * hy > site.size[1] { format!("it is {:.0} x {:.0} mm and the site only {:.0} x {:.0}; make it smaller", 2.0 * hx, 2.0 * hy, site.size[0], site.size[1]) }
+                        else if let (Some(f), None) = (site.nearest_free(x, y, hx, hy), it.grid) { format!("there is no room at pos [{:.2}, {:.2}] (edge, hinge, lock or another item); the nearest free place is pos [{:.2}, {:.2}]", q[0], q[1], f[0], f[1]) }
+                        else { format!("copy {c},{r} has no room at [{:.2}, {:.2}]; it needs {:.0} x {:.0} mm; use fewer or smaller copies, or an area that is free", q[0], q[1], 2.0 * hx, 2.0 * hy) };
+                    wrong = Some(why);
+                }
+                site.taken.push([x - hx, y - hy, x + hx, y + hy]);
+                spots.push(site.at.after(&Xf::shift([x - mx, y - my, -lo[2] - 0.3])).after(&turned));
+            } }
+            if let Some(w) = wrong { bad.push(format!("{} on {key}: {w}", it.name)); continue; }
+        }
         let own = Xf::shift(it.at).after(&Xf::face(it.face.unwrap_or([0.0, 0.0, 1.0]))).after(&Xf::turn(it.turn));
         let one = Repeat { count: 1, step: [0.0; 3], turn: 0.0, about: [0.0; 3] };
-        let rep = it.repeat.as_ref().unwrap_or(&one);
+        let many = Repeat { count: spots.len(), step: [0.0; 3], turn: 0.0, about: [0.0; 3] };
+        let rep = if spots.is_empty() { it.repeat.as_ref().unwrap_or(&one) } else { &many };
         if rep.count == 0 || rep.count > 1000 { bad.push(format!("{}: repeat count must be 1 to 1000", it.name)); continue; }
+        let first = parts.len();
         for k in 0..rep.count {
             let kf = k as f64;
             let round = Xf::shift(rep.about).after(&Xf::turn([0.0, 0.0, rep.turn * kf])).after(&Xf::shift(mul(rep.about, -1.0)));
-            let f = base.after(&Xf::shift(mul(rep.step, kf))).after(&round).after(&own);
+            let f = if spots.is_empty() { base.after(&Xf::shift(mul(rep.step, kf))).after(&round).after(&own) } else { spots[k] };
             let tag = if rep.count > 1 { format!("{}{k}", it.name) } else { it.name.clone() };
-            let mut m = Made { parts: made.parts.clone(), ports: made.ports.clone(), frames: made.frames.clone(), report: Value::Null };
+            let mut f = f;
+            if let Some(h) = &it.snap {
+                let Some(host) = range.get(h.as_str()) else { bad.push(format!("{}: snap names {h}, which is not there yet", it.name)); continue };
+                // shoot from the item's foot against the way it faces, and from outside, and take the nearest surface
+                let (o, d) = (f.t, mul(f.dir([0.0, 0.0, 1.0]), -1.0));
+                let best = parts[host.clone()].iter().flat_map(|p| [(p.shoot(o, d), 1.0), (p.shoot(o, mul(d, -1.0)), -1.0)]).filter_map(|(x, s)| x.map(|(t, _)| t * s)).min_by(|a: &f64, b| a.abs().total_cmp(&b.abs()));
+                match best { Some(t) if t.abs() < 400.0 => f.t = add(o, mul(d, t + 0.3)), _ => bad.push(format!("{}: there is nothing of {h} behind or before it to snap to; move it in front of a surface of {h} and let it face away from that surface", it.name)) }
+            }
+            let mut m = Made { parts: made.parts.clone(), ports: made.ports.clone(), frames: made.frames.clone(), sites: made.sites.clone(), path: made.path.clone(), report: Value::Null };
             m.apply(&f);
+            // a run that follows sites is mounted on them by itself
+            let auto = Mount { to: None, style: clip(), every: every(), material: None };
+            let mt = it.mount.as_ref().or(if hosts.is_empty() { None } else { Some(&auto) });
+            if let Some(mt) = mt {
+                let to: Vec<String> = match &mt.to { Some(t) => vec![t.clone()], None => hosts.clone() };
+                let mut host: Vec<&Part> = vec![];
+                for t in &to { match range.get(t.as_str()) { Some(r) => host.extend(&parts[r.clone()]), None => bad.push(format!("{}: mount names {t}, which is not there yet", it.name)) } }
+                if host.is_empty() { bad.push(format!("{}: mount needs \"to\": the item that holds it", it.name)); continue; }
+                match clips(&m, it, &host, mt.every, mt.style) { Ok(c) => { let x = mt.material.as_ref().or(it.trim.as_ref()).and_then(|n| mats.get(n.as_str()).copied()); m.parts.extend(c.into_iter().map(|mut p| { if let Some(x) = x { p.material = x; } p })); } Err(e) => bad.push(format!("{}: {e}", it.name)) }
+            }
             for (i, p) in m.parts.iter_mut().enumerate() {
-                if let Some(x) = paint.get(p.name.as_str()).copied().or(if i == 0 { main } else { trim }) { p.material = x; }
+                if let Some(x) = paint.get(p.name.as_str()).copied().or(if i == 0 { main } else if p.name.starts_with("mount") { None } else { trim }) { p.material = x; }
                 p.name = format!("{tag}_{}", p.name);
             }
             for q in &mut m.ports { q.name = format!("{tag}_{}", q.name); }
+            for q in &m.sites { let mut q = q.clone(); q.name = format!("{tag}.{}", q.name); sites.insert(q.name.clone(), (q, it.name.clone())); }
             for (n, x) in &m.frames { places.insert(format!("{tag}.{n}"), *x); }
             parts.extend(m.parts); ports.extend(m.ports);
         }
-        rows.push(json!({"name": it.name, "gen": it.gen, "copies": rep.count, "triangles": made.parts.iter().map(|p| p.t.len()).sum::<usize>() * rep.count}));
+        owner.resize(parts.len(), no);
+        range.insert(&it.name, first..parts.len());
+        let (lo, hi) = bounds(&parts[first..]);
+        let r1 = |x: f64| (x * 10.0).round() / 10.0;
+        rows.push(json!({"name": it.name, "gen": it.gen, "copies": rep.count, "box": [lo.map(r1), hi.map(r1)], "triangles": made.parts.iter().map(|p| p.t.len()).sum::<usize>() * rep.count}));
     }
     if !bad.is_empty() { return Err(bad); }
+    let (loose, pairs) = holds_together(s, &parts, &owner);
+    if s.strict && !loose.is_empty() { return Err(loose); }
     let mut m = finish(parts, ports, vec![])?;
+    m.report["loose"] = json!(loose);
+    m.report["contacts"] = json!(pairs);
+    m.report["hovering_on_purpose"] = json!(s.items.iter().filter_map(|i| i.hover.as_ref().map(|w| format!("{}: {w}", i.name))).collect::<Vec<_>>());
     m.report["items"] = json!(rows);
+    m.report["sites"] = sites.values().map(|(q, _)| (q.name.clone(), json!(q.size.map(f64::round)))).collect::<serde_json::Map<_, _>>().into();
     let n = m.parts.len();
     m.report["parts"] = json!(n);
     m.report.as_object_mut().unwrap().remove("ports");
     Ok(m)
 }
+fn names(sites: &HashMap<String, (Site, String)>) -> String {
+    let mut n: Vec<String> = sites.values().map(|(s, _)| format!("{} {:.0}x{:.0}", s.name, s.size[0], s.size[1])).collect();
+    n.sort();
+    n.truncate(60);
+    n.join(", ")
+}
+/// Turns points on sites, places and ports into coordinates, and leads the run round the edge where it changes from one surface to the next.
+fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String, (Site, String)>, ports: &[Port], hosts: &mut Vec<String>) -> Result<(), String> {
+    let r = spec["radius"].as_f64().unwrap_or(1.0);
+    let off = spec.as_object_mut().and_then(|o| o.remove("off")).and_then(|v| v.as_f64()).unwrap_or(1.2 * r + 4.0);
+    let Some(ps) = spec.get("points").and_then(Value::as_array).cloned() else { return Ok(()) };
+    let mut out: Vec<(V3, Option<V3>)> = vec![];                       // the point and the outward direction of its surface
+    for q in ps {
+        let vec = |v: &Value| serde_json::from_value::<V3>(v.clone()).map_err(|_| format!("{v} is not [x, y, z]"));
+        let (p, n) = if let Some(k) = q.get("to").and_then(Value::as_str) {
+            let Some((s, item)) = sites.get(k) else { return Err(format!("there is no site {k}; sites are {}", names(sites))) };
+            let u: [f64; 2] = serde_json::from_value(q["pos"].clone()).map_err(|_| format!("a point on {k} needs \"pos\": [0 to 1, 0 to 1]"))?;
+            if u.iter().any(|x| !(-0.001..=1.001).contains(x)) { return Err(format!("pos {u:?} on {k} must lie between 0 and 1")); }
+            if !hosts.contains(item) { hosts.push(item.clone()); }
+            let o = q.get("off").and_then(Value::as_f64).unwrap_or(off);
+            (s.at.p([(u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1], o]), Some(s.at.z))
+        } else if let Some(k) = q.get("into").and_then(Value::as_str) { // an end that plugs into a surface
+            let Some((s, _)) = sites.get(k) else { return Err(format!("there is no site {k}; sites are {}", names(sites))) };
+            let u: [f64; 2] = serde_json::from_value(q["pos"].clone()).unwrap_or([0.5, 0.5]);
+            (s.at.p([(u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1], -0.5]), None)
+        } else if let Some(k) = q.get("port").and_then(Value::as_str) {
+            let Some(x) = ports.iter().find(|x| x.name == k) else { return Err(format!("there is no port {k}")) };
+            (x.pos, None)
+        } else if let Some(k) = q.get("on").and_then(Value::as_str) {
+            let Some(f) = places.get(k) else { return Err(format!("there is no place {k} yet")) };
+            (f.p(vec(&q["at"])?), None)
+        } else { (vec(&q)?, None) };
+        if let (Some((p0, Some(a))), Some(b)) = (out.last().copied(), n) {
+            let l = cross(a, b);
+            if dot(a, b) < -0.95 { return Err("it jumps to the opposite side; add a point on the surface between them".into()); }
+            if len(l) > 0.2 {
+                // the line where both surfaces, moved outwards, meet; the run keeps its height up to there
+                let (da, db, c) = (dot(a, p0), dot(b, p), dot(a, b));
+                let k = 1.0 / (1.0 - c * c);
+                let base = add(mul(a, (da - db * c) * k), mul(b, (db - da * c) * k));
+                let u = unit(l);
+                let e = add(base, mul(u, dot(u, p0)));
+                if len(sub(e, p0)) > 4.2 * r && len(sub(e, p)) > 4.2 * r { out.push((e, None)); }
+            }
+        }
+        out.push((p, n));
+    }
+    spec["points"] = json!(out.iter().map(|x| x.0).collect::<Vec<_>>());
+    Ok(())
+}
+
+/// Clips along a run: a ring round the tube, a post to the nearest surface of the host, and a foot on it.
+fn clips(m: &Made, it: &Item, host: &[&Part], every: f64, style: gen_mount::Style) -> Result<Vec<Part>, String> {
+    if it.gen != "run" { return Err("mount is for a run; use snap for other items".into()); }
+    if !(5.0..=1e5).contains(&every) { return Err("mount every must be at least 5 mm".into()); }
+    let r = it.spec["radius"].as_f64().unwrap_or(1.0);
+    let mid = &m.path;                                                  // the run's own middle line: nothing is guessed from the mesh
+    let stiff = matches!(it.spec["kind"].as_str(), Some("pipe" | "neon"));
+    // spots: evenly along every straight stretch that has room for a clip clear of the bends; a flexible run is held evenly along its length
+    let mut spots: Vec<(V3, V3)> = vec![];
+    if stiff {
+        let runs: Vec<(V3, V3)> = mid.windows(2).map(|w| (w[0], w[1])).collect();
+        for need in [7.0 * r, 2.2 * r] {
+            for &(a, b) in &runs { let l = len(sub(b, a)); if l >= need { let k = ((l / every).round() as usize).max(1); for q in 0..k { spots.push((lerp(a, b, (q as f64 + 0.5) / k as f64), unit(sub(b, a)))); } } }
+            if !spots.is_empty() { break; }
+        }
+    } else {
+        let s: Vec<f64> = mid.windows(2).scan(0.0, |a, w| { *a += len(sub(w[1], w[0])); Some(*a) }).collect();
+        let total = s[s.len() - 1];
+        let k = ((total / every).round() as usize).max(2);
+        for q in 0..k { let w = total * (q as f64 + 0.5) / k as f64; let i = s.partition_point(|&x| x < w).min(s.len() - 1); let (a, b) = (mid[i], mid[i + 1]); let l = len(sub(b, a)); spots.push((lerp(a, b, 1.0 - (s[i] - w) / l), unit(sub(b, a)))); }
+    }
+    if spots.is_empty() { return Err("it has no straight stretch to clip on; make one at least 2.2 x radius long".into()); }
+    let mut out = vec![];
+    for (k, (p, dir)) in spots.into_iter().enumerate() {
+        let (q, _) = host.iter().map(|h| h.nearest(p)).min_by(|a, b| len(sub(a.0, p)).total_cmp(&len(sub(b.0, p)))).unwrap();
+        let away = len(sub(q, p));
+        if away < 0.9 * r { return Err(format!("it runs through the surface of its host near {:?}; keep its middle at least {:.1} mm away", p.map(f64::round), r + 2.0)); }
+        if away > 12.0 * r + 40.0 { return Err(format!("near {:?} it is {away:.0} mm away from its host, too far for a clip; run it closer along the surface", p.map(f64::round))); }
+        for (i, mut q) in gen_mount::make(style, r, p, dir, q).into_iter().enumerate() { q.name = format!("mount{k}_{}{i}", q.name); out.push(q); }
+    }
+    Ok(out)
+}
+
+/// Follows real contact from the first item (and the floor) outwards; everything that is not reached hangs in the air.
+fn holds_together(s: &Scene, parts: &[Part], owner: &[usize]) -> (Vec<String>, usize) {
+    let n = parts.len();
+    let mut reached: Vec<bool> = (0..n).map(|i| owner[i] == 0 || parts[i].bounds().0[2].abs() <= TOUCH_MM).collect();
+    let mut todo: Vec<usize> = (0..n).filter(|&i| reached[i]).collect();
+    let mut pairs = 0;
+    while let Some(i) = todo.pop() { for j in 0..n { if !reached[j] && touch(&parts[i], &parts[j]) { reached[j] = true; pairs += 1; todo.push(j); } } }
+    // things that hold on to each other but to nothing else are one problem with one fix
+    let mut out = vec![];
+    let mut seen = reached.clone();
+    let held: Vec<usize> = (0..n).filter(|&i| reached[i]).collect();
+    let hull: Vec<(V3, V3)> = parts.iter().map(|p| p.bounds()).collect();
+    let gap = |a: usize, b: usize| (0..3).map(|k| (hull[a].0[k] - hull[b].1[k]).max(hull[b].0[k] - hull[a].1[k]).max(0.0).powi(2)).sum::<f64>().sqrt();
+    for start in 0..n {
+        if seen[start] { continue; }
+        let (mut group, mut todo) = (vec![start], vec![start]);
+        seen[start] = true;
+        while let Some(i) = todo.pop() { for j in 0..n { if !seen[j] && touch(&parts[i], &parts[j]) { seen[j] = true; group.push(j); todo.push(j); } } }
+        if group.iter().any(|&i| s.items[owner[i]].hover.is_some()) { continue; }
+        let mut cand: Vec<(f64, usize, usize)> = group.iter().flat_map(|&a| held.iter().map(move |&b| (a, b))).map(|(a, b)| (gap(a, b), a, b)).collect();
+        cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best = (f64::MAX, start, held[0]);
+        for &(g, a, b) in cand.iter().take(24) { if g < best.0 { let d = apart(&parts[a], &parts[b]).min(apart(&parts[b], &parts[a])); if d < best.0 { best = (d, a, b); } } }
+        let (it, host) = (&s.items[owner[best.1]], s.items[owner[best.2]].name.as_str());
+        let mut names: Vec<&str> = vec![];
+        for &i in &group { let m = s.items[owner[i]].name.as_str(); if m != it.name && !names.contains(&m) { names.push(m); } }
+        let with = match names.len() { 0 => String::new(), k if k <= 6 => format!(", and with it {}", names.join(", ")), k => format!(", and with it {} and {} more", names[..6].join(", "), k - 6) };
+        let of = owner.iter().filter(|&&o| o == owner[best.1]).count();
+        let copy = if it.repeat.is_some() || of > 1 { format!(" (its part {})", parts[best.1].name) } else { String::new() };
+        let fix = if it.gen == "run" { format!("give it mount {{\"to\": \"{host}\"}}, or let its ends go into something") } else { format!("give it snap \"{host}\", move it {:.1} mm towards {host}, or put a post between them", best.0.max(0.1)) };
+        out.push(format!("{}{copy} hangs in the air{with}: the nearest thing that is held is {host}, {:.1} mm away. Fix: {fix}", it.name, best.0));
+    }
+    (out, pairs)
+}
 pub fn help() -> Value {
-    json!({"name": "scene", "makes": "many generator calls put together", "fields": {
-        "materials": "{name: {color: '#rrggbb', metallic, roughness, glow: '#rrggbb', strength}}",
-        "items": "[{name, gen: run|plate|turned|case, spec, material, trim, paint: {part: material}, turn: [x,y,z] degrees, face: [x,y,z] where its top points, at: [x,y,z], on: 'box.lid', repeat: {count, step, turn, about}}]"}})
+    json!({"name": "scene", "makes": "many generator calls put together so that they hold", "fields": {
+        "materials": "{name: {color: '#rrggbb', metallic, roughness} or {glow: '#rrggbb', strength}}",
+        "items": "[{name, gen, spec, material, trim, paint: {part: material}, ...one way to place it}]",
+        "place it 1: on a site (best)": "to: '<item>.<site>', pos: [across, up] as shares 0 to 1 of the site, default the middle; grid: [columns, rows] for many copies, with area: [x0, y0, x1, y1] for a part of the site; turn: [x, y, z] degrees. It is laid on that surface, always touches it, and is refused where there is no room. Items make new sites: a plate has top, left, right, upper, lower; a turned piece with a flat top has top",
+        "place it 2: free": "at: [x, y, z], face: direction its top points to, turn, repeat: {count, step, turn, about}, snap: '<item>' moves it onto that item, on: 'box.lid' as if the lid were closed",
+        "points of a run": "each point is {to: '<item>.<site>', pos: [across, up]}: along that surface at a small distance; or {into: '<item>.<site>', pos}: an end that plugs into it; or {on: 'box.lid', at: [x, y, z]}; or [x, y, z]. Where it goes from one surface to the next it is led round the edge by itself. off: distance of its middle from the surface",
+        "mount": "for runs: {style: 'clip' | 'block' | 'bracket', every: mm, material}. A run that follows sites gets clips by itself; mount only changes them. With free points also to: '<item>'",
+        "hover": "a reason why it may float: only for energy, light or magnetism"},
+        "rule": "Everything must really touch something that is held by the first item or stands on the floor, else the scene is refused.",
+        "mount styles": gen_mount::STYLES,
+        "example items": [{"name": "panel", "gen": "plate", "spec": {"size": [120, 70], "thickness": 4, "corner": 12}, "to": "box.front", "pos": [0.2, 0.5], "material": "dark"},
+            {"name": "led", "gen": "turned", "spec": {"outline": [[0, 0], [3, 0], [3, 2], [0, 3]]}, "to": "panel.top", "grid": [5, 1], "area": [0.1, 0.8, 0.9, 1.0], "material": "cyan"},
+            {"name": "tube", "gen": "run", "spec": {"kind": "neon", "radius": 4, "points": [{"to": "box.left", "pos": [0.1, 0.3]}, {"to": "box.left", "pos": [0.8, 0.3]}, {"to": "box.front", "pos": [0.3, 0.3]}, {"to": "box.front", "pos": [0.4, 0.15]}, {"to": "box.front", "pos": [0.9, 0.15]}], "start": "cap", "end": "cap"}, "material": "cyan", "mount": {"style": "bracket", "every": 90}}]})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mounts_sit_exactly_on_the_middle_of_the_run() {
+        for (kind, extra) in [("neon", json!({"bend_radius": 14})), ("pipe", json!({"bend_radius": 14, "sides": 48})), ("cable", json!({"sag": 0}))] {
+            let mut spec = json!({"kind": kind, "radius": 4, "points": [{"to": "box.left", "pos": [0.1, 0.3]}, {"to": "box.left", "pos": [0.5, 0.3]}, {"to": "box.left", "pos": [0.7, 0.6]}, {"to": "box.front", "pos": [0.2, 0.2]}, {"to": "box.front", "pos": [0.9, 0.2]}]});
+            for (k, v) in extra.as_object().unwrap() { spec[k] = v.clone(); }
+            let s: Scene = serde_json::from_value(json!({"items": [{"name": "box", "gen": "case", "spec": {"size": [440, 300, 250], "lid": 80, "wall": 12, "corner": 30, "lock": false}}, {"name": "t", "gen": "run", "spec": spec}]})).unwrap();
+            let m = make(&s).unwrap_or_else(|e| panic!("{kind}: {e:?}"));
+            let tube = m.parts.iter().find(|p| p.name.starts_with("t_") && p.name.ends_with("_body")).unwrap();
+            let rings: Vec<&Part> = m.parts.iter().filter(|p| p.name.contains("_mount") && p.name.contains("ring")).collect();
+            assert!(rings.len() >= 4, "{kind}: {}", rings.len());
+            for q in rings {
+                let c = mul(q.v.iter().fold([0.0; 3], |a, &v| add(a, v)), 1.0 / q.v.len() as f64);
+                let d = len(sub(tube.nearest(c).0, c));                 // from the ring's middle to the tube's skin: the tube's radius
+                let skin = if kind == "pipe" { 4.0 - 0.12 * 4.0 } else { 4.0 };     // a pipe is hollow: its nearest skin is the bore
+                assert!((d - skin).abs() < 0.12, "{kind}: {} is {:.2} mm off the middle", q.name, (d - skin).abs());
+            }
+        }
+    }
 }

@@ -1,0 +1,9 @@
+[package]
+name = "gen-mount"
+version.workspace = true
+edition.workspace = true
+description = "What holds a round run to a surface: clip, block, bracket"
+
+[dependencies]
+shape = { path = "../shape" }
+serde.workspace = true

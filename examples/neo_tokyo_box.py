@@ -47,11 +47,12 @@ panel("lid_top", [0, -6, H], UP, [352, 206], 34, on="box.lid")
 panel("lid_top_mid", [0, -6, H + 4], UP, [190, 92], 24, 6, "dark", 4, on="box.lid")
 add("foot", "turned", {"outline": [[0, 0], [17, 0], [20, 4], [20, 10], [14, 14], [0, 14]], "teeth": 20, "depth": 1.5, "teeth_from": 18}, at=[X - 46, Y - 46, -13], material="dark", repeat={"count": 4, "turn": 90, "about": [0, 0, 0]})
 I[-1]["at"] = [105, 105, -13]
-add("led", "turned", {"outline": [[0, 0], [2.6, 0], [2.6, 1.5], [1.6, 2.8], [0, 3]], "sides": 20}, at=[-58, -Y - 3.8, 150], face=FRONT, material="amber", repeat={"count": 3, "step": [-11, 0, 0]})
+add("led", "turned", {"outline": [[0, 0], [2.6, 0], [2.6, 1.5], [1.6, 2.8], [0, 3]], "sides": 20}, at=[-88, -Y - 12, 139], face=FRONT, material="amber", snap="front_l", repeat={"count": 3, "step": [-11, 0, 0]})
 
 
 # ---- the neon: three tubes that jog their way round the box
-def neon(name, pts, mat, r=4.0, bend=13, **k):
+def neon(name, pts, mat, r=4.0, bend=13, to="box", every=120, **k):
+    k["mount"] = {"to": to, "every": every, "material": "steel"}
     add(name, "run", {"kind": "neon", "radius": r, "points": pts, "bend_radius": bend, "start": "cap", "end": "cap"}, material=mat, trim="steel", **k)
 
 
@@ -62,20 +63,6 @@ neon("neon_lid", [[-N, 118, 196], [-N, 40, 196], [-N, 10, 226], [-N, -90, 226], 
                   [N, 40, 196], [N, 118, 196]], "magenta", on="box.lid")
 neon("neon_lid_top", [[-150, 84, H + 10], [-150, -50, H + 10], [-120, -86, H + 10], [120, -86, H + 10], [150, -50, H + 10], [150, 84, H + 10]], "cyan", 3.2, on="box.lid")
 
-
-def clip(name, at, along, wall, on=None):
-    """A ring round the tube and a foot to the wall."""
-    k = {"on": on} if on else {}
-    add(name, "turned", {"outline": [[4.2, -5], [7, -5], [7.6, -4], [7.6, 4], [7, 5], [4.2, 5], [4.2, -5]], "sides": 24}, at=at, face=along, material="steel", **k)
-    n = [-x for x in wall]
-    add(name + "_foot", "plate", {"size": [8, 8], "thickness": 8, "corner": 1.5}, at=[at[i] + wall[i] * 12.5 for i in range(3)], face=n, material="dark", **k)
-
-
-for i, (p, a, w) in enumerate([([-N, 90, 100], BACK, RIGHT), ([-N, -20, 60], BACK, RIGHT), ([-182, F, 124], RIGHT, BACK), ([0, F, 64], RIGHT, BACK), ([150, F, 104], RIGHT, BACK),
-                               ([N, 100, 60], BACK, LEFT), ([N, -14, 108], BACK, LEFT), ([150, F, 38], RIGHT, BACK), ([-60, F, 38], RIGHT, BACK)]):
-    clip(f"clip{i}", p, a, w)
-for i, (p, a, w) in enumerate([([-N, 80, 196], BACK, RIGHT), ([N, 80, 196], BACK, LEFT), ([-N, -40, 226], BACK, RIGHT), ([N, -40, 226], BACK, LEFT), ([-160, F, 200], RIGHT, BACK), ([160, F, 200], RIGHT, BACK)]):
-    clip(f"lid_clip{i}", p, a, w, "box.lid")
 
 # ---- the power pack on the back, its cells, the hinge motors and the cables
 AY, AZ = 159, 169.3                                         # the hinge axis the case reports
@@ -114,6 +101,8 @@ for s, n in ((-1, "l"), (1, "r")):
 # ---- inside: the machine nobody can explain
 Z = 96
 panel("deck", [0, 0, Z - 8], UP, [414, 274], 20, 0, "dark", 8)
+add("deck_post", "turned", {"outline": [[0, 0], [11, 0], [11, 4], [7, 8], [7, 68], [10, 76.5], [0, 76.5]], "sides": 8}, at=[170, 110, 12], material="steel", repeat={"count": 2, "step": [-340, 0, 0]})
+add("deck_post_f", "turned", {"outline": [[0, 0], [11, 0], [11, 4], [7, 8], [7, 68], [10, 76.5], [0, 76.5]], "sides": 8}, at=[170, -110, 12], material="steel", repeat={"count": 2, "step": [-340, 0, 0]})
 panel("deck_l", [-134, -62, Z], UP, [116, 116], 14, 0, "panel", 3)
 panel("deck_r", [134, -62, Z], UP, [116, 116], 14, 0, "panel", 3)
 neon("glow_rim", [[-60, 128, Z + 6], [-198, 128, Z + 6], [-198, -128, Z + 6], [198, -128, Z + 6], [198, 128, Z + 6], [60, 128, Z + 6]], "purple", 2.6, 12)
@@ -127,7 +116,7 @@ for i in range(7):
 for i in range(6):
     add(f"spacer{i}", "turned", {"outline": [[0, -4], [17, -4], [17, 4], [0, 4]], "teeth": 12, "depth": 3, "teeth_from": 10}, at=[-115 + 46 * i, RY, RZ], face=RIGHT, material="dark")
 for s, n in ((-1, "l"), (1, "r")):
-    panel(f"cheek_{n}", [s * 160, RY, RZ - 6], [s, 0, 0], [54, 70], 16, 0, "panel", 9)
+    panel(f"cheek_{n}", [s * 160, RY, RZ - 6], [s, 0, 0], [54, 73], 16, 0, "panel", 9)
     add(f"cheek_cap_{n}", "turned", {"outline": [[0, 0], [12, 0], [12, 4], [8, 7], [0, 7]], "sides": 6}, at=[s * 169, RY, RZ], face=[s, 0, 0], material="brass")
 # the core: an orb held in three tilted rings
 C = [0, -44, Z]
@@ -139,6 +128,21 @@ add("orb", "turned", {"outline": orb, "sides": 10}, at=[0, -44, OZ], material="c
 for i, (r, tilt, m) in enumerate([(29, [64, 18, 0], "violet_steel"), (36, [-38, 52, 0], "steel"), (43, [78, -40, 0], "violet_steel")]):
     add(f"gimbal{i}", "turned", {"outline": [[r, -3], [r + 3.4, -3], [r + 3.4, 3], [r, 3], [r, -3]], "teeth": 18 + 6 * i, "depth": 1.1, "teeth_from": r + 1, "sides": 64}, at=[0, -44, OZ], turn=tilt, material=m)
     add(f"gimbal_glow{i}", "turned", {"outline": [[r - 0.8, -0.9], [r + 0.4, -0.9], [r + 0.4, 0.9], [r - 0.8, 0.9], [r - 0.8, -0.9]], "sides": 64}, at=[0, -44, OZ], turn=tilt, material="violet")
+def lowest(r, tilt):
+    """The lowest point of a tilted ring: where its strut meets it."""
+    (sx, cx), (sy, cy) = ((math.sin(math.radians(t)), math.cos(math.radians(t))) for t in tilt[:2])
+    n = [sy * cx, -sx, cy * cx]                           # the ring's axis after turning about x, then y
+    d = [-n[2] * n[0], -n[2] * n[1], 1 - n[2] * n[2]]
+    m = math.sqrt(sum(v * v for v in d))
+    return [-r * v / m for v in d]
+
+
+add("orb_stem", "turned", {"outline": [[0, 0], [9, 0], [9, 3], [4, 8], [4, 18], [7, 23], [0, 23]], "sides": 12}, at=[0, -44, Z + 19], material="steel")
+for i, (r, tilt) in enumerate([(30.7, [64, 18, 0]), (37.7, [-38, 52, 0]), (44.7, [78, -40, 0])]):
+    q = lowest(r, tilt)
+    top = [q[0], q[1] - 44, OZ + q[2]]
+    foot = [q[0] * 0.9, q[1] * 0.9 - 44, Z + 3]
+    add(f"strut{i}", "run", {"kind": "pipe", "radius": 1.8, "points": [[round(v, 2) for v in p] for p in (foot, top)]}, material="steel")
 for k in range(4):
     a = math.radians(45 + 90 * k)
     px, py = 66 * math.cos(a), -44 + 66 * math.sin(a)

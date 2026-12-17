@@ -41,7 +41,15 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
         let up = (0.5 * h).min(0.6 * t).max(0.2);
         parts.push(Part::loft(&format!("bar{k}"), FITTING, &[(o(0.0), 0.6 * t), (o(0.0), t + 0.6 * up), (o(0.25 * up.min(0.4 * h)), t + up)]));
     }
-    finish(parts, vec![], vec![])
+    let mut sites = vec![];
+    if s.bars == 0 { sites.push(Site::new("top", [0.0, 0.0, 1.0], [0.0, 0.0, t], [x - 2.0 * b, y - 2.0 * b])); }
+    let h = t - b;
+    if h >= 6.0 {
+        for (n, d, m, w) in [("left", [-1.0, 0.0, 0.0], [-x / 2.0, 0.0, h / 2.0], y), ("right", [1.0, 0.0, 0.0], [x / 2.0, 0.0, h / 2.0], y), ("lower", [0.0, -1.0, 0.0], [0.0, -y / 2.0, h / 2.0], x), ("upper", [0.0, 1.0, 0.0], [0.0, y / 2.0, h / 2.0], x)] {
+            if w - 2.0 * c > 2.0 { sites.push(Site::new(n, d, m, [w - 2.0 * c, h])); }
+        }
+    }
+    Ok(finish(parts, vec![], vec![])?.with(sites))
 }
 pub fn help() -> Value {
     json!({"name": "plate", "makes": "a slab with cut corners and a bevel: panel, housing, button, screen; with bars a vent", "units": "mm; lies on z = 0, centred", "fields": {

@@ -12,6 +12,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gen-mount"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "shape",
+]
+
+[[package]]
 name = "gen-plate"
 version = "0.1.0"
 dependencies = [
@@ -43,6 +51,7 @@ name = "gen3d"
 version = "0.1.0"
 dependencies = [
  "gen-case",
+ "gen-mount",
  "gen-plate",
  "gen-run",
  "gen-turned",
