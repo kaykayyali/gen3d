@@ -1,0 +1,11 @@
+[package]
+name = "gen-kit"
+version.workspace = true
+edition.workspace = true
+description = "Finished sub-assemblies: keyboard, gauges, rotors, battery, screen and others, each scaled to the size asked for"
+
+[dependencies]
+shape = { path = "../shape" }
+gen-turned = { path = "../gen-turned" }
+serde.workspace = true
+serde_json.workspace = true

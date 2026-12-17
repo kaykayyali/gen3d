@@ -81,7 +81,8 @@ pub fn call(gen: &str, spec: &Value) -> Result<Made, Vec<String>> {
     fn read<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Vec<String>> { serde_json::from_value(v.clone()).map_err(|e| vec![format!("the spec is not valid: {e}")]) }
     match gen {
         "run" => gen_run::make(&read(spec)?), "plate" => gen_plate::make(&read(spec)?), "turned" => gen_turned::make(&read(spec)?), "case" => gen_case::make(&read(spec)?),
-        _ => Err(vec![format!("there is no generator {gen}; there are run, plate, turned and case")]),
+        g if gen_kit::is_kit(g) => gen_kit::make(g, &read(spec)?),
+        _ => Err(vec![format!("there is no generator {gen}; there are run, plate, turned, case, {}", gen_kit::names().join(", "))]),
     }
 }
 pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
@@ -94,6 +95,8 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
             (a, g) => bad.extend([a.err(), g.err()].into_iter().flatten().map(|e| format!("material {n}: {e}"))),
         }
     }
+    // lit details of a sub-assembly take the scene's own glow colour when nothing is said about them
+    let glow = s.materials.iter().filter(|(_, m)| m.glow.is_some()).map(|(n, _)| n).min().and_then(|n| mats.get(n.as_str()).copied());
     let (mut parts, mut ports, mut places, mut rows) = (Vec::<Part>::new(), vec![], HashMap::<String, Xf>::new(), vec![]);
     let mut sites: HashMap<String, (Site, String)> = HashMap::new();
     let mut runs: Vec<(usize, f64, Vec<V3>, [End; 2])> = vec![];        // for the check that no run goes through something
@@ -113,7 +116,9 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
         let mut ends = [End::Free; 2];
         if it.gen == "run" { match route(&mut spec, &places, &sites, &ports, &mut hosts, &range) { Ok(e) => ends = e, Err(e) => { bad.push(format!("{}: {e}", it.name)); continue; } } }
         let made = match call(&it.gen, &spec) { Ok(m) => m, Err(e) => { bad.extend(e.into_iter().map(|x| format!("{}: {x}", it.name))); continue; } };
-        for k in paint.keys() { if !made.parts.iter().any(|p| p.name == *k) { bad.push(format!("{}: paint names a part {k} that is not there; parts are {}", it.name, made.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "))); } }
+        let kit = gen_kit::is_kit(&it.gen);
+        if kit { if let Some(k) = paint.keys().find(|k| !gen_kit::ROLES.contains(k)) { bad.push(format!("{}: paint names a role {k} that is not there; roles are {}", it.name, gen_kit::ROLES.join(", "))); } }
+        else { for k in paint.keys() { if !made.parts.iter().any(|p| p.name == *k) { bad.push(format!("{}: paint names a part {k} that is not there; parts are {}", it.name, made.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "))); } } }
         // on a site: work out every spot, check that it fits and that nothing else is there
         let mut spots: Vec<Xf> = vec![];
         if let Some(key) = &it.to {
@@ -178,7 +183,8 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
             }
             if it.gen == "run" { runs.push((no, spec["radius"].as_f64().unwrap_or(1.0), m.path.clone(), ends)); }
             for (i, p) in m.parts.iter_mut().enumerate() {
-                if let Some(x) = paint.get(p.name.as_str()).copied().or(if i == 0 { main } else if p.name.starts_with("mount") { None } else { trim }) { p.material = x; }
+                let role = p.name.split('_').next().unwrap_or("");
+                if let Some(x) = if kit { paint.get(role).copied().or(match role { "body" => main, "metal" => trim, "light" => glow, _ => None }) } else { paint.get(p.name.as_str()).copied() }.or(if kit { None } else if i == 0 { main } else if p.name.starts_with("mount") { None } else { trim }) { p.material = x; }
                 p.name = format!("{tag}_{}", p.name);
             }
             for q in &mut m.ports { q.name = format!("{tag}_{}", q.name); }
@@ -423,7 +429,7 @@ pub fn help() -> Value {
     json!({"name": "scene", "makes": "many generator calls put together so that they hold", "fields": {
         "materials": "{name: {color: '#rrggbb', metallic, roughness} or {glow: '#rrggbb', strength}}",
         "items": "[{name, gen, spec, material, trim, paint: {part: material}, ...one way to place it}]",
-        "place it 1: on a site (best)": "to: '<item>.<site>', pos: [across, up] as shares 0 to 1 of the site, default the middle; grid: [columns, rows] for many copies, with area: [x0, y0, x1, y1] for a part of the site; turn: [x, y, z] degrees. It is laid on that surface, always touches it, and is refused where there is no room. Items make new sites: a plate has top, left, right, upper, lower; a turned piece with a flat top has top",
+        "place it 1: on a site (best)": "to: '<item>.<site>', pos: [across, up] as shares 0 to 1 of the site, default the middle; grid: [columns, rows] for many copies, with area: [x0, y0, x1, y1] for a part of the site; turn: [x, y, z] degrees. It is laid on that surface, always touches it, and is refused where there is no room. Items make new sites: a plate has top, left, right, upper, lower; a turned piece with a flat top has top; battery has plus and minus, sockets has socket0 and on, core has top",
         "place it 2: free": "at: [x, y, z], face: direction its top points to, turn, repeat: {count, step, turn, about}, snap: '<item>' moves it onto that item, on: 'box.lid' as if the lid were closed",
         "points of a run": "each point is {to: '<item>.<site>', pos: [across, up]}: along that surface at a small distance; or {into: '<item>.<site>', pos}: an end that plugs into it; or {on: 'box.lid', at: [x, y, z]}; or [x, y, z]. Where it goes from one surface to the next it is led round the edge by itself. off: distance of its middle from the surface",
         "mount": "for runs: {style: 'clip' | 'block' | 'bracket', every: mm, material}. A run that follows sites is held by itself: a mount on every straight stretch and a screwed block at each end; mount only changes them. Mounts are part of the look: give them a material that stands out from what they sit on. With free points also to: '<item>'",
@@ -463,6 +469,17 @@ mod tests {
                 {"name": "t", "gen": "run", "spec": {"kind": "neon", "radius": 5, "points": [{"to": "box.front", "pos": [x, 0.1]}, {"to": "box.left", "pos": [1.0 - x, 0.08]}, {"to": "box.left", "pos": [0.5, 0.08]}, {"to": "box.back", "pos": [0.5, 0.1]}]}}]})).unwrap();
             make(&s).unwrap_or_else(|e| panic!("{x}: {e:?}"));
         }
+    }
+    #[test]
+    fn sub_assemblies_are_painted_by_role_and_cables_plug_into_them() {
+        let s = |role: &str| serde_json::from_value::<Scene>(json!({"materials": {"red": {"color": "#ff0000"}, "b_glow": {"glow": "#00ff00"}, "a_glow": {"glow": "#ff00ff"}}, "items": [{"name": "deck", "gen": "plate", "spec": {"size": [400, 300], "thickness": 10}},
+            {"name": "bat", "gen": "battery", "spec": {"size": [120, 90]}, "to": "deck.top", "pos": [0.2, 0.5], "material": "red", "paint": {role: "red"}},
+            {"name": "plug", "gen": "sockets", "spec": {"size": [80, 40]}, "to": "deck.top", "pos": [0.8, 0.5]},
+            {"name": "wire", "gen": "run", "spec": {"kind": "cable", "radius": 2, "sag": 0, "points": [{"into": "bat.plus"}, [-80, 35, 90], [80, 5, 90], {"into": "plug.socket0"}]}}]})).unwrap();
+        let m = make(&s("accent")).unwrap_or_else(|e| panic!("{e:?}"));
+        let of = |n: &str| m.parts.iter().find(|p| p.name.starts_with(n)).unwrap().material.name;
+        assert_eq!((of("bat_body"), of("bat_accent"), of("bat_light"), of("bat_metal")), ("M_red", "M_red", "M_a_glow", "M_Kit_Metal"));
+        assert!(make(&s("keys")).err().unwrap()[0].contains("roles are body"));
     }
     #[test]
     fn a_run_through_a_part_is_refused() {

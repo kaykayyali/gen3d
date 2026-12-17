@@ -11,5 +11,6 @@ gen-plate = { path = "../gen-plate" }
 gen-turned = { path = "../gen-turned" }
 gen-case = { path = "../gen-case" }
 gen-mount = { path = "../gen-mount" }
+gen-kit = { path = "../gen-kit" }
 serde.workspace = true
 serde_json.workspace = true

@@ -21,6 +21,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("brief"); ap.add_argument("out"); ap.add_argument("--gen3d", required=True); ap.add_argument("--url", required=True)
 ap.add_argument("--model", required=True); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--replies", type=int, default=6); ap.add_argument("--workers", type=int, default=1)
 ap.add_argument("--look", default="", help="command that makes pictures: called with <model.glb> <out_dir> <start of the names to look at closely>"); ap.add_argument("--rounds", type=int, default=2)
+ap.add_argument("--no-library", action="store_true", help="leave the finished sub-assemblies out, to measure what they bring")
 A = ap.parse_args()
 OUT = Path(A.out); OUT.mkdir(parents=True, exist_ok=True)
 BRIEF = Path(A.brief).read_text(encoding="utf-8").strip()
@@ -33,7 +34,10 @@ def gen3d(*a, stdin=None):
     return json.loads(subprocess.run([A.gen3d, *a], input=stdin, capture_output=True, text=True, encoding="utf-8").stdout)
 
 
-MANUAL = "\n".join(json.dumps(gen3d("params", g), ensure_ascii=False) for g in ("case", "plate", "turned", "run", "scene"))
+MANUAL = "\n".join(json.dumps(gen3d("params", g), ensure_ascii=False) for g in ("case", "plate", "turned", "run", *([] if A.no_library else ["library"]), "scene"))
+LIB = "" if A.no_library else """
+- Use the library: where a finished sub-assembly does the job or comes close, place it big enough to be seen and paint it to fit, instead of building it from plates and turned pieces.
+  Join them with runs, and add your own plates and turned pieces for the shape of the object and for what the library does not have. Do not use one that has no reason to be there."""
 SYSTEM = f"""You are a 3D designer. You make objects only by calling generators; they do all geometry. Units are mm, z is up, the floor is z = 0, the front faces -y.
 
 THE GENERATORS
@@ -48,7 +52,7 @@ HOW TO BUILD WELL
 - Mounts, screws and end blocks should be seen: give them a material lighter or brighter than what they sit on (in `mount`, field material).
 - A turned piece lies along x with turn [0, 90, 0], along y with turn [90, 0, 0].
 - Detail is made of many small items: use grid for keys, lights, screws, cells. Layer: big shape, panel on it, parts on the panel, small lights on those.
-- Materials with glow are light sources: strength 1.5 to 4 reads as coloured light, more washes out to white. Use few glow colours, and dark or metal parts between them."""
+- Materials with glow are light sources: strength 1.5 to 4 reads as coloured light, more washes out to white. Use few glow colours, and dark or metal parts between them.{LIB}"""
 
 
 def ask(messages, tool, think, seed):
@@ -186,11 +190,11 @@ def work(gi, fault=None):
            (f"\nBeing made by someone else right now or later, so leave room: " + "; ".join(f"{x['name']}: {x['what'][:260]}" for x in plan["groups"][gi + 1:gi + A.workers]) if A.workers > 1 and not fault else "") +
            f"\nMaterials you can use: {json.dumps(plan['materials'])}\nThe main item \"{first['name']}\" ({first['gen']}): {json.dumps(first['spec'])}; measured: {json.dumps(facts)}\nAlready there (name: lowest to highest corner, mm):\n" +
            "\n".join(f"{r['name']}: {r['box'][0]} to {r['box'][1]}" for r in have["items"]) +
-           "\nSites you can build on (width x height, mm): " + ", ".join(f"{k} {v[0]:.0f}x{v[1]:.0f}" for k, v in sorted(have["sites"].items()) if v[0] * v[1] > 300 and not re.search(r"[0-9]+\.", k)))
+           "\nSites you can build on (width x height, mm): " + ", ".join(f"{k} {v[0]:.0f}x{v[1]:.0f}" for k, v in sorted(have["sites"].items()) if (v[0] * v[1] > 300 and not re.search(r"[0-9]+\.", k)) or re.search(r"\.(plus|minus|socket\d+)$", k)))
     if fault:
         txt += (f"\n\nThe group as it is now: {json.dumps(old)}\n\nA critic looked at the whole and said about this group: {fault}\nMend that and keep what is good. Call add_items with ALL items of the group as it should be, changed and unchanged ones.")
     else:
-        txt += (f"\n\nCall add_items with all items of this group; be generous with detail, 8 to 30 items, and use grids. Start names with \"{tag}_\". You get {A.replies} replies; each call replaces the group. "
+        txt += (f"\n\nCall add_items with all items of this group; be generous with detail, {"8 to 30 items, and use grids" if A.no_library else "with sub-assemblies from the library where they fit and 3 to 25 items in all"}. Start names with \"{tag}_\". You get {A.replies} replies; each call replaces the group. "
                 + ("After a call you see pictures of it. " if A.look else "") + "When it looks right, answer with one sentence.")
     ms, best, tried, looks, k = base + [{"role": "user", "content": txt}], None, None, 0, 0
     if fault and A.look:
