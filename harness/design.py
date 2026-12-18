@@ -36,7 +36,9 @@ def gen3d(*a, stdin=None):
     return json.loads(subprocess.run([A.gen3d, *a], input=stdin, capture_output=True, text=True, encoding="utf-8").stdout)
 
 
-MANUAL = "\n".join(json.dumps(gen3d("params", g), ensure_ascii=False) for g in ("body", "case", "plate", "turned", "lamp", "cut", "run", *([] if A.no_library else ["library"]), "scene"))
+# the generators written in Rhai (engine/scripts) come from `gen3d list`, so a new script reaches the model with no change here
+SCRIPTS = [g["name"] for g in gen3d("list") if g["name"] not in ("body", "case", "plate", "turned", "lamp", "cut", "run", "library", "scene")]
+MANUAL = "\n".join(json.dumps(gen3d("params", g), ensure_ascii=False) for g in ("body", "case", "plate", "turned", "lamp", "cut", "run", *SCRIPTS, *([] if A.no_library else ["library"]), "scene"))
 HOW_MANY = "8 to 30 items, and use grids" if A.no_library else "with sub-assemblies from the library where they fit and 3 to 25 items in all"
 LIB = "" if A.no_library else """
 - Use the library: where a finished sub-assembly does the job or comes close, place it big enough to be seen and paint it to fit, instead of building it from plates and turned pieces.
@@ -50,6 +52,7 @@ HOW TO BUILD WELL
 - Stack generators. Every item offers sites; put the next item on a site with `to` and `pos`, then things on that item's own sites: a holder on a wall, a lamp on the holder.
   You need no coordinates for this, it always touches, and you are told when there is no room. Use `at` only when no site will do.
 - Start from a body; a case only when the object has a lid that opens. A body has no hinge or lock, so all of its walls are free.
+- A door, flap, hatch or small lid that opens is a hinged_panel, put on the wall it closes, never a plate floating beside it. A frame of round tubes (legs and rails, a rack, a stand, a bike frame) is one tube_frame with named nodes, not many runs.
   Shape it to the object: round corners, a taper, a bulge or a profile. Skids, legs and wheels go on its bottom site; then lift the body with `at` so they stand on the floor.
 - Put things on cells instead of guessing positions, and size them with "fill": 0.8 (80 % of the cell; plates and sub-assemblies take the cell's shape, other things keep theirs): every site is 3 x 3 cells, "to": "body.back:2,2" is its middle, row 1 the top row and column 1 the left
   seen from outside; on a top face row 1 is the back edge, on a bottom face the front edge. "body.back@3:1,5" uses 5 x 5 cells, "body.back:1,1-1,3" the whole top row.

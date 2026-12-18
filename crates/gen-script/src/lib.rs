@@ -1,0 +1,240 @@
+//! Generators written in Rhai. A script in `engine/scripts/<name>.rhai` holds a generator's rules (what fits, how parts
+//! are laid out, what it refuses); this crate gives it the geometry kernels from `shape` and runs the same checks as
+//! every other generator. Scripts are read on every call, so a rule changes without a rebuild.
+//!
+//! A script defines `fn help()` (a map: makes, fields, example, places) and `fn make(s)`, which reads the spec map `s`
+//! and returns a `model()`. It refuses a spec with `throw "why"` or `throw ["why", "and why"]`.
+use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Scope, AST};
+use serde_json::{json, Value};
+use shape::*;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// Where the scripts are: `GEN3D_SCRIPTS`, else `scripts` next to the program, else the source tree's.
+pub fn dir() -> PathBuf {
+    if let Ok(d) = std::env::var("GEN3D_SCRIPTS") { return d.into(); }
+    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("scripts"))).filter(|d| d.is_dir()) { return d; }
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts"))
+}
+pub fn names() -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir()).into_iter().flatten().flatten()
+        .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".rhai")).map(str::to_string)).filter(|n| !n.starts_with('_')).collect();
+    v.sort();
+    v
+}
+pub fn is_script(name: &str) -> bool { names().iter().any(|n| n == name) }
+
+/// What a script builds: parts, places that swing (like a lid), sites to put things on, extra report.
+#[derive(Clone, Default)]
+pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>, report: Map }
+
+fn f(d: &Dynamic) -> Result<f64, Box<EvalAltResult>> {
+    d.as_float().or_else(|_| d.as_int().map(|i| i as f64)).map_err(|t| format!("a number was wanted, not {t}").into())
+}
+fn v3(a: &Array) -> Result<V3, Box<EvalAltResult>> {
+    if a.len() != 3 { return Err(format!("a point is [x, y, z], not {} numbers", a.len()).into()); }
+    Ok([f(&a[0])?, f(&a[1])?, f(&a[2])?])
+}
+fn arr(v: V3) -> Array { v.iter().map(|x| Dynamic::from_float(*x)).collect() }
+fn pts2(a: &Array) -> Result<Vec<[f64; 2]>, Box<EvalAltResult>> {
+    a.iter().map(|p| { let p = p.clone().into_array().map_err(|t| format!("a 2D point is [x, y], not {t}"))?; if p.len() != 2 { return Err("a 2D point is [x, y]".into()); } Ok([f(&p[0])?, f(&p[1])?]) }).collect()
+}
+fn pts3(a: &Array) -> Result<Vec<V3>, Box<EvalAltResult>> {
+    a.iter().map(|p| v3(&p.clone().into_array().map_err(|t| format!("a point is [x, y, z], not {t}"))?)).collect()
+}
+/// Material names live as long as the program; the same name is kept once.
+fn leak(name: &str) -> &'static str {
+    static NAMES: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+    let mut g = NAMES.lock().unwrap();
+    *g.get_or_insert_with(HashMap::new).entry(name.to_string()).or_insert_with(|| Box::leak(name.to_string().into_boxed_str()))
+}
+/// A turn by `deg` about the line through `o` along `axis`.
+fn about(o: V3, axis: V3, deg: f64) -> Xf {
+    let k = unit(axis);
+    let (s, c) = deg.to_radians().sin_cos();
+    let r = |v: V3| add(add(mul(v, c), mul(cross(k, v), s)), mul(k, dot(k, v) * (1.0 - c)));
+    let x = Xf { x: r([1.0, 0.0, 0.0]), y: r([0.0, 1.0, 0.0]), z: r([0.0, 0.0, 1.0]), t: [0.0; 3] };
+    Xf::shift(o).after(&x).after(&Xf::shift(mul(o, -1.0)))
+}
+fn moved(p: &Part, x: &Xf) -> Part { let mut q = p.clone(); for v in &mut q.v { *v = x.p(*v); } q }
+/// A rounded or cut box outline as a loft: bevel on the top and bottom edges, corners cut at 45 degrees.
+fn slab(name: &str, m: Material, w: f64, d: f64, h: f64, corner: f64, bevel: f64) -> Part {
+    let b = bevel.clamp(0.0, 0.45 * h.min(w).min(d));
+    if b <= 1e-6 { return Part::loft(name, m, &[(cut_rect(w, d, corner), 0.0), (cut_rect(w, d, corner), h)]); }
+    let c = corner.max(1.2 * b);
+    Part::loft(name, m, &[(inset(w, d, c, b), 0.0), (cut_rect(w, d, c), b), (cut_rect(w, d, c), h - b), (inset(w, d, c, b), h)])
+}
+
+fn engine() -> Engine {
+    let mut e = Engine::new();
+    e.set_max_operations(50_000_000).set_max_call_levels(64).set_max_expr_depths(128, 64);
+    e.register_type_with_name::<Material>("Material").register_type_with_name::<Part>("Part").register_type_with_name::<Model>("Model");
+    // materials: the scene repaints the first part with the item's material and the rest with its trim
+    e.register_fn("mat", |n: &str, c: Array, metal: Dynamic, rough: Dynamic| -> Result<Material, Box<EvalAltResult>> { Ok(Material::new(leak(n), v3(&c)?, f(&metal)?, f(&rough)?)) });
+    e.register_fn("glow", |n: &str, c: Array, k: Dynamic| -> Result<Material, Box<EvalAltResult>> { Ok(Material::glow(leak(n), v3(&c)?, f(&k)?)) });
+    e.register_fn("fitting", || FITTING);
+    e.register_fn("screw_steel", || SCREW);
+    // solids; every one is closed, with UVs at the engine's texel density
+    e.register_fn("slab", |n: &str, m: Material, w: Dynamic, d: Dynamic, h: Dynamic, corner: Dynamic, bevel: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let (w, d, h) = (f(&w)?, f(&d)?, f(&h)?);
+        if w <= 0.0 || d <= 0.0 || h <= 0.0 { return Err(format!("slab {n}: size must be above 0, not {w} x {d} x {h}").into()); }
+        Ok(slab(n, m, w, d, h, f(&corner)?, f(&bevel)?))
+    });
+    e.register_fn("loft", |n: &str, m: Material, rings: Array| -> Result<Part, Box<EvalAltResult>> {
+        let mut r = vec![];
+        for q in rings { let q = q.into_array().map_err(|t| format!("loft {n}: a ring is [outline, z], not {t}"))?; if q.len() != 2 { return Err(format!("loft {n}: a ring is [outline, z]").into()); }
+            r.push((pts2(&q[0].clone().into_array().map_err(|t| format!("loft {n}: an outline is a list of [x, y], not {t}"))?)?, f(&q[1])?)); }
+        if r.len() < 2 || r.iter().any(|x| x.0.len() != r[0].0.len() || x.0.len() < 3) { return Err(format!("loft {n}: two or more outlines, each with the same number of points (3 or more)").into()); }
+        Ok(Part::loft(n, m, &r))
+    });
+    e.register_fn("rod", |n: &str, m: Material, a: Array, b: Array, r: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let (a, b, r) = (v3(&a)?, v3(&b)?, f(&r)?);
+        let l = len(sub(b, a));
+        if l < 1e-6 || r <= 0.0 { return Err(format!("rod {n}: its ends must differ and its radius be above 0").into()); }
+        Ok(Part::rod(n, m, Frame::at(a, sub(b, a)), r, 0.0, l, ((r * 0.6).ceil() as usize).clamp(16, 48)))
+    });
+    e.register_fn("lathe", |n: &str, m: Material, o: Array, axis: Array, outline: Array| -> Result<Part, Box<EvalAltResult>> {
+        let o2: Vec<(f64, f64)> = pts2(&outline)?.into_iter().map(|p| (p[0], p[1])).collect();
+        if o2.len() < 3 || o2.iter().any(|p| p.0 < 0.0) { return Err(format!("lathe {n}: an outline of 3 or more [radius, height], radius 0 or more").into()); }
+        let big = o2.iter().map(|p| p.0).fold(0.0, f64::max);
+        // the engine's rings never close on the axis: a point on it becomes a hair-thin bore
+        let o2: Vec<(f64, f64)> = o2.into_iter().map(|p| (p.0.max((0.03 * big).max(0.2)), p.1)).collect();
+        Ok(Part::ring(n, m, Frame::at(v3(&o)?, v3(&axis)?), &o2, ((big * 0.5).ceil() as usize).clamp(16, 64)))
+    });
+    e.register_fn("ball", |n: &str, m: Material, c: Array, r: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let r = f(&r)?;
+        if r <= 0.0 { return Err(format!("ball {n}: radius must be above 0").into()); }
+        let k = 12;
+        let o: Vec<(f64, f64)> = (0..=k).map(|i| { let a = std::f64::consts::PI * i as f64 / k as f64; ((r * a.sin()).max(0.03 * r), -r * a.cos()) }).collect();
+        Ok(Part::ring(n, m, Frame::at(v3(&c)?, [0.0, 0.0, 1.0]), &o, 24))
+    });
+    e.register_fn("tube", |n: &str, m: Material, p: Array, r: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let (p, r) = (pts3(&p)?, f(&r)?);
+        if p.len() < 2 || r <= 0.0 { return Err(format!("tube {n}: two or more points and a radius above 0").into()); }
+        if p.windows(2).any(|w| len(sub(w[1], w[0])) < 1e-6) { return Err(format!("tube {n}: two points in a row are the same").into()); }
+        Ok(Part::sweep(n, m, &frames(&p), ((r * 0.6).ceil() as usize).clamp(16, 40), None, |_, _| r))
+    });
+    e.register_fn("join", |ps: Array| -> Result<Part, Box<EvalAltResult>> {
+        let ps: Vec<Part> = ps.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| "join takes a list of parts".to_string())).collect::<Result<_, _>>()?;
+        if ps.is_empty() { return Err("join: no parts".into()); }
+        csg::join(&ps).map_err(|e| e.into())
+    });
+    e.register_fn("cut", |p: Part, cs: Array| -> Result<Part, Box<EvalAltResult>> {
+        let cs: Vec<Part> = cs.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| "cut takes a list of parts".to_string())).collect::<Result<_, _>>()?;
+        csg::cut(&p, &cs).map_err(|e| e.into())
+    });
+    // moving parts
+    e.register_fn("moved", |p: &mut Part, d: Array| -> Result<Part, Box<EvalAltResult>> { Ok(moved(p, &Xf::shift(v3(&d)?))) });
+    e.register_fn("turned", |p: &mut Part, o: Array, axis: Array, deg: Dynamic| -> Result<Part, Box<EvalAltResult>> { Ok(moved(p, &about(v3(&o)?, v3(&axis)?, f(&deg)?))) });
+    e.register_fn("named", |p: &mut Part, n: &str| { let mut q = p.clone(); q.name = n.into(); q });
+    e.register_get("name", |p: &mut Part| p.name.clone());
+    e.register_fn("bounds", |p: &mut Part| { let (a, b) = p.bounds(); vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))] });
+    // vectors, for the rules
+    e.register_fn("turn_point", |p: Array, o: Array, axis: Array, deg: Dynamic| -> Result<Array, Box<EvalAltResult>> { Ok(arr(about(v3(&o)?, v3(&axis)?, f(&deg)?).p(v3(&p)?))) });
+    e.register_fn("vadd", |a: Array, b: Array| -> Result<Array, Box<EvalAltResult>> { Ok(arr(add(v3(&a)?, v3(&b)?))) });
+    e.register_fn("vsub", |a: Array, b: Array| -> Result<Array, Box<EvalAltResult>> { Ok(arr(sub(v3(&a)?, v3(&b)?))) });
+    e.register_fn("vmul", |a: Array, k: Dynamic| -> Result<Array, Box<EvalAltResult>> { Ok(arr(mul(v3(&a)?, f(&k)?))) });
+    e.register_fn("vlen", |a: Array| -> Result<f64, Box<EvalAltResult>> { Ok(len(v3(&a)?)) });
+    e.register_fn("vunit", |a: Array| -> Result<Array, Box<EvalAltResult>> { Ok(arr(unit(v3(&a)?))) });
+    e.register_fn("vdot", |a: Array, b: Array| -> Result<f64, Box<EvalAltResult>> { Ok(dot(v3(&a)?, v3(&b)?)) });
+    e.register_fn("vcross", |a: Array, b: Array| -> Result<Array, Box<EvalAltResult>> { Ok(arr(cross(v3(&a)?, v3(&b)?))) });
+    e.register_fn("num", |d: Dynamic| f(&d));
+    // the model
+    e.register_fn("model", Model::default);
+    e.register_fn("add", |m: &mut Model, p: Part| m.parts.push(p));
+    e.register_fn("add", |m: &mut Model, ps: Array| -> Result<(), Box<EvalAltResult>> { for p in ps { m.parts.push(p.try_cast::<Part>().ok_or_else(|| "add takes a part or a list of parts".to_string())?); } Ok(()) });
+    e.register_fn("site", |m: &mut Model, n: &str, normal: Array, middle: Array, size: Array| -> Result<(), Box<EvalAltResult>> {
+        let s = pts2(&vec![Dynamic::from_array(size)])?[0];
+        m.sites.push(Site::new(n, v3(&normal)?, v3(&middle)?, s)); Ok(())
+    });
+    // a place that swings: things put "to" it are given as if it had not turned
+    e.register_fn("swing", |m: &mut Model, n: &str, o: Array, axis: Array, deg: Dynamic| -> Result<(), Box<EvalAltResult>> {
+        let x = about(v3(&o)?, v3(&axis)?, f(&deg)?);
+        for s in m.sites.iter_mut().filter(|s| s.name == n || s.name.starts_with(&format!("{n}_"))) { s.at = x.after(&s.at); }
+        m.frames.push((n.into(), x)); Ok(())
+    });
+    e.register_fn("report", |m: &mut Model, k: &str, v: Dynamic| { m.report.insert(k.into(), v); });
+    e
+}
+
+fn refusal(e: Box<EvalAltResult>, name: &str) -> Vec<String> {
+    match *e {
+        EvalAltResult::ErrorRuntime(v, _) => match v.clone().into_array() {
+            Ok(a) => a.into_iter().map(|x| x.to_string()).collect(),
+            Err(_) => vec![v.to_string()],
+        },
+        // the scripts' kernels refuse with their own words; anything else is a fault in the script
+        EvalAltResult::ErrorInFunctionCall(_, _, inner, _) => refusal(inner, name),
+        other => vec![format!("generator fault in {name}.rhai, please report: {other}")],
+    }
+}
+fn load(name: &str) -> Result<(Engine, AST), Vec<String>> {
+    let p = dir().join(format!("{name}.rhai"));
+    let src = std::fs::read_to_string(&p).map_err(|e| vec![format!("there is no script generator {name} ({}: {e})", p.display())])?;
+    let mut e = engine();
+    e.set_module_resolver(rhai::module_resolvers::FileModuleResolver::new_with_path(dir()));
+    let ast = e.compile(&src).map_err(|x| vec![format!("generator fault in {name}.rhai, please report: {x}")])?;
+    Ok((e, ast))
+}
+/// JSON numbers all become floats, so a script never mixes whole and decimal numbers by accident.
+fn floats(v: &Value) -> Value {
+    match v { Value::Number(n) => json!(n.as_f64().unwrap_or(0.0)), Value::Array(a) => Value::Array(a.iter().map(floats).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), floats(x))).collect()), x => x.clone() }
+}
+pub fn help(name: &str) -> Value {
+    let got = load(name).and_then(|(e, ast)| e.call_fn::<Map>(&mut Scope::new(), &ast, "help", ()).map_err(|x| refusal(x, name)));
+    match got.and_then(|m| rhai::serde::from_dynamic::<Value>(&Dynamic::from_map(m)).map_err(|x| vec![x.to_string()])) {
+        Ok(mut v) => { v["name"] = json!(name); v["script"] = json!(format!("scripts/{name}.rhai")); v }
+        Err(e) => json!({"name": name, "makes": "(broken script)", "errors": e}),
+    }
+}
+pub fn make(name: &str, spec: &Value) -> Result<Made, Vec<String>> {
+    let (e, ast) = load(name)?;
+    let s = rhai::serde::to_dynamic(floats(spec)).map_err(|x| vec![x.to_string()])?;
+    if !s.is_map() { return Err(vec!["the spec must be an object".into()]); }
+    let m: Model = e.call_fn(&mut Scope::new(), &ast, "make", (s,)).map_err(|x| refusal(x, name))?;
+    if m.parts.is_empty() { return Err(vec![format!("generator fault in {name}.rhai, please report: it made nothing")]); }
+    let mut made = finish(m.parts, vec![], m.frames)?.with(m.sites);
+    for (k, v) in m.report { if let Ok(j) = rhai::serde::from_dynamic::<Value>(&v) { made.report[k.as_str()] = j; } }
+    Ok(made)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn ok(name: &str, spec: Value) -> Made { make(name, &spec).unwrap_or_else(|e| panic!("{name}: {e:?}")) }
+    #[test]
+    fn every_script_has_help_and_its_example_is_made() {
+        for n in names() {
+            let h = help(&n);
+            assert!(h.get("errors").is_none(), "{n}: {h}");
+            ok(&n, h["example"].clone());
+        }
+    }
+    #[test]
+    fn a_hinged_panel_swings_about_its_hinge_and_refuses_what_cannot_be() {
+        let s = |open: f64, side: &str| json!({"size": [300, 400], "thickness": 18, "hinge": side, "open": open});
+        let shut = ok("hinged_panel", s(0.0, "left"));
+        let open = ok("hinged_panel", s(90.0, "left"));
+        let leaf = |m: &Made| m.parts.iter().find(|p| p.name == "leaf").unwrap().bounds();
+        let (a, b) = (leaf(&shut), leaf(&open));
+        // shut it lies in the frame's plane; at 90 degrees it stands out to the front (-y) by about its width
+        assert!(a.1[1] - a.0[1] < 30.0, "{a:?}");
+        assert!(b.0[1] < -280.0, "{b:?}");
+        for side in ["right", "top", "bottom"] { ok("hinged_panel", s(60.0, side)); }
+        assert!(make("hinged_panel", &s(200.0, "left")).is_err());
+        assert!(make("hinged_panel", &json!({"size": [300, 400], "thickness": 18, "hinge": "middle"})).is_err());
+        assert!(make("hinged_panel", &json!({"size": [300, 400], "thickness": 18, "colour": "red"})).is_err());
+    }
+    #[test]
+    fn a_tube_frame_is_one_closed_solid_through_every_node() {
+        let m = ok("tube_frame", json!({"nodes": {"a": [0, 0, 0], "b": [400, 0, 0], "c": [400, 0, 400], "d": [0, 0, 400]},
+            "tubes": [["a", "b"], ["b", "c"], ["c", "d"], ["d", "a"], ["a", "c"]], "radius": 12, "bend": 40}));
+        let frame = m.parts.iter().find(|p| p.name == "frame").unwrap();
+        assert!(frame.faults().is_empty() && frame.volume() > 0.0);
+        let (lo, hi) = frame.bounds();
+        assert!(lo[0] < -10.0 && hi[0] > 410.0 && hi[2] > 410.0, "{lo:?} {hi:?}");
+        assert!(make("tube_frame", &json!({"nodes": {"a": [0, 0, 0]}, "tubes": [["a", "z"]], "radius": 10})).is_err());
+    }
+}

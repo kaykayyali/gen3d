@@ -300,3 +300,20 @@ Decided by Kay on 2026-12-17 (D-13, harness3d#13): build this design; top and bo
 and recesses on a mesh boolean core now (section 11, way 2), not outline features first.
 
 Levels tile the face (1, 3, 5, 7 cells per side), Kay 2026-12-17: "Tile (1, 3, 5)".
+
+## 18. Generators in Rhai
+
+Kay, 2026-12-17: rules and generators move to Rhai so they change without a rebuild; Rust keeps the kernels and checks.
+`engine/crates/gen-script` runs `engine/scripts/<name>.rhai` (read on every call; `GEN3D_SCRIPTS` points elsewhere).
+A script defines `help()` and `make(s)`, refuses with `throw`, and gets these kernels: `slab`, `loft`, `rod`, `lathe`,
+`ball`, `tube`, `join`, `cut`, `moved`, `turned`, vector maths, and `model()` with `add`, `site`, `swing`, `report`.
+Every part still goes through `finish` (closed, no thin triangles, UVs), and the scene's checks apply as to any item.
+`gen3d list` and `params` include the scripts, and `design.py` gives them to the model with no change of its own.
+
+First scripts, from the gaps the mashup briefs showed (slot-machine mailbox, bike stool):
+
+| Script | Makes | Replaces |
+|---|---|---|
+| `hinged_panel` | a leaf in a frame on barrel knuckles, pull or knob, hinge on any edge, open 0 to 180 degrees, sites that swing with it | a plate floating beside the opening (the mailbox's mail door) |
+| `tube_frame` | round tubes between named nodes, bent where two meet, welded where more meet, one solid, feet, a site per node | chains of runs that never join (stool and rack frames) |
+

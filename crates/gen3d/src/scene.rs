@@ -89,7 +89,8 @@ pub fn call(gen: &str, spec: &Value) -> Result<Made, Vec<String>> {
     match gen {
         "run" => gen_run::make(&read(spec)?), "plate" => gen_plate::make(&read(spec)?), "turned" => gen_turned::make(&read(spec)?), "case" => gen_case::make(&read(spec)?), "body" => gen_body::make(&read(spec)?), "lamp" => gen_lamp::make(&read(spec)?), "cut" => crate::cuts::make(&read(spec)?),
         g if gen_kit::is_kit(g) => gen_kit::make(g, &read(spec)?),
-        _ => Err(vec![format!("there is no generator {gen}; there are run, plate, turned, case, body, lamp, cut, {}", gen_kit::names().join(", "))]),
+        g if gen_script::is_script(g) => gen_script::make(g, spec),
+        _ => Err(vec![format!("there is no generator {gen}; there are run, plate, turned, case, body, lamp, cut, {}, {}", gen_kit::names().join(", "), gen_script::names().join(", "))]),
     }
 }
 /// A bundle is several cables laid as one: each becomes a run of its own, and the scene keeps them side by side

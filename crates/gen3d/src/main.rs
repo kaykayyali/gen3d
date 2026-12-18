@@ -12,7 +12,9 @@ fn no(code: i32, e: Vec<String>) -> ! { stop(code, json!({"ok": false, "errors":
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let w: Vec<&str> = a.iter().map(String::as_str).collect();
-    let all = [gen_run::help(), gen_plate::help(), gen_turned::help(), gen_case::help(), gen_body::help(), gen_lamp::help(), cuts::help(), gen_kit::help(), scene::help()];
+    let mut all = vec![gen_run::help(), gen_plate::help(), gen_turned::help(), gen_case::help(), gen_body::help(), gen_lamp::help(), cuts::help(), gen_kit::help(), scene::help()];
+    // generators written in Rhai (engine/scripts), read fresh on every call
+    all.extend(gen_script::names().iter().map(|n| gen_script::help(n)));
     match w[..] {
         ["list"] => stop(0, all.iter().map(|h| json!({"name": h["name"], "makes": h["makes"]})).collect()),
         ["params", g] => match all.into_iter().find(|h| h["name"] == g) { Some(h) => stop(0, h), None => no(2, vec![format!("there is no generator {g}; see gen3d list")]) },
