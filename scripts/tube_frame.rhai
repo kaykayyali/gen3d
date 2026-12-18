@@ -84,7 +84,8 @@ fn make(s) {
     if bad.len() > 0 { throw bad; }
 
     // chains: walk from tube to tube through nodes where two tubes of the same radius meet, and straight on through
-    // a node where more meet (a leg through its stretcher weld), so the tube there is one piece and the branch butts in
+    // a node where more meet when it goes on within 15 degrees (a leg through its stretcher weld): the tube there is one
+    // piece, bent if it must, and the branch butts in
     let chains = [];
     let through = #{};
     for i in 0..ts.len() {
@@ -102,7 +103,7 @@ fn make(s) {
                 for j in 0..ts.len() {
                     if ts[j].used || ts[j].r != ts[i].r || (ts[j].a != end && ts[j].b != end) { continue; }
                     let o = if ts[j].a == end { ts[j].b } else { ts[j].a };
-                    if deg[end] == 2 || vdot(came, vunit(vsub(nodes[o], nodes[end]))) > 0.9995 { next = j; break; }
+                    if deg[end] == 2 || vdot(came, vunit(vsub(nodes[o], nodes[end]))) > 0.966 { next = j; break; }
                 }
                 if next < 0 { break; }
                 through[end] = true;
@@ -152,7 +153,7 @@ fn make(s) {
         for t in ts { if t.a == n || t.b == n { r = lib::hi(r, t.r); } }
         if d != 2 || !(n in through) { joins.push(nodes[n]); }
         if d >= 2 && !(n in through) { solids.push(ball("frame", steel, nodes[n], 1.04 * r)); }
-        else if caps { solids.push(ball("frame", steel, nodes[n], r)); }
+        else if d == 1 && caps { solids.push(ball("frame", steel, nodes[n], r)); }
     }
     let m = model();
     m.add(join(solids).named("frame"));

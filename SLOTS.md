@@ -316,4 +316,8 @@ First scripts, from the gaps the mashup briefs showed (slot-machine mailbox, bik
 |---|---|---|
 | `hinged_panel` | a leaf in a frame on barrel knuckles, pull or knob, hinge on any edge, open 0 to 180 degrees, sites that swing with it | a plate floating beside the opening (the mailbox's mail door) |
 | `tube_frame` | round tubes between named nodes, bent where two meet, welded where more meet, one solid, feet, a site per node | chains of runs that never join (stool and rack frames) |
+| `spoked_wheel` | rim, tyre, hub flanges, crossed or radial spokes, axle stubs; sites at the axle ends and the tyre contact | 28 hand-placed spoke runs per bike wheel, zigzag spoke runs refused |
+| `chain_loop` | a closed chain (plates and rollers, whole links) or belt round wheels in one plane, outer tangents; reports path length | closed runs that run into themselves (the stool's missing chain) |
+| `lever` | pivot boss, round or flat arm at an angle, grip (ball, bar, pedal, knob, plate), optional opposite pair; sites at pivot and tip | the mailbox's straight-pipe lever, hand-placed crank and pedal sets |
+| `bulb_row` | sockets and glowing bulbs along a line, arc or rectangle border, refused with the most that fits | grids of bulbs with no room ("copy has no room") on a marquee |
 
