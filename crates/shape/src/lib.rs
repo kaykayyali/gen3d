@@ -116,7 +116,8 @@ impl Made {
 
 /// A rectangle with its four corners cut off at 45 degrees, centred, counter-clockwise; always eight points.
 pub fn cut_rect(x: f64, y: f64, cut: f64) -> Vec<[f64; 2]> {
-    let (a, b, c) = (x / 2.0, y / 2.0, cut.max(1e-3 * x.min(y)));
+    // a cut over half the short side crosses the outline over itself: a bow tie, whose caps turn inside out (black, with gaps)
+    let (a, b, c) = (x / 2.0, y / 2.0, cut.clamp(1e-3 * x.min(y), 0.45 * x.min(y)));
     vec![[a - c, -b], [a, -b + c], [a, b - c], [a - c, b], [-a + c, b], [-a, b - c], [-a, -b + c], [-a + c, -b]]
 }
 /// The same outline moved inwards by d on every side.
@@ -514,4 +515,21 @@ fn png(n: usize, rgb: &[u8]) -> Vec<u8> {
     let mut ih = (n as u32).to_be_bytes().to_vec(); ih.extend((n as u32).to_be_bytes()); ih.extend([8, 2, 0, 0, 0]);
     chunk(b"IHDR", &ih); chunk(b"IDAT", &z); chunk(b"IEND", &[]);
     o
+}
+
+#[cfg(test)]
+mod outline_tests {
+    use super::*;
+    /// a cut deeper than half the short side (a 12 mm corner on an 18 mm door leaf) still gives a convex outline
+    #[test]
+    fn cut_rect_never_crosses_itself() {
+        for &(x, y, c) in &[(300.0, 18.0, 12.0), (20.0, 20.0, 15.0), (100.0, 4.0, 3.0)] {
+            let p = cut_rect(x, y, c);
+            for i in 0..p.len() {
+                let (a, b, d) = (p[i], p[(i + 1) % p.len()], p[(i + 2) % p.len()]);
+                let z = (b[0] - a[0]) * (d[1] - b[1]) - (b[1] - a[1]) * (d[0] - b[0]);
+                assert!(z >= -1e-9, "outline {x}x{y} cut {c} turns back at {i}");
+            }
+        }
+    }
 }
