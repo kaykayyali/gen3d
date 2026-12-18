@@ -10,6 +10,7 @@ import json
 import re
 import shlex
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -22,6 +23,7 @@ ap.add_argument("brief"); ap.add_argument("out"); ap.add_argument("--gen3d", req
 ap.add_argument("--model", required=True); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--replies", type=int, default=6); ap.add_argument("--workers", type=int, default=1)
 ap.add_argument("--look", default="", help="command that makes pictures: called with <model.glb> <out_dir> <start of the names to look at closely>"); ap.add_argument("--rounds", type=int, default=2)
 ap.add_argument("--no-library", action="store_true", help="leave the finished sub-assemblies out, to measure what they bring")
+ap.add_argument("--bake", action="store_true", help="texture the finished model with the materials' finishes (bake.py: the texture-bake skill) and look at it")
 A = ap.parse_args()
 OUT = Path(A.out); OUT.mkdir(parents=True, exist_ok=True)
 BRIEF = Path(A.brief).read_text(encoding="utf-8").strip()
@@ -124,7 +126,7 @@ def look(report, new):
 
 PLAN = {"type": "function", "function": {"name": "save_plan", "description": "Save the design.", "parameters": {"type": "object", "required": ["idea", "materials", "first", "groups"], "properties": {
     "idea": {"type": "string", "description": "the look in a few sentences: shapes, colours, where the light is"},
-    "materials": {"type": "object", "description": "{name: {color, metallic, roughness} or {glow, strength}}, 8 to 14 of them", "additionalProperties": True},
+    "materials": {"type": "object", "description": "{name: {color, metallic, roughness, finish?} or {glow, strength}}, 8 to 14 of them; finish is how the surface is worn, as the scene help says", "additionalProperties": True},
     "first": {"type": "object", "description": "the main item everything else is put on, as one scene item", "additionalProperties": True},
     "groups": {"type": "array", "description": "6 to 10 groups of items to add one after another, so that together they cover every part of the brief", "items": {"type": "object", "required": ["name", "what"], "properties": {
         "name": {"type": "string"}, "what": {"type": "string", "description": "what to make, where, with rough positions, sizes and materials"}}}}}}}}
@@ -323,5 +325,11 @@ items = scene_of(GROUPS)
 scene = {"materials": plan["materials"], "items": items}
 (OUT / "scene.json").write_text(json.dumps(scene, indent=1, ensure_ascii=False), encoding="utf-8")
 r = make(scene, OUT / "box.glb")
+if A.bake:
+    b = subprocess.run([sys.executable, str(Path(__file__).with_name("bake.py")), str(OUT / "scene.json"), str(OUT / "box.glb"), str(OUT / "box_baked.glb"),
+                        "--keep", str(OUT / "bake")], capture_output=True, text=True)
+    print("bake: " + (b.stdout.strip() or b.stderr.strip()[-1500:]), flush=True)
+    if b.returncode == 0 and A.look:
+        see(OUT / "box_baked.glb", "baked")
 print(f"done: {len(items)} generator calls, {r.get('parts')} solids, {r.get('triangles')} triangles | {ST['replies']} replies, {ST['refused']} refused, {ST['pictures']} pictures seen, {ST['tokens']} tokens "
       f"({100 * ST['thinking'] // max(1, ST['tokens'])} % thinking), {100 * ST['cached'] // max(1, ST['prompt'])} % of the prompt from cache, {(time.time() - T0) / 60:.1f} minutes")
