@@ -15,7 +15,9 @@ fn help() {
             frame: "width of the frame round the leaf, 0 for none; default a tenth of the short side",
             knuckles: "how many hinge barrels along the hinge edge, 2 to 7; default from the length",
             handle: "pull, knob or none; default pull",
-            gap: "between leaf and frame, default 2% of the short side"
+            gap: "between leaf and frame, default 2% of the short side",
+            face: "panel (sunk panels framed by stiles and rails, both sides), planks (upright boards with V grooves) or flat; default panel",
+            panels: "sunk panels along the long side for face panel, 1 to 4; default 1, or 2 on a leaf over 1.6 times as long as wide"
         },
         places: #{ leaf: "the leaf's sites leaf_front and leaf_back: give positions as if it were shut; they swing with it" },
         example: #{ size: [300, 420], thickness: 18, hinge: "left", open: 60, handle: "pull" }
@@ -23,7 +25,7 @@ fn help() {
 }
 
 fn make(s) {
-    lib::only(s, ["size", "thickness", "hinge", "open", "frame", "knuckles", "handle", "gap"]);
+    lib::only(s, ["size", "thickness", "hinge", "open", "frame", "knuckles", "handle", "gap", "face", "panels"]);
     let size = lib::need(s, "size");
     if type_of(size) != "array" || size.len() != 2 { throw "size is [width, height]"; }
     let w = lib::within("width", size[0], 20.0, 5000.0);
@@ -36,7 +38,7 @@ fn make(s) {
     let gap = lib::within("gap", lib::or(s, "gap", 0.02 * short), 0.5, 0.08 * short);
     let handle = lib::one_of("handle", lib::or(s, "handle", "pull"), ["pull", "knob", "none"]);
     let along = if side == "left" || side == "right" { h } else { w };
-    let kn = lib::or(s, "knuckles", lib::clamp((along / 120.0).round(), 2.0, 5.0) * 2.0 - 1.0);
+    let kn = lib::or(s, "knuckles", lib::clamp((along / 120.0).round(), 2.0, 4.0) * 2.0 - 1.0);
     let kn = lib::within("knuckles", kn, 2.0, 7.0).to_int();
 
     let paint = mat("M_Panel", [0.5, 0.5, 0.52], 0.0, 0.45);
@@ -45,6 +47,36 @@ fn make(s) {
     // the leaf: made lying with its thickness along y, so a slab of width x thickness, raised by its height
     let z0 = fw + gap;
     let leaf = slab("leaf", paint, w, t, h, 0.04 * short, bevel).moved([0.0, 0.0, z0]);
+    // the face: a plain slab reads as a block, so a leaf is framed and panelled, or boarded, as doors and lids are made
+    let face = lib::one_of("face", lib::or(s, "face", "panel"), ["panel", "planks", "flat"]);
+    let long = lib::hi(w, h);
+    let np = lib::within("panels", lib::or(s, "panels", if long > 1.6 * short { 2.0 } else { 1.0 }), 1.0, 4.0).to_int();
+    if face == "panel" && t >= 6.0 && short >= 60.0 {
+        let sw = 0.16 * short;               // stiles and rails
+        let rd = 0.22 * t;                   // how deep each panel is sunk, front and back
+        let cuts = [];
+        let along_h = h >= w;
+        let span = (if along_h { h } else { w }) - 2.0 * sw;
+        let each = (span - (np - 1) * sw) / np;
+        for k in 0..np {
+            let a0 = sw + k * (each + sw);
+            let q = if along_h { [0.0, z0 + a0, w - 2.0 * sw, each] } else { [-w / 2.0 + a0 + each / 2.0, z0 + sw, each, h - 2.0 * sw] };
+            let cx = q[0]; let cz = q[1]; let pw = q[2]; let ph = q[3];
+            for fy in [-t / 2.0, t / 2.0] {
+                cuts.push(slab("x", paint, pw, 2.0 * rd, ph, 0.0, 0.8 * rd).moved([cx, fy, cz]));
+            }
+        }
+        leaf = cut(leaf, cuts);
+    } else if face == "planks" && t >= 4.0 {
+        let n = lib::clamp((w / (0.14 * short + 40.0)).round(), 2.0, 12.0).to_int();
+        let gw = lib::clamp(0.012 * w, 1.0, 5.0);
+        let cuts = [];
+        for k in 1..n {
+            let x = -w / 2.0 + k * w / n;
+            cuts.push(slab("x", paint, gw, 0.3 * t, h + 2.0, 0.0, 0.45 * gw).moved([x, -t / 2.0, z0 - 1.0]));
+        }
+        leaf = cut(leaf, cuts);
+    }
     let parts = [leaf];
     let swing = [];
 
@@ -102,7 +134,13 @@ fn make(s) {
         // with no frame the fixed barrels stand alone, held by whatever the panel is put on
         if on_leaf { swing.push(barrel); swing.push(plate); } else if fw > 0.0 { parts.push(barrel); parts.push(plate); } else { parts.push(barrel); }
     }
-    parts.push(rod("hinge_pin", pin, vadd(o, vmul(axis, start - 0.02 * span)), vadd(o, vmul(axis, start + 0.8 * span + 0.02 * span)), 0.4 * r));
+    // the pin runs inside the knuckles and is capped at both ends by a domed button (a bare pin end reads as unfinished)
+    let e0 = start + 0.04 * pitch;
+    let e1 = start + 0.8 * span - 0.04 * pitch;
+    parts.push(rod("hinge_pin", pin, vadd(o, vmul(axis, e0)), vadd(o, vmul(axis, e1)), 0.4 * r));
+    let dome = [[0.45 * r, 0.0], [r, 0.0], [r, 0.12 * r], [0.85 * r, 0.32 * r], [0.55 * r, 0.45 * r], [0.2 * r, 0.5 * r]];
+    parts.push(lathe("hinge_cap_top", pin, vadd(o, vmul(axis, e1)), axis, dome));
+    parts.push(lathe("hinge_cap_bottom", pin, vadd(o, vmul(axis, e0)), vmul(axis, -1.0), dome));
 
     // the handle sits on the front, near the free edge
     if handle != "none" {

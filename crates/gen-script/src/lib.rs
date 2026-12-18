@@ -63,7 +63,12 @@ fn slab(name: &str, m: Material, w: f64, d: f64, h: f64, corner: f64, bevel: f64
     let b = bevel.clamp(0.0, 0.45 * h.min(w).min(d));
     if b <= 1e-6 { return Part::loft(name, m, &[(cut_rect(w, d, corner), 0.0), (cut_rect(w, d, corner), h)]); }
     let c = corner.max(1.2 * b);
-    Part::loft(name, m, &[(inset(w, d, c, b), 0.0), (cut_rect(w, d, c), b), (cut_rect(w, d, c), h - b), (inset(w, d, c, b), h)])
+    // the arris is a quarter round in four steps, not one 45-degree chamfer: a flat chamfer catches the light as a hard line
+    // and the part reads as a block
+    let q: Vec<(f64, f64)> = (0..=4).map(|k| { let a = std::f64::consts::FRAC_PI_2 * k as f64 / 4.0; (b * (1.0 - a.sin()), b * (1.0 - a.cos())) }).collect();
+    let mut rings: Vec<(Vec<[f64; 2]>, f64)> = q.iter().map(|&(i, z)| (if i > 1e-9 { inset(w, d, c, i) } else { cut_rect(w, d, c) }, z)).collect();
+    rings.extend(q.iter().rev().map(|&(i, z)| (if i > 1e-9 { inset(w, d, c, i) } else { cut_rect(w, d, c) }, h - z)));
+    Part::loft(name, m, &rings)
 }
 
 fn engine() -> Engine {
