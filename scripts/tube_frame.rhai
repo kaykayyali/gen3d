@@ -1,11 +1,12 @@
 // A frame of round tubes welded at named nodes: chair and table frames, racks, stands, roll cages, a bike frame.
 // Where exactly two tubes meet the tube bends round the corner; where three or more meet, or a tube ends, the joint is
-// a weld. The whole frame is one closed solid. Coordinates are mm in the item's own space, z up.
+// a weld; a branch butting into a tube that runs on through gets a weld bead of its own. The tubes are one closed
+// solid. Coordinates are mm in the item's own space, z up.
 import "_lib" as lib;
 
 fn help() {
     #{
-        makes: "a frame of round tubes joined at named nodes, bent where two meet, welded where more meet, as one solid",
+        makes: "a frame of round tubes joined at named nodes, bent where two meet, welded where more meet; the tubes are one solid, and a branch that butts into a tube running through gets a weld bead (part frame_weld_<node>_<branch>, painted like the frame)",
         units: "mm, in the item's own space, z up; place it with pos like any item",
         fields: #{
             nodes: "{name: [x, y, z]} the points the tubes join (needed)",
@@ -43,6 +44,47 @@ fn bend_at(a, p, b, r, room) {
     let out = [];
     for i in 0..=n { out.push(turn_point(t1, centre, axis, sweep * 180.0 / PI() * i / n)); }
     out
+}
+
+// The bead of a fillet weld where a branch tube (direction d from the node, radius r) butts into a tube that runs
+// through the node (axis a, radius rr): a small tube along the curve where the branch's surface meets the run's.
+fn weld_bead(name, c, a, rr, d, r, steel) {
+    let u = vcross(d, a);
+    if vlen(u) < 0.1 { u = vcross(d, [1.0, 0.0, 0.0]); }
+    if vlen(u) < 0.1 { u = vcross(d, [0.0, 1.0, 0.0]); }
+    u = vunit(u);
+    let v = vcross(d, u);
+    let da = vdot(d, a);
+    let dp = vsub(d, vmul(a, da));
+    let dd = vdot(dp, dp);
+    let n = 48;
+    let b = 0.2 * lib::lo(r, rr);
+    // the height up the branch, round it, where the branch's surface meets the run's
+    let ts = [];
+    for i in 0..n {
+        let f = 2.0 * PI() * i / n;
+        let w = vadd(vmul(u, r * f.cos()), vmul(v, r * f.sin()));
+        let wp = vsub(w, vmul(a, vdot(w, a)));
+        // |wp + dp t| = rr: the outer root is where the branch leaves the run's surface
+        let bq = vdot(wp, dp);
+        let disc = bq * bq - dd * (vdot(wp, wp) - rr * rr);
+        ts.push(if disc > 0.0 && dd > 1e-6 { (-bq + disc.sqrt()) / dd } else { 0.0 });
+    }
+    // smoothed round the loop: where the two tubes are near the same size the crossing curve turns sharply at the
+    // sides, sharper than the bead is thick, and the bead would cross itself
+    for pass in 0..6 {
+        let sm = [];
+        for i in 0..n { sm.push(0.25 * ts[(i + n - 1) % n] + 0.5 * ts[i] + 0.25 * ts[(i + 1) % n]); }
+        ts = sm;
+    }
+    let pts = [];
+    for i in 0..n {
+        let f = 2.0 * PI() * i / n;
+        let w = vadd(vmul(u, r * f.cos()), vmul(v, r * f.sin()));
+        let q = vadd(w, vmul(d, ts[i]));
+        pts.push(vadd(c, q));
+    }
+    loop_tube(name, steel, pts, b)
 }
 
 fn make(s) {
@@ -145,6 +187,26 @@ fn make(s) {
         for k in 1..line.len() { total += vlen(vsub(line[k], line[k - 1])); }
         solids.push(tube("frame", steel, line, c.r));
     }
+    // a branch that butts into a tube running through the node gets a fillet weld: a bead round the curve where the
+    // two surfaces meet (a bare butt joint read as a tube stuck on, harness3d chair review 2026-12-18)
+    // (a part of its own laid over the joint: joined into the frame, three round surfaces crossing near one curve
+    // leave the boolean open or with needles for some tube sizes)
+    let welds = [];
+    let runs = #{};
+    for c in chains {
+        let p = c.path;
+        for k in 1..p.len() - 1 {
+            if p[k] in through { runs[p[k]] = #{ axis: vunit(vsub(nodes[p[k + 1]], nodes[p[k - 1]])), r: c.r }; }
+        }
+    }
+    for c in chains {
+        let p = c.path;
+        if p.len() > 3 && p[0] == p[p.len() - 1] { continue; }
+        for e in [[p[0], p[1]], [p[p.len() - 1], p[p.len() - 2]]] {
+            if !(e[0] in runs) || lib::or(deg, e[0], 0) < 3 { continue; }
+            welds.push(weld_bead(`frame_weld_${e[0]}_${e[1]}`, nodes[e[0]], runs[e[0]].axis, runs[e[0]].r, vunit(vsub(nodes[e[1]], nodes[e[0]])), c.r, steel));
+        }
+    }
     // welds where three or more meet, or where a chain ends at a node others also reach; caps on free ends
     for n in nodes.keys() {
         let d = lib::or(deg, n, 0);
@@ -157,6 +219,7 @@ fn make(s) {
     }
     let m = model();
     m.add(join(solids).named("frame"));
+    for w in welds { m.add(w); }
     for f in feet {
         let p = nodes[f];
         let fr = 1.7 * r0;

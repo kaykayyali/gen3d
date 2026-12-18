@@ -433,8 +433,11 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
             }
             for (at, n, d, o) in &glands { for (i, mut g) in gen_mount::elbow(spec["radius"].as_f64().unwrap_or(1.0), f.p(*at), f.dir(*n), f.dir(*d), *o).into_iter().enumerate() { g.name = format!("mount_gland_{}{i}", g.name); m.parts.push(g); } }
             if it.gen == "run" { runs.push((no, spec["radius"].as_f64().unwrap_or(1.0), m.path.clone(), ends)); }
+            // a part named after the first with a suffix (frame_weld_..) is part of the body: it takes the item's material
+            let body = m.parts.first().map(|p| format!("{}_", p.name)).unwrap_or_default();
             for (i, p) in m.parts.iter_mut().enumerate() {
                 let role = p.name.split('_').next().unwrap_or("");
+                let i = if !kit && i > 0 && !body.is_empty() && p.name.starts_with(&body) { 0 } else { i };
                 if let Some(x) = if kit { paint.get(role).copied().or(match role { "body" => main, "metal" => trim, "light" => glow, _ => None }) } else { paint.get(p.name.as_str()).copied() }.or(if kit { None } else if i == 0 { main } else if p.name.starts_with("mount") { None } else { trim }) { p.material = x; }
                 p.name = format!("{tag}_{}", p.name);
             }

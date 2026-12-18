@@ -30,23 +30,29 @@ fn to_m(p: &Part) -> Result<Manifold, String> {
     Ok(m)
 }
 fn back(m: &Manifold, like: &Part) -> Result<Part, String> {
-    // the collapse can fold a UV seam flat; then the mesh as the boolean left it is the better of the two
-    back_as(m, like, true).or_else(|e| back_as(m, like, false).map_err(|_| e))
+    // the collapse can fold a UV seam flat; then the mesh as the boolean left it is the better of the two. Where three
+    // round surfaces cross near one curve (a weld bead round a tube joint) a hundredth of a millimetre can leave a
+    // needle or an open edge: then a coarser collapse, still well under any detail the engine draws, is tried
+    let mut first = None;
+    for tol in [0.01, 0.03, 0.1] {
+        match back_as(m, like, Some(tol)) { Ok(p) => return Ok(p), Err(e) => { first.get_or_insert(e); } }
+    }
+    back_as(m, like, None).map_err(|_| first.unwrap())
 }
-fn back_as(m: &Manifold, like: &Part, collapse: bool) -> Result<Part, String> {
+fn back_as(m: &Manifold, like: &Part, collapse: Option<f64>) -> Result<Part, String> {
     if m.status() != Error::NoError { return Err(format!("{}: the boolean failed ({:?})", like.name, m.status())); }
     // where two round surfaces cross, the boolean leaves sliver triangles with no area: no UV packer can give those
     // texels, so they are collapsed (by a hundredth of a millimetre, well below any detail the engine draws)
     let g = m.get_mesh_gl64(0);
     let n = g.num_prop as usize;
-    let sliver = collapse && n >= 5 && g.tri_verts.chunks(3).any(|c| {
+    let sliver = collapse.is_some() && n >= 5 && g.tri_verts.chunks(3).any(|c| {
         let p = |k: usize| { let o = c[k] as usize * n; [g.vert_properties[o], g.vert_properties[o + 1], g.vert_properties[o + 2]] };
         // a needle: its height over its longest side is under a hundredth of a millimetre
         let (a, b, c) = (p(0), p(1), p(2));
         let long = len(sub(b, a)).max(len(sub(c, a))).max(len(sub(c, b)));
         len(cross(sub(b, a), sub(c, a))) < 0.01 * long
     });
-    let g = if sliver { m.simplify(0.01).get_mesh_gl64(0) } else { g };
+    let g = if sliver { m.simplify(collapse.unwrap()).get_mesh_gl64(0) } else { g };
     let n = g.num_prop as usize;
     if n < 5 { return Err(format!("{}: the boolean lost the texture layout", like.name)); }
     // one vertex per place, however many layouts meet there: the shading stays smooth across a UV seam. Places under a
@@ -64,6 +70,22 @@ fn back_as(m: &Manifold, like: &Part, collapse: bool) -> Result<Part, String> {
     }).collect();
     let mut merged: Vec<u32> = at.clone();
     for (f, t) in g.merge_from_vert.iter().zip(&g.merge_to_vert) { merged[*f as usize] = at[*t as usize]; }
+    // crumbs: a tube end butting into another tube leaves triangles a few thousandths of a millimetre across, too
+    // small for a texel; an edge shorter than the collapse distance is closed up, its two ends made one place
+    if let Some(tol) = collapse {
+        let mut up: Vec<u32> = (0..v.len() as u32).collect();
+        fn top(up: &mut Vec<u32>, i: u32) -> u32 { let mut i = i; while up[i as usize] != i { up[i as usize] = up[up[i as usize] as usize]; i = up[i as usize]; } i }
+        for c in g.tri_verts.chunks(3) {
+            for k in 0..3 {
+                let (a, b) = (merged[c[k] as usize], merged[c[(k + 1) % 3] as usize]);
+                if a != b && len(sub(v[a as usize], v[b as usize])) < tol {
+                    let (ra, rb) = (top(&mut up, a), top(&mut up, b));
+                    if ra != rb { up[rb as usize] = ra; }
+                }
+            }
+        }
+        for m in merged.iter_mut() { *m = top(&mut up, *m); }
+    }
     let mut p = Part::new(&like.name, like.material);
     p.v = v;
     for c in g.tri_verts.chunks(3) {

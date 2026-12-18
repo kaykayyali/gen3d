@@ -161,6 +161,35 @@ pub fn frames(p: &[V3]) -> Vec<Frame> {
     out
 }
 
+/// Frames round a closed loop of points (the first is not repeated at the end), carried by double reflection and then
+/// untwisted evenly, so the last ring meets the first with no step.
+pub fn loop_frames(p: &[V3]) -> Vec<Frame> {
+    let n = p.len();
+    let tan = |i: usize| unit(add(unit(sub(p[i % n], p[(i + n - 1) % n])), unit(sub(p[(i + 1) % n], p[i % n]))));
+    let carry = |f: Frame, from: V3, to: V3, z: V3| {
+        let v1 = sub(to, from);
+        let c1 = dot(v1, v1).max(1e-18);
+        let rx = sub(f.x, mul(v1, 2.0 / c1 * dot(v1, f.x)));
+        let rt = sub(f.z, mul(v1, 2.0 / c1 * dot(v1, f.z)));
+        let v2 = sub(z, rt);
+        let c2 = dot(v2, v2);
+        let x = if c2 < 1e-18 { rx } else { sub(rx, mul(v2, 2.0 / c2 * dot(v2, rx))) };
+        let x = unit(sub(x, mul(z, dot(x, z))));
+        Frame { o: to, x, y: cross(z, x), z }
+    };
+    let mut out = vec![Frame::at(p[0], tan(0))];
+    for i in 1..=n { let f = carry(out[i - 1], p[i - 1], p[i % n], tan(i)); out.push(f); }
+    // the twist the loop gathered: the angle from the first frame's x to the carried-round one's, about the tangent
+    let (f0, fe) = (out[0], out[n]);
+    let twist = dot(fe.x, f0.y).atan2(dot(fe.x, f0.x));
+    out.truncate(n);
+    out.iter().enumerate().map(|(i, f)| {
+        let a = -twist * i as f64 / n as f64;
+        let x = add(mul(f.x, a.cos()), mul(f.y, a.sin()));
+        Frame { o: f.o, x, y: cross(f.z, x), z: f.z }
+    }).collect()
+}
+
 /// A loop's length stretched to a whole number of wear tiles, so that the texture closes on itself with no seam.
 fn tiles(total: f64) -> f64 { (total / WEAR_MM).round().max(1.0) * WEAR_MM }
 /// U along a closed loop of points: n + 1 values, the last closing the loop, at a whole number of wear tiles.
@@ -235,6 +264,26 @@ impl Part {
                     let uv = q.map(|j| flat(p.v[j as usize]));
                     p.tri(q, uv);
                 }
+            }
+        }
+        p.outward()
+    }
+
+    /// A round tube along a closed loop of points (a weld bead round a joint, a hoop): no ends, the last ring joins the first.
+    pub fn loop_tube(name: &str, material: Material, pts: &[V3], n: usize, r: f64) -> Part {
+        let mut p = Part::new(name, material);
+        let f = loop_frames(pts);
+        let m = f.len();
+        let u = loop_u(pts);
+        for fr in &f { for k in 0..n { let a = TAU * k as f64 / n as f64; p.v.push(fr.p(r * a.cos(), r * a.sin(), 0.0)); } }
+        let arc = tiles(r * TAU) / n as f64;
+        for i in 0..m {
+            let j = (i + 1) % m;
+            for k in 0..n {
+                let k1 = (k + 1) % n;
+                let q = [(i * n + k) as u32, (i * n + k1) as u32, (j * n + k1) as u32, (j * n + k) as u32];
+                let (u0, u1) = (arc * k as f64, arc * (k + 1) as f64);
+                p.quad(q, [[u0, u[i]], [u1, u[i]], [u1, u[i + 1]], [u0, u[i + 1]]]);
             }
         }
         p.outward()
@@ -385,15 +434,26 @@ impl Part {
         out
     }
 
-    /// Corner normals: smooth across edges flatter than 40 degrees, hard across the rest.
-    fn normals(&self) -> Vec<[V3; 3]> {
-        let face: Vec<V3> = self.t.iter().map(|t| { let [a, b, c] = t.map(|i| self.v[i as usize]); cross(sub(b, a), sub(c, a)) }).collect();
+    /// Corner normals: smooth across edges flatter than 40 degrees, hard across the rest. Each face counts by its angle
+    /// at the corner, not its area: a long tube quad split in two meets one ring vertex with two triangles and the next
+    /// with one, and by area the normals lean round the tube, which shades it in bands along its length.
+    pub fn normals(&self) -> Vec<[V3; 3]> {
+        let face: Vec<V3> = self.t.iter().map(|t| { let [a, b, c] = t.map(|i| self.v[i as usize]); unit(cross(sub(b, a), sub(c, a))) }).collect();
+        let corner = |j: usize, k: u32| {
+            let t = self.t[j];
+            let at = t.iter().position(|&x| x == k).unwrap();
+            let (p, q, r) = (self.v[k as usize], self.v[t[(at + 1) % 3] as usize], self.v[t[(at + 2) % 3] as usize]);
+            let (e1, e2) = (sub(q, p), sub(r, p));
+            let (l1, l2) = (len(e1), len(e2));
+            if l1 < 1e-12 || l2 < 1e-12 { 0.0 } else { (dot(e1, e2) / (l1 * l2)).clamp(-1.0, 1.0).acos() }
+        };
         let mut at: Vec<Vec<u32>> = vec![vec![]; self.v.len()];
         for (i, t) in self.t.iter().enumerate() { for &k in t { at[k as usize].push(i as u32); } }
         let lim = 40f64.to_radians().cos();
         self.t.iter().enumerate().map(|(i, t)| t.map(|k| {
-            let me = unit(face[i]);
-            unit(at[k as usize].iter().map(|&j| face[j as usize]).filter(|f| dot(unit(*f), me) > lim).fold([0.0; 3], add))
+            let me = face[i];
+            let n = at[k as usize].iter().filter(|&&j| dot(face[j as usize], me) > lim).fold([0.0; 3], |s, &j| add(s, mul(face[j as usize], corner(j as usize, k))));
+            if len(n) < 1e-12 { me } else { unit(n) }
         })).collect()
     }
 }
@@ -531,5 +591,34 @@ mod outline_tests {
                 assert!(z >= -1e-9, "outline {x}x{y} cut {c} turns back at {i}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod shading_tests {
+    use super::*;
+    /// a long straight tube shades round, not in bands: every side corner's normal points straight out from the axis
+    /// (by area the split quads leaned them up to half a facet, harness3d chair review 2026-12-18)
+    #[test]
+    fn a_long_tube_has_radial_normals() {
+        let p = Part::rod("t", FITTING, Frame::at([0.0, 0.0, 0.0], [0.0, 1.0, 0.0]), 12.0, 0.0, 400.0, 35);
+        let n = p.normals();
+        let mut worst: f64 = 0.0;
+        for (t, ns) in p.t.iter().zip(&n) {
+            for k in 0..3 {
+                let v = p.v[t[k] as usize];
+                if ns[k][1].abs() > 0.5 { continue; } // an end cap
+                let radial = unit([v[0], 0.0, v[2]]);
+                worst = worst.max(dot(ns[k], radial).clamp(-1.0, 1.0).acos().to_degrees());
+            }
+        }
+        assert!(worst < 1.0, "a side normal is {worst:.2} degrees off radial");
+    }
+    /// a loop tube closes on itself: no open edge where the last ring meets the first
+    #[test]
+    fn a_loop_tube_is_closed() {
+        let pts: Vec<V3> = (0..40).map(|i| { let a = TAU * i as f64 / 40.0; [30.0 * a.cos(), 30.0 * a.sin(), 8.0 * (2.0 * a).cos()] }).collect();
+        let p = Part::loop_tube("l", FITTING, &pts, 24, 3.0);
+        assert!(p.faults().is_empty(), "{:?}", p.faults());
     }
 }

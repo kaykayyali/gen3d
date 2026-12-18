@@ -97,7 +97,7 @@ fn engine() -> Engine {
         let (a, b, r) = (v3(&a)?, v3(&b)?, f(&r)?);
         let l = len(sub(b, a));
         if l < 1e-6 || r <= 0.0 { return Err(format!("rod {n}: its ends must differ and its radius be above 0").into()); }
-        Ok(Part::rod(n, m, Frame::at(a, sub(b, a)), r, 0.0, l, ((r * 0.6).ceil() as usize).clamp(16, 48)))
+        Ok(Part::rod(n, m, Frame::at(a, sub(b, a)), r, 0.0, l, round_sides(r)))
     });
     e.register_fn("lathe", |n: &str, m: Material, o: Array, axis: Array, outline: Array| -> Result<Part, Box<EvalAltResult>> {
         let o2: Vec<(f64, f64)> = pts2(&outline)?.into_iter().map(|p| (p[0], p[1])).collect();
@@ -112,15 +112,22 @@ fn engine() -> Engine {
     e.register_fn("ball", |n: &str, m: Material, c: Array, r: Dynamic| -> Result<Part, Box<EvalAltResult>> {
         let r = f(&r)?;
         if r <= 0.0 { return Err(format!("ball {n}: radius must be above 0").into()); }
-        let k = 12;
+        let sides = round_sides(r);
+        let k = (sides / 2).max(12);
         let o: Vec<(f64, f64)> = (0..=k).map(|i| { let a = std::f64::consts::PI * i as f64 / k as f64; ((r * a.sin()).max(0.03 * r), -r * a.cos()) }).collect();
-        Ok(Part::ring(n, m, Frame::at(v3(&c)?, [0.0, 0.0, 1.0]), &o, 24))
+        Ok(Part::ring(n, m, Frame::at(v3(&c)?, [0.0, 0.0, 1.0]), &o, sides))
     });
     e.register_fn("tube", |n: &str, m: Material, p: Array, r: Dynamic| -> Result<Part, Box<EvalAltResult>> {
         let (p, r) = (pts3(&p)?, f(&r)?);
         if p.len() < 2 || r <= 0.0 { return Err(format!("tube {n}: two or more points and a radius above 0").into()); }
         if p.windows(2).any(|w| len(sub(w[1], w[0])) < 1e-6) { return Err(format!("tube {n}: two points in a row are the same").into()); }
-        Ok(Part::sweep(n, m, &frames(&p), ((r * 0.6).ceil() as usize).clamp(16, 40), None, |_, _| r))
+        Ok(Part::sweep(n, m, &frames(&p), round_sides(r), None, |_, _| r))
+    });
+    e.register_fn("loop_tube", |n: &str, m: Material, p: Array, r: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let (p, r) = (pts3(&p)?, f(&r)?);
+        if p.len() < 3 || r <= 0.0 { return Err(format!("loop_tube {n}: three or more points round a loop and a radius above 0").into()); }
+        if (0..p.len()).any(|i| len(sub(p[(i + 1) % p.len()], p[i])) < 1e-6) { return Err(format!("loop_tube {n}: two points in a row are the same (the first is not repeated at the end)").into()); }
+        Ok(Part::loop_tube(n, m, &p, round_sides(r), r))
     });
     e.register_fn("join", |ps: Array| -> Result<Part, Box<EvalAltResult>> {
         let ps: Vec<Part> = ps.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| "join takes a list of parts".to_string())).collect::<Result<_, _>>()?;
@@ -244,4 +251,11 @@ mod tests {
         assert!(lo[0] < -10.0 && hi[0] > 410.0 && hi[2] > 410.0, "{lo:?} {hi:?}");
         assert!(make("tube_frame", &json!({"nodes": {"a": [0, 0, 0]}, "tubes": [["a", "z"]], "radius": 10})).is_err());
     }
+}
+
+/// Sides of a round rod, tube or ball of radius r: enough that a facet strays under 0.05 mm from the true circle, so a
+/// close-up shows a round silhouette (a 24 mm chair tube at 16 sides read as a polygon in the review close-ups).
+fn round_sides(r: f64) -> usize {
+    let a = (1.0 - 0.05 / r.max(0.1)).clamp(-1.0, 1.0).acos();
+    ((std::f64::consts::PI / a.max(1e-3)).ceil() as usize).clamp(24, 64)
 }
