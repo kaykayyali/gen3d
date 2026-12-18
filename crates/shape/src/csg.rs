@@ -49,10 +49,19 @@ fn back_as(m: &Manifold, like: &Part, collapse: bool) -> Result<Part, String> {
     let g = if sliver { m.simplify(0.01).get_mesh_gl64(0) } else { g };
     let n = g.num_prop as usize;
     if n < 5 { return Err(format!("{}: the boolean lost the texture layout", like.name)); }
-    // one vertex per place, however many layouts meet there: the shading stays smooth across a UV seam
-    let mut to: HashMap<[u64; 3], u32> = HashMap::new();
+    // one vertex per place, however many layouts meet there: the shading stays smooth across a UV seam. Places under a
+    // thousandth of a millimetre apart are one place: a boolean leaves such pairs, and the triangle between them has no UV area
+    let mut cells: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
     let mut v: Vec<V3> = vec![];
-    let at: Vec<u32> = g.vert_properties.chunks(n).map(|c| *to.entry([c[0], c[1], c[2]].map(f64::to_bits)).or_insert_with(|| { v.push([c[0], c[1], c[2]]); (v.len() - 1) as u32 })).collect();
+    let at: Vec<u32> = g.vert_properties.chunks(n).map(|c| {
+        let q = [c[0], c[1], c[2]];
+        let k = q.map(|x| (x * 1000.0).floor() as i64);
+        for d in 0..27i64 {
+            let nk = [k[0] + d % 3 - 1, k[1] + d / 3 % 3 - 1, k[2] + d / 9 - 1];
+            if let Some(ids) = cells.get(&nk) { if let Some(&i) = ids.iter().find(|&&i| len(sub(v[i as usize], q)) < 1e-3) { return i; } }
+        }
+        v.push(q); let i = (v.len() - 1) as u32; cells.entry(k).or_default().push(i); i
+    }).collect();
     let mut merged: Vec<u32> = at.clone();
     for (f, t) in g.merge_from_vert.iter().zip(&g.merge_to_vert) { merged[*f as usize] = at[*t as usize]; }
     let mut p = Part::new(&like.name, like.material);
