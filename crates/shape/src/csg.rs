@@ -41,7 +41,10 @@ fn back_as(m: &Manifold, like: &Part, collapse: bool) -> Result<Part, String> {
     let n = g.num_prop as usize;
     let sliver = collapse && n >= 5 && g.tri_verts.chunks(3).any(|c| {
         let p = |k: usize| { let o = c[k] as usize * n; [g.vert_properties[o], g.vert_properties[o + 1], g.vert_properties[o + 2]] };
-        len(cross(sub(p(1), p(0)), sub(p(2), p(0)))) < 1e-3
+        // a needle: its height over its longest side is under a hundredth of a millimetre
+        let (a, b, c) = (p(0), p(1), p(2));
+        let long = len(sub(b, a)).max(len(sub(c, a))).max(len(sub(c, b)));
+        len(cross(sub(b, a), sub(c, a))) < 0.01 * long
     });
     let g = if sliver { m.simplify(0.01).get_mesh_gl64(0) } else { g };
     let n = g.num_prop as usize;

@@ -100,7 +100,9 @@ fn engine() -> Engine {
         let big = o2.iter().map(|p| p.0).fold(0.0, f64::max);
         // the engine's rings never close on the axis: a point on it becomes a hair-thin bore
         let o2: Vec<(f64, f64)> = o2.into_iter().map(|p| (p.0.max((0.03 * big).max(0.2)), p.1)).collect();
-        Ok(Part::ring(n, m, Frame::at(v3(&o)?, v3(&axis)?), &o2, ((big * 0.5).ceil() as usize).clamp(16, 64)))
+        // sides enough that a facet strays under 0.15 mm from the true circle (a 660 mm tyre read as a polygon at 64)
+        let sides = (std::f64::consts::PI / (1.0 - 0.15 / big.max(0.2)).clamp(-1.0, 1.0).acos()).ceil() as usize;
+        Ok(Part::ring(n, m, Frame::at(v3(&o)?, v3(&axis)?), &o2, sides.clamp(16, 192)))
     });
     e.register_fn("ball", |n: &str, m: Material, c: Array, r: Dynamic| -> Result<Part, Box<EvalAltResult>> {
         let r = f(&r)?;
