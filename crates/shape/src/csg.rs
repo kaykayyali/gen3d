@@ -30,12 +30,16 @@ fn to_m(p: &Part) -> Result<Manifold, String> {
     Ok(m)
 }
 fn back(m: &Manifold, like: &Part) -> Result<Part, String> {
+    // the collapse can fold a UV seam flat; then the mesh as the boolean left it is the better of the two
+    back_as(m, like, true).or_else(|e| back_as(m, like, false).map_err(|_| e))
+}
+fn back_as(m: &Manifold, like: &Part, collapse: bool) -> Result<Part, String> {
     if m.status() != Error::NoError { return Err(format!("{}: the boolean failed ({:?})", like.name, m.status())); }
     // where two round surfaces cross, the boolean leaves sliver triangles with no area: no UV packer can give those
     // texels, so they are collapsed (by a hundredth of a millimetre, well below any detail the engine draws)
     let g = m.get_mesh_gl64(0);
     let n = g.num_prop as usize;
-    let sliver = n >= 5 && g.tri_verts.chunks(3).any(|c| {
+    let sliver = collapse && n >= 5 && g.tri_verts.chunks(3).any(|c| {
         let p = |k: usize| { let o = c[k] as usize * n; [g.vert_properties[o], g.vert_properties[o + 1], g.vert_properties[o + 2]] };
         len(cross(sub(p(1), p(0)), sub(p(2), p(0)))) < 1e-3
     });
