@@ -161,13 +161,27 @@ def main():
     t_uv = time.time()
     gate = subprocess.run([sys.executable, str(SKILL / "uv_report.py"), str(uv), "--size", str(A.size), "--json"], capture_output=True, text=True)
     uvr = json.loads(gate.stdout)
+    # HaBB's mesh and UV proof (texture-bake mesh_check.py): surfaces crossing themselves (an inside-out cap), same-facing
+    # coplanar faces, degenerate or zero-UV triangles, UV overlaps over a quarter texel, folded UV triangles, stretch.
+    # Nothing is baked or shown until both gates pass.
+    mc = subprocess.run([sys.executable, str(SKILL / "mesh_check.py"), "--glb", str(uv), "--self-intersections", "--strict",
+                         "--texture-size", str(A.size)], capture_output=True, text=True)
+    line = next((l for l in mc.stdout.splitlines() if l.startswith("GEOMETRY_REPORT ")), "")
+    mesh = json.JSONDecoder().raw_decode(line[len("GEOMETRY_REPORT "):])[0] if line else {"error": (mc.stdout + mc.stderr)[-1500:]}
+    if gate.returncode or mc.returncode:
+        keys = ("same_mesh_crossings", "coplanar_pairs", "degenerate_triangles", "zero_area_uv", "uv_overlap_pairs", "uv_folded_triangles", "truncated", "error")
+        print(json.dumps({"ok": False, "out": None, "refused": "the UV or mesh gate failed; nothing was baked",
+                          "uv_gate": "pass" if gate.returncode == 0 else {m: x for m, x in uvr.items() if not x["pass"]},
+                          "mesh_gate": "pass" if mc.returncode == 0 else {k: (mesh.get(k) if not isinstance(mesh.get(k), list) else mesh[k][:8]) for k in keys if mesh.get(k)},
+                          "uv_glb": str(uv)}, indent=1))
+        sys.exit(1)
     rep = tc.bake(uv, finishes([m["name"] for m in ji["materials"]], scene.get("materials", {})), work / "tc", A.size,
                   base_dir=Path(A.scene).parent if A.scene != "-" else Path("."))
     t1 = time.time()
     missing = retarget(A.glb, rep["textured_glb"], A.out)
-    ok = rep["ok"] and missing == 0 and gate.returncode == 0
+    ok = rep["ok"] and missing == 0
     print(json.dumps({"ok": ok, "out": A.out, "texture_sets": rep["texture_sets"], "triangles_without_uv": missing,
-                      "uv_gate": "pass" if gate.returncode == 0 else {m: x for m, x in uvr.items() if not x["pass"]},
+                      "uv_gate": "pass", "mesh_gate": "pass",
                       "stalls": rep["stalls"],
                       "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},
                       "project": rep["project"]}, indent=1))

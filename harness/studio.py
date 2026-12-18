@@ -2,7 +2,9 @@
 Review pictures for people: soft studio light with reflections so metal and roughness read, all six sides, and close-ups.
 Writes front, back, left, right, top, bottom, close_<name>.png, and join_<k>_a/b.png: every place two parts touch, and
 every point in joins.json ([[x, y, z], ...] in the engine's mm, z up), seen close from two sides, where a seam or a gap
-of a few pixels shows."""
+of a few pixels shows. Then face_<k>.png: every part over a tenth of the model seen square-on from its three largest
+sides in plain light, where a halo, a fold or an inside-out face shows; and uv_<k>.png: the same views with every
+material swapped for a UV grid, where stretch, seams and flipped islands show."""
 import json
 import math
 import sys
@@ -117,3 +119,45 @@ for k, c in enumerate(picked):
     for tag, d in (("a", out_dir + Vector((-.3, -.3, .5))), ("b", -out_dir + Vector((.3, .3, -.2)))):
         shot(f"join_{k}_{tag}", d, (c - half, c + half), floor=tag == "a")
 
+
+# Faces: square-on, in a light that keeps colours true (a sun from the camera, standard view), every big part's three
+# largest sides. A face seen at a slant hides a halo or a fold; the six oblique views and the joins do not look at faces.
+big = sorted((o for o in obs if (hull([o])[1] - hull([o])[0]).length > 0.1 * size), key=lambda o: -(hull([o])[1] - hull([o])[0]).length)
+views = []
+for o in big:
+    # faces grouped by the way they face (within about 25 degrees), largest groups first: a part turned on its hinge is
+    # still seen square-on, which an axis view is not
+    groups = []
+    m3 = o.matrix_world.to_3x3()
+    for p in sorted(o.data.polygons, key=lambda p: -p.area):
+        n = (m3 @ p.normal).normalized()
+        g = next((g for g in groups if g[0].normalized().dot(n) > 0.9), None)
+        if g: g[0] += n * p.area; g[1] += p.area
+        else: groups.append([n * p.area, p.area])
+    for v, _ in sorted(groups, key=lambda g: -g[1])[:3]:
+        d = v.normalized()
+        if abs(d.z) > 0.99: d = (d + Vector((0, -0.02, 0))).normalized()  # a hair off the pole so the camera has an up
+        views.append((o, d))
+views = views[:12]
+sc.view_settings.view_transform = "Standard"; sc.cycles.samples = 48
+for l in [o for o in sc.objects if o.type == "LIGHT"]: l.hide_render = True
+node(w.node_tree, "BACKGROUND").inputs[1].default_value = 0.35  # sun 2 + sky 0.35: a lit face shows about its own albedo
+head = bpy.data.objects.new("head", bpy.data.lights.new("head", "SUN")); head.data.energy = 2.0; head.data.angle = 0.3; sc.collection.objects.link(head)
+def face_shots(prefix):
+    for k, (o, d) in enumerate(views):
+        n0, n1 = hull([o]); pad = Vector([0.04 * (n1 - n0).length] * 3)
+        # the sun 35 degrees off the view, so a glossy face does not mirror it straight back (a white sheen, not its colour)
+        side = d.cross(Vector((0, 0, 1))) if abs(d.z) < 0.9 else d.cross(Vector((1, 0, 0)))
+        head.rotation_euler = (-(d + 0.7 * side.normalized() + Vector((0, 0, 0.2)))).to_track_quat("-Z", "Y").to_euler()
+        shot(f"{prefix}_{k}", d, (n0 - pad, n1 + pad), floor=False)
+face_shots("face")
+# the same views on a UV grid: every material's base colour from a coloured grid through its UV map
+grid = bpy.data.images.new("uvgrid", 1024, 1024); grid.generated_type = "COLOR_GRID"
+for m in {s.material for o in obs for s in o.material_slots if s.material}:
+    t = m.node_tree; b = node(t, "BSDF_PRINCIPLED"); im = t.nodes.new("ShaderNodeTexImage"); im.image = grid
+    for l in list(b.inputs["Base Color"].links): t.links.remove(l)
+    t.links.new(im.outputs[0], b.inputs["Base Color"]); b.inputs["Metallic"].default_value = 0.0; b.inputs["Roughness"].default_value = 0.6
+    for l in list(b.inputs["Metallic"].links) + list(b.inputs["Roughness"].links) + list(b.inputs["Normal"].links): t.links.remove(l)
+    b.inputs["Emission Strength"].default_value = 0.0
+sc.cycles.samples = 16
+face_shots("uv")

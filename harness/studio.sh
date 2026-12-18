@@ -1,7 +1,8 @@
 #!/bin/bash
 # studio.sh [--bake scene.json|-] [--preview] <model.glb> <out_dir> [close-up names] [joins.json]
-# Review pictures (studio.py) on another machine: six sides, close-ups, every join from two sides; then sheet.png and
-# sheet_joins.png. A model is shown only once baked (bake.py marks it): --bake bakes it here first (scene for the
+# Review pictures (studio.py) on another machine: six sides, close-ups, every join from two sides, big faces square-on
+# and on a UV grid; then sheet.png, sheet_joins.png, sheet_faces.png and sheet_uv.png. A picture more than 30% near-black
+# fails the run (HaBB's NAGER-RETRO-018/019: a dark render hides what it should show). A model is shown only once baked (bake.py marks it): --bake bakes it here first (scene for the
 # finishes, or - for the defaults); --preview renders an unbaked model and stamps every picture "PREVIEW - not baked".
 # LOOK_HOST: ssh name; LOOK_IMAGE: container with /opt/blender/blender.
 set -e
@@ -55,4 +56,14 @@ sheet(["front", "back", "left", "right", "top", "bottom"], "sheet.png", 3)
 # every join from both sides, a and b next to each other
 joins = sorted({p.stem.rsplit("_", 1)[0] for p in d.glob("join_*_a.png")}, key=lambda s: int(s.split("_")[1]))
 sheet([f"{j}_{t}" for j in joins for t in "ab"], "sheet_joins.png", 4)
+faces = sorted((p.stem for p in d.glob("face_*.png")), key=lambda s: int(s.split("_")[1]))
+sheet(faces, "sheet_faces.png", 3); sheet(["uv_" + f.split("_")[1] for f in faces], "sheet_uv.png", 3)
+# near-black share of every picture
+dark = {}
+for p in pics:
+    g = Image.open(p).convert("L").resize((200, 150)); px = list(g.getdata())
+    share = sum(v < 10 for v in px) / len(px)
+    if share > 0.30: dark[p.name] = round(share, 2)
+if dark:
+    print("dark pictures (over 30% near-black): " + ", ".join(f"{k} {v}" for k, v in dark.items()), file=sys.stderr); sys.exit(3)
 PY
