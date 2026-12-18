@@ -58,7 +58,10 @@ fn back_as(m: &Manifold, like: &Part, collapse: bool) -> Result<Part, String> {
     let mut p = Part::new(&like.name, like.material);
     p.v = v;
     for c in g.tri_verts.chunks(3) {
-        p.t.push([0, 1, 2].map(|k| merged[c[k] as usize]));
+        let t = [0, 1, 2].map(|k| merged[c[k] as usize]);
+        // a triangle with two corners on one place has no area and no texels; its two real edges cancel, so it goes
+        if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] { continue; }
+        p.t.push(t);
         p.uv.push([0, 1, 2].map(|k| { let o = c[k] as usize * n; [g.vert_properties[o + 3], g.vert_properties[o + 4]] }));
     }
     if p.t.is_empty() { return Err(format!("{}: nothing is left after the cut", like.name)); }
