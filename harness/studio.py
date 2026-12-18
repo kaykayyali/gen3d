@@ -88,16 +88,28 @@ for i, p in enumerate(obs):
         mp = p.matrix_world
         for f, _ in hits[:400]:
             c = mp @ p.data.polygons[f].center
-            spots.setdefault(tuple(round(c[k] / cell) for k in range(3)), []).append(c)
+            spots.setdefault((p.name, q.name) + tuple(round(c[k] / cell) for k in range(3)), []).append(c)
 for m in marks:
     c = Vector([x / 1000.0 for x in m])
     spots.setdefault(("mark",) + tuple(round(c[k] / cell) for k in range(3)), []).append(c)
-# the busiest places first, at most 10, each far enough from the last ones not to repeat a picture
-picked = []
-for k, ps in sorted(spots.items(), key=lambda kv: (kv[0][0] != "mark", -len(kv[1]))):
-    c = sum(ps, Vector()) / len(ps)
-    if all((c - o).length > 0.7 * cell for o in picked): picked.append(c)
-    if len(picked) == 10: break
+# named marks first, then every pair of touching parts in turn (its busiest place first), at most 10, each at least a
+# fifth of the model from the others: one long contact (a hinge line, a leaf in its frame) must not take every picture
+groups = {}
+for k, ps in spots.items():
+    groups.setdefault(k[:1] if k[0] == "mark" else k[:2], []).append(sum(ps, Vector()) / len(ps) if k[0] != "mark" else ps[0])
+    groups.setdefault(("n",) + (k[:1] if k[0] == "mark" else k[:2]), []).append(len(ps))
+order = []
+for g in [g for g in groups if g[0] != "n"]:
+    cs = [c for _, c in sorted(zip(groups[("n",) + g], groups[g]), key=lambda t: -t[0])]
+    order.append((g[0] != "mark", cs))
+order.sort(key=lambda t: t[0])
+picked, far = [], 0.2 * size
+while len(picked) < 10 and any(cs for _, cs in order):
+    for _, cs in order:
+        while cs:
+            c = cs.pop(0)
+            if all((c - o).length > far for o in picked): picked.append(c); break
+        if len(picked) == 10: break
 sc.cycles.samples = 96
 half = Vector([0.06 * size] * 3)
 for k, c in enumerate(picked):
