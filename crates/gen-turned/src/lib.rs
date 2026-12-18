@@ -25,13 +25,22 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     let mut o = s.outline.clone();
     let mut bad = vec![];
     if o.len() < 2 { return Err(vec!["outline needs at least two [radius, height] points".into()]); }
-    let ring = o.len() > 3 && o[0] == o[o.len() - 1];
-    if ring { o.pop(); }
+    let closed = o.len() > 3 && o[0] == o[o.len() - 1];
+    if closed { o.pop(); }
     let top = o.iter().map(|p| p[0]).fold(0.0, f64::max);
+    // a closed outline that touches the axis is a solid piece written round to its start: start and end it on the axis
+    let on_axis = o.iter().position(|p| p[0].abs() < 1e-3 * top);
+    let ring = closed && on_axis.is_none();
+    if let (true, Some(k)) = (closed, on_axis) {
+        let after = (k + 1) % o.len();
+        let k = if o[after][0].abs() < 1e-3 * top { after } else { k };
+        o.rotate_left(k);
+    }
     for i in 1..o.len() { if (o[i][0] - o[i - 1][0]).hypot(o[i][1] - o[i - 1][1]) < 1e-4 * top { bad.push(format!("outline points {} and {i} are the same", i - 1)); } }
     let inner = if ring { &o[..] } else { &o[1..o.len() - 1] };
     if inner.iter().any(|p| p[0] < 1e-3 * top) || o.iter().any(|p| p[0] < 0.0) { bad.push("radius must be above 0, except at the first and last point of a solid piece".into()); }
-    if s.teeth > 0 && !(s.depth > 0.0 && s.depth < 0.8 * top) { bad.push(format!("depth {} must be above 0 and below {:.1}", s.depth, 0.8 * top)); }
+    let depth = if s.teeth > 0 && s.depth == 0.0 { 0.06 * top } else { s.depth };
+    if s.teeth > 0 && !(depth > 0.0 && depth < 0.8 * top) { bad.push(format!("depth {} must be above 0 and below {:.1}", depth, 0.8 * top)); }
     if s.teeth > 400 { bad.push("teeth: at most 400".into()); }
     let sides = s.sides.unwrap_or(48);
     if !(3..=512).contains(&sides) { bad.push("sides must be between 3 and 512".into()); }
@@ -40,7 +49,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     let ang: Vec<(f64, bool)> = if s.teeth > 0 {
         (0..s.teeth).flat_map(|k| [(0.0, false), (0.42, false), (0.5, true), (0.92, true)].map(|(f, low)| ((k as f64 + f) / s.teeth as f64 * TAU, low))).collect()
     } else { (0..sides).map(|k| (TAU * k as f64 / sides as f64, false)).collect() };
-    let round = |r: f64| ang.iter().map(|&(a, low)| { let q = if low && r > s.teeth_from && r - s.depth > 0.02 * top { r - s.depth } else { r }; [q * a.cos(), q * a.sin()] }).collect::<Vec<_>>();
+    let round = |r: f64| ang.iter().map(|&(a, low)| { let q = if low && r > s.teeth_from && r - depth > 0.02 * top { r - depth } else { r }; [q * a.cos(), q * a.sin()] }).collect::<Vec<_>>();
     let mat = Material::new("M_Turned_Metal", [0.3, 0.3, 0.34], 1.0, 0.35);
     let part = if ring { Part::hoop("turned", mat, &o.iter().map(|p| (round(p[0]), p[1])).collect::<Vec<_>>()) } else {
         // an end point on the axis becomes the flat or pointed end itself

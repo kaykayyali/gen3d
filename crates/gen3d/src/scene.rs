@@ -145,6 +145,7 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
     let (mut parts, mut ports, mut places, mut rows) = (Vec::<Part>::new(), vec![], HashMap::<String, Xf>::new(), vec![]);
     let mut sites: HashMap<String, (Site, String)> = HashMap::new();
     let mut owners: HashMap<String, Vec<([f64; 4], String)>> = HashMap::new();     // who took which part of a site
+    let mut moved: Vec<String> = vec![];                                                  // items put at the nearest free place
     let mut runs: Vec<(usize, f64, Vec<V3>, [End; 2])> = vec![];        // for the check that no run goes through something
     let mut owner: Vec<usize> = vec![];                                // which item each part belongs to
     let mut range: HashMap<&str, std::ops::Range<usize>> = HashMap::new();
@@ -346,7 +347,14 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
             let mut wrong = None;
             for r in 0..g[1] { for c in 0..g[0] {
                 let q = match it.pos.or(if it.grid.is_none() { slot.map(|a| [(a[0] + a[2]) / 2.0, (a[1] + a[3]) / 2.0]) } else { None }) { Some(p) if it.grid.is_none() => p, _ => [a[0] + (a[2] - a[0]) * (c as f64 + 0.5) / g[0] as f64, a[1] + (a[3] - a[1]) * (r as f64 + 0.5) / g[1] as f64] };
-                let (x, y) = ((q[0] - 0.5) * site.size[0], (q[1] - 0.5) * site.size[1]);
+                let (mut x, mut y) = ((q[0] - 0.5) * site.size[0], (q[1] - 0.5) * site.size[1]);
+                // one item asked for a taken place: it goes to the nearest free one, and the report says where
+                if it.grid.is_none() && !site.free(x, y, hx, hy) {
+                    if let Some(f) = site.nearest_free(x, y, hx, hy) {
+                        moved.push(format!("{} on {key}: pos [{:.2}, {:.2}] was taken, put at the nearest free place, pos [{:.2}, {:.2}]", it.name, q[0], q[1], f[0], f[1]));
+                        (x, y) = ((f[0] - 0.5) * site.size[0], (f[1] - 0.5) * site.size[1]);
+                    }
+                }
                 if !site.free(x, y, hx, hy) && wrong.is_none() {
                     let why = if 2.0 * hx > site.size[0] || 2.0 * hy > site.size[1] { format!("it is {:.0} x {:.0} mm and the site only {:.0} x {:.0}; make it smaller", 2.0 * hx, 2.0 * hy, site.size[0], site.size[1]) }
                         else if it.grid.is_none() && site.nearest_free(x, y, hx, hy).is_none() {
@@ -448,6 +456,7 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
     if s.strict && !loose.is_empty() { return Err(loose); }
     let mut m = finish(parts, ports, vec![])?;
     m.report["loose"] = json!(loose);
+    m.report["moved"] = json!(moved);
     m.report["through"] = json!(through);
     m.report["contacts"] = json!(pairs);
     m.report["hovering_on_purpose"] = json!(s.items.iter().filter_map(|i| i.hover.as_ref().map(|w| format!("{}: {w}", i.name))).collect::<Vec<_>>());
@@ -532,7 +541,7 @@ fn route(spec: &mut Value, places: &HashMap<String, Xf>, sites: &HashMap<String,
             into.push((out.len(), k.to_string(), want));
             (s.at.p([(u[0] - 0.5) * s.size[0], (u[1] - 0.5) * s.size[1], o]), End::Into)
         } else if let Some(k) = q.get("port").and_then(Value::as_str) {
-            let Some(x) = ports.iter().find(|x| x.name == k) else { return Err(format!("there is no port {k}")) };
+            let Some(x) = ports.iter().find(|x| x.name == k) else { return Err(format!("there is no port {k}; if the item it belongs to was refused, mend that item first")) };
             lead = Some(add(x.pos, mul(unit(x.dir), 8.0 * r + 14.0)));
             (x.pos, End::Into)
         } else if let Some(k) = q.get("on").and_then(Value::as_str) {
