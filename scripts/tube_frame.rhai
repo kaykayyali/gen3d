@@ -83,8 +83,10 @@ fn make(s) {
     for f in feet { if !nodes.contains(f) { bad.push(`foot ${f}: no such node`); } }
     if bad.len() > 0 { throw bad; }
 
-    // chains: walk from tube to tube through nodes where exactly two tubes of the same radius meet
+    // chains: walk from tube to tube through nodes where two tubes of the same radius meet, and straight on through
+    // a node where more meet (a leg through its stretcher weld), so the tube there is one piece and the branch butts in
     let chains = [];
+    let through = #{};
     for i in 0..ts.len() {
         if ts[i].used { continue; }
         // go back to where this chain starts
@@ -93,10 +95,17 @@ fn make(s) {
         for dir in 0..2 {
             loop {
                 let end = if dir == 0 { path[path.len() - 1] } else { path[0] };
-                if deg[end] != 2 || (path.len() > 2 && path[0] == path[path.len() - 1]) { break; }
+                let prev = if dir == 0 { path[path.len() - 2] } else { path[1] };
+                if path.len() > 2 && path[0] == path[path.len() - 1] { break; }
+                let came = vunit(vsub(nodes[end], nodes[prev]));
                 let next = -1;
-                for j in 0..ts.len() { if !ts[j].used && (ts[j].a == end || ts[j].b == end) && ts[j].r == ts[i].r { next = j; break; } }
+                for j in 0..ts.len() {
+                    if ts[j].used || ts[j].r != ts[i].r || (ts[j].a != end && ts[j].b != end) { continue; }
+                    let o = if ts[j].a == end { ts[j].b } else { ts[j].a };
+                    if deg[end] == 2 || vdot(came, vunit(vsub(nodes[o], nodes[end]))) > 0.9995 { next = j; break; }
+                }
                 if next < 0 { break; }
+                through[end] = true;
                 ts[next].used = true;
                 let o = if ts[next].a == end { ts[next].b } else { ts[next].a };
                 if dir == 0 { path.push(o); } else { path.insert(0, o); }
@@ -141,8 +150,8 @@ fn make(s) {
         if d == 0 { continue; }
         let r = r0;
         for t in ts { if t.a == n || t.b == n { r = lib::hi(r, t.r); } }
-        if d != 2 { joins.push(nodes[n]); }
-        if d >= 2 { solids.push(ball("frame", steel, nodes[n], 1.04 * r)); }
+        if d != 2 || !(n in through) { joins.push(nodes[n]); }
+        if d >= 2 && !(n in through) { solids.push(ball("frame", steel, nodes[n], 1.04 * r)); }
         else if caps { solids.push(ball("frame", steel, nodes[n], r)); }
     }
     let m = model();
