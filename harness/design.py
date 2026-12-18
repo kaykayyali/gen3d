@@ -53,13 +53,13 @@ HOW TO BUILD WELL
   Shape it to the object: round corners, a taper, a bulge or a profile. Skids, legs and wheels go on its bottom site; then lift the body with `at` so they stand on the floor.
 - Put things on cells instead of guessing positions, and size them with "fill": 0.8 (80 % of the cell; plates and sub-assemblies take the cell's shape, other things keep theirs): every site is 3 x 3 cells, "to": "body.back:2,2" is its middle, row 1 the top row and column 1 the left
   seen from outside; on a top face row 1 is the back edge, on a bottom face the front edge. "body.back@3:1,5" uses 5 x 5 cells, "body.back:1,1-1,3" the whole top row.
-  You are shown which cells are free and who has the others. Run points take cells too: {"to": "body.right:1,3"}.
+  You are shown which cells are free and who has the others. Run points take cells too: {{"to": "body.right:1,3"}}.
 - On a standing wall pos [0, 0] is the lower left seen from outside, [1, 1] the upper right. Inside the case things stand on box.inside_floor; first put a deck or a base there,
   then build the machine on its top.
 - Runs (neon, pipes, cables) take points on sites; they are led round corners and get their mounts by themselves. A cable plugs into both ends with `into`. Keep runs clear of locks, knobs and each other.
 - Surfaces are not flat slabs: cut into them. A recess (gen cut, shape recess) makes a bay, and a hatch or panel goes on its floor site; a groove marks a panel seam; a vent is a row of slots; a hole with a flange takes a cable or a pipe.
-- A light is a lamp: a head (can, bell, box, dome, panel, ring) on a mount (fixed, hinge, gimbal, arm); never a glowing disc. Its cable plugs into {"port": "<lamp>_cable"}.
-- A cable runs from what feeds to what uses it: a lamp's port, or {"into": "<item>.<site>"} on the box or plate it serves, never into the bare body; it lies along the surfaces between, and its clips come by themselves.
+- A light is a lamp: a head (can, bell, box, dome, panel, ring) on a mount (fixed, hinge, gimbal, arm); never a glowing disc. Its cable plugs into {{"port": "<lamp>_cable"}}.
+- A cable runs from what feeds to what uses it: a lamp's port, or {{"into": "<item>.<site>"}} on the box or plate it serves, never into the bare body; it lies along the surfaces between, and its clips come by themselves.
 - Every plate is screwed on by itself; choose "fix": "rivets" for thin skins, "bolts" for heavy parts, "none" for a lens or a label. Anything else placed with fix gets two lugs at its foot.
 - Mounts, screws and end blocks should be seen: give them a material lighter or brighter than what they sit on (in `mount`, field material).
 - A turned piece lies along x with turn [0, 90, 0], along y with turn [90, 0, 0].
