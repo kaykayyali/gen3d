@@ -139,6 +139,8 @@ def retarget(engine_glb, tc_glb, out):
     if used: j["extensionsUsed"] = used
     else: j.pop("extensionsUsed", None)
     j.pop("extensionsRequired", None)
+    # the mark studio.sh looks for: only a model that went through the texture-bake route is shown as a result
+    j.setdefault("asset", {}).setdefault("extras", {})["baked"] = "texture-bake"
     glb.write(out, j, bytes(new))
     return missing
 

@@ -108,6 +108,8 @@ fn make(s) {
     let steel = mat("M_Tube", [0.55, 0.56, 0.58], 1.0, 0.35);
     let solids = [];
     let total = 0.0;
+    // where a reviewer should look closely: every bend and every node a tube reaches
+    let joins = [];
     for c in chains {
         let names = c.path;
         let closed = names.len() > 3 && names[0] == names[names.len() - 1];
@@ -125,7 +127,9 @@ fn make(s) {
         let line = [pts[0]];
         for k in 1..pts.len() - 1 {
             let room = 0.45 * lib::lo(vlen(vsub(pts[k], pts[k - 1])), vlen(vsub(pts[k + 1], pts[k])));
-            line += bend_at(pts[k - 1], pts[k], pts[k + 1], bend, room);
+            let b = bend_at(pts[k - 1], pts[k], pts[k + 1], bend, room);
+            joins.push(b[b.len() / 2]);
+            line += b;
         }
         line.push(pts[pts.len() - 1]);
         for k in 1..line.len() { total += vlen(vsub(line[k], line[k - 1])); }
@@ -137,6 +141,7 @@ fn make(s) {
         if d == 0 { continue; }
         let r = r0;
         for t in ts { if t.a == n || t.b == n { r = lib::hi(r, t.r); } }
+        if d != 2 { joins.push(nodes[n]); }
         if d >= 2 { solids.push(ball("frame", steel, nodes[n], 1.04 * r)); }
         else if caps { solids.push(ball("frame", steel, nodes[n], r)); }
     }
@@ -154,5 +159,6 @@ fn make(s) {
     }
     m.report("tube_length_mm", total.round());
     m.report("joints", deg);
+    m.report("joins", joins);
     m
 }

@@ -1,19 +1,58 @@
 #!/bin/bash
-# studio.sh <model.glb> <out_dir> [close-up names] : review pictures (studio.py) on another machine, then one contact sheet, sheet.png.
+# studio.sh [--bake scene.json|-] [--preview] <model.glb> <out_dir> [close-up names] [joins.json]
+# Review pictures (studio.py) on another machine: six sides, close-ups, every join from two sides; then sheet.png and
+# sheet_joins.png. A model is shown only once baked (bake.py marks it): --bake bakes it here first (scene for the
+# finishes, or - for the defaults); --preview renders an unbaked model and stamps every picture "PREVIEW - not baked".
 # LOOK_HOST: ssh name; LOOK_IMAGE: container with /opt/blender/blender.
 set -e
-H=${LOOK_HOST:?}; I=${LOOK_IMAGE:?}; D=scratch/harness3d/studio_$$_$RANDOM; HERE=$(cd "$(dirname "$0")" && pwd)
-mkdir -p "$2"; ssh -o BatchMode=yes $H "mkdir -p ~/$D"
+HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; ARGS=()
+while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --preview) PREVIEW=1; shift;; *) ARGS+=("$1"); shift;; esac; done
+set -- "${ARGS[@]}"
+[ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--preview] <model.glb> <out_dir> [close-up names] [joins.json]" >&2; exit 2; }
+M="$1"; mkdir -p "$2"
+if [ -n "$BAKE" ]; then
+  python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" > "$2/bake.json" || { cat "$2/bake.json" >&2; exit 1; }
+  M="$2/baked.glb"
+fi
+BAKED=$(python - "$M" <<'PY'
+import json, struct, sys
+b = open(sys.argv[1], "rb").read(); n = struct.unpack("<I", b[12:16])[0]
+print(json.loads(b[20:20 + n]).get("asset", {}).get("extras", {}).get("baked", ""))
+PY
+)
+if [ -z "$BAKED" ] && [ -z "$PREVIEW" ]; then
+  echo "$M is not baked, so it is not shown as a result. Bake and render: studio.sh --bake <scene.json|-> $M $2" >&2
+  echo "For a shape-only look, --preview stamps every picture PREVIEW - not baked." >&2
+  exit 1
+fi
+H=${LOOK_HOST:?}; I=${LOOK_IMAGE:?}; D=scratch/harness3d/studio_$$_$RANDOM
+ssh -o BatchMode=yes $H "mkdir -p ~/$D"
 trap 'ssh -o BatchMode=yes $H "rm -r ~/$D"' EXIT
-scp -q -o BatchMode=yes "$1" $H:$D/model.glb; scp -q -o BatchMode=yes "$HERE/studio.py" $H:$D/
-ssh -o BatchMode=yes $H "cd ~/$D && sudo -n docker run --rm --network none --user 1000:1000 --cpus 12 --memory 8g -v \$PWD:/r --entrypoint /opt/blender/blender $I -b --python /r/studio.py -- /r/model.glb /r '$3' 2>&1 | grep -E 'Error|Traceback' || true"
+scp -q -o BatchMode=yes "$M" $H:$D/model.glb; scp -q -o BatchMode=yes "$HERE/studio.py" $H:$D/
+J=""; if [ -n "$4" ]; then scp -q -o BatchMode=yes "$4" $H:$D/joins.json; J=/r/joins.json; fi
+ssh -o BatchMode=yes $H "cd ~/$D && sudo -n docker run --rm --network none --user 1000:1000 --cpus 12 --memory 8g -v \$PWD:/r --entrypoint /opt/blender/blender $I -b --python /r/studio.py -- /r/model.glb /r '$3' $J 2>&1 | grep -E 'Error|Traceback' || true"
 scp -q -o BatchMode=yes "$H:$D/*.png" "$2/"
-python - "$2" <<'EOF'
+python - "$2" "$PREVIEW" <<'PY'
 import sys, pathlib
-from PIL import Image
-d = pathlib.Path(sys.argv[1]); names = ["front", "back", "left", "right", "top", "bottom"]
-ims = [Image.open(d / f"{n}.png").convert("RGB") for n in names if (d / f"{n}.png").exists()]
-w, h = ims[0].size; s = Image.new("RGB", (3 * w, 2 * h), (40, 40, 40))
-for i, im in enumerate(ims): s.paste(im, ((i % 3) * w, (i // 3) * h))
-s.resize((3 * w // 2, h)).save(d / "sheet.png")
-EOF
+from PIL import Image, ImageDraw, ImageFont
+d, preview = pathlib.Path(sys.argv[1]), sys.argv[2] == "1"
+try: font = ImageFont.truetype("arialbd.ttf", 44)
+except OSError: font = ImageFont.load_default()
+pics = sorted(p for p in d.glob("*.png") if not p.name.startswith("sheet"))
+if preview:
+    for p in pics:
+        im = Image.open(p).convert("RGB"); g = ImageDraw.Draw(im)
+        g.rectangle([0, 0, im.width, 64], fill=(170, 20, 20)); g.text((20, 8), "PREVIEW - not baked", fill=(255, 255, 255), font=font)
+        im.save(p)
+def sheet(names, out, cols):
+    ims = [Image.open(d / f"{n}.png").convert("RGB") for n in names if (d / f"{n}.png").exists()]
+    if not ims: return
+    w, h = ims[0].size; rows = (len(ims) + cols - 1) // cols
+    s = Image.new("RGB", (cols * w, rows * h), (40, 40, 40))
+    for i, im in enumerate(ims): s.paste(im, ((i % cols) * w, (i // cols) * h))
+    s.resize((cols * w // 2, rows * h // 2)).save(d / out)
+sheet(["front", "back", "left", "right", "top", "bottom"], "sheet.png", 3)
+# every join from both sides, a and b next to each other
+joins = sorted({p.stem.rsplit("_", 1)[0] for p in d.glob("join_*_a.png")}, key=lambda s: int(s.split("_")[1]))
+sheet([f"{j}_{t}" for j in joins for t in "ab"], "sheet_joins.png", 4)
+PY

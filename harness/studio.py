@@ -1,14 +1,20 @@
-"""blender -b --python studio.py -- model.glb out_dir [close-up names, comma separated starts]
+"""blender -b --python studio.py -- model.glb out_dir [close-up names, comma separated starts] [joins.json]
 Review pictures for people: soft studio light with reflections so metal and roughness read, all six sides, and close-ups.
-Writes front, back, left, right, top, bottom and close_<name>.png."""
+Writes front, back, left, right, top, bottom, close_<name>.png, and join_<k>_a/b.png: every place two parts touch, and
+every point in joins.json ([[x, y, z], ...] in the engine's mm, z up), seen close from two sides, where a seam or a gap
+of a few pixels shows."""
+import json
 import math
 import sys
+
+from mathutils.bvhtree import BVHTree
 
 import bpy
 from mathutils import Vector
 
 a = sys.argv[sys.argv.index("--") + 1:]
 glb, out, focus = a[0], a[1], [x for x in (a[2].split(",") if len(a) > 2 else []) if x]
+marks = json.load(open(a[3])) if len(a) > 3 and a[3] else []
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene
 bpy.ops.import_scene.gltf(filepath=glb)
 obs = [o for o in sc.objects if o.type == "MESH"]
@@ -63,3 +69,39 @@ for f in focus:
     d = Vector((-.35, -1, .55)) if side.length < 0.08 * size else side.normalized() + Vector((-.2, -.25, .35))
     pad = Vector([max(n1[i] - n0[i] for i in range(3)) * 0.35] * 3)
     shot(f"close_{f}", d, (n0 - pad, n1 + pad))
+
+
+# Joins: where two parts touch (their surfaces overlap or meet), and the points the caller names (welds, bends).
+# Each is shot close from two sides, framed to about 12% of the model, at more samples so a seam is not noise.
+deps = bpy.context.evaluated_depsgraph_get()
+trees = {o.name: BVHTree.FromObject(o, deps) for o in obs}
+grow = 0.002 * size
+def touches(p, q):
+    a0, a1 = hull([p]); b0, b1 = hull([q])
+    return all(a0[i] - grow <= b1[i] and b0[i] - grow <= a1[i] for i in range(3))
+cell, spots = 0.08 * size, {}
+for i, p in enumerate(obs):
+    for q in obs[i + 1:]:
+        if not touches(p, q): continue
+        hits = trees[p.name].overlap(trees[q.name])
+        if not hits: continue
+        mp = p.matrix_world
+        for f, _ in hits[:400]:
+            c = mp @ p.data.polygons[f].center
+            spots.setdefault(tuple(round(c[k] / cell) for k in range(3)), []).append(c)
+for m in marks:
+    c = Vector([x / 1000.0 for x in m])
+    spots.setdefault(("mark",) + tuple(round(c[k] / cell) for k in range(3)), []).append(c)
+# the busiest places first, at most 10, each far enough from the last ones not to repeat a picture
+picked = []
+for k, ps in sorted(spots.items(), key=lambda kv: (kv[0][0] != "mark", -len(kv[1]))):
+    c = sum(ps, Vector()) / len(ps)
+    if all((c - o).length > 0.7 * cell for o in picked): picked.append(c)
+    if len(picked) == 10: break
+sc.cycles.samples = 96
+half = Vector([0.06 * size] * 3)
+for k, c in enumerate(picked):
+    out_dir = c - mid; out_dir = Vector((out_dir.x, out_dir.y, 0)).normalized() if out_dir.length > 1e-9 else Vector((0, -1, 0))
+    for tag, d in (("a", out_dir + Vector((-.3, -.3, .5))), ("b", -out_dir + Vector((.3, .3, -.2)))):
+        shot(f"join_{k}_{tag}", d, (c - half, c + half), floor=tag == "a")
+
