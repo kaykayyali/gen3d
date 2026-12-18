@@ -1,7 +1,7 @@
 """Bake a gen3d model: the shared texture-bake skill (Blender UVs, TextureCraft bake and wear), then the textures go
 back on the model the engine made (its parts, names, ports and places are kept).
 
-  python bake.py scene.json model.glb out.glb [--size 2048] [--wear-scale K] [--keep work_dir]
+  python bake.py scene.json model.glb out.glb [--size 2048] [--keep work_dir]
 
 The finish of each material comes from the scene ("finish" on a material) or, for the engine's own materials
 (screws, bolts, lamp trim, lens ...), from DEFAULTS below. The skill is found at TEXTURE_BAKE, else in the installed
@@ -147,7 +147,6 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("scene"); ap.add_argument("glb"); ap.add_argument("out")
     ap.add_argument("--size", type=int, default=2048); ap.add_argument("--keep")
-    ap.add_argument("--wear-scale", type=float, help="tiling of the wear patterns (default: from the model's size)")
     A = ap.parse_args()
     t0 = time.time()
     scene = json.loads(Path(A.scene).read_text(encoding="utf-8")) if A.scene != "-" else {}
@@ -160,14 +159,14 @@ def main():
     t_uv = time.time()
     gate = subprocess.run([sys.executable, str(SKILL / "uv_report.py"), str(uv), "--size", str(A.size), "--json"], capture_output=True, text=True)
     uvr = json.loads(gate.stdout)
-    rep = tc.bake(uv, finishes([m["name"] for m in ji["materials"]], scene.get("materials", {})), work / "tc", A.size, A.wear_scale,
+    rep = tc.bake(uv, finishes([m["name"] for m in ji["materials"]], scene.get("materials", {})), work / "tc", A.size,
                   base_dir=Path(A.scene).parent if A.scene != "-" else Path("."))
     t1 = time.time()
     missing = retarget(A.glb, rep["textured_glb"], A.out)
     ok = rep["ok"] and missing == 0 and gate.returncode == 0
     print(json.dumps({"ok": ok, "out": A.out, "texture_sets": rep["texture_sets"], "triangles_without_uv": missing,
                       "uv_gate": "pass" if gate.returncode == 0 else {m: x for m, x in uvr.items() if not x["pass"]},
-                      "wear_tiling": rep["wear_tiling"], "stalls": rep["stalls"],
+                      "stalls": rep["stalls"],
                       "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},
                       "project": rep["project"]}, indent=1))
     if not A.keep: shutil.rmtree(work, ignore_errors=True)
