@@ -27,11 +27,12 @@ fn flange(dn) {
     f
 }
 fn dns() { [25.0, 40.0, 50.0, 80.0, 100.0, 150.0, 200.0] }
-// Mx1.5 -> cable range it seals on, hex across flats
+// Mx1.5 -> cable range it seals on, hex across flats. Ranges differ by maker (no standard fixes them): these follow
+// the HellermannTyton / RS listings for M20 to M32; a shipped table takes one catalogue whole.
 fn gland_for(cable) {
-    let t = [[12.0, 3.0, 6.5, 15.0], [16.0, 5.0, 10.0, 20.0], [20.0, 6.0, 12.0, 24.0], [25.0, 11.0, 17.0, 30.0], [32.0, 15.0, 21.0, 40.0], [40.0, 19.0, 28.0, 50.0], [50.0, 27.0, 35.0, 60.0], [63.0, 34.0, 45.0, 70.0]];
+    let t = [[12.0, 3.0, 6.5, 15.0], [16.0, 5.0, 10.0, 20.0], [20.0, 6.0, 12.0, 24.0], [25.0, 12.0, 18.0, 30.0], [32.0, 18.0, 25.0, 40.0], [40.0, 22.0, 32.0, 50.0], [50.0, 30.0, 38.0, 60.0], [63.0, 34.0, 44.0, 70.0]];
     for g in t { if cable >= g[1] && cable <= g[2] { return #{ M: g[0], lo: g[1], hi: g[2], af: g[3], len: 1.25 * g[3] }; } }
-    throw `no metric gland seals on a ${cable} mm cable: the range is 3 to 45 mm (M12 to M63)`;
+    throw `no metric gland seals on a ${cable} mm cable: the range is 3 to 44 mm (M12 to M63)`;
 }
 
 // ---- what fits what --------------------------------------------------------------------------------------------
