@@ -6,7 +6,7 @@
 # fails the run (HaBB's NAGER-RETRO-018/019: a dark render hides what it should show). A model is shown only once baked (bake.py marks it): --bake bakes it here first (scene for the
 # finishes, or - for the defaults); --preview renders an unbaked model.
 # --exact-uv bakes with the original, slower UV packing, for a picture-perfect model; without it the bake warns.
-# blender.sh says where it renders: on a graphics card, of beelink-black unless LOOK_HOST says otherwise.
+# blender.sh says where it renders: on a graphics card, of this machine unless LOOK_HOST names another.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; ARGS=()
 while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --exact-uv) EXACT=--exact-uv; shift;; --preview) PREVIEW=1; shift;; *) ARGS+=("$1"); shift;; esac; done
