@@ -6,7 +6,8 @@
 # fails the run (HaBB's NAGER-RETRO-018/019: a dark render hides what it should show). A model is shown only once baked (bake.py marks it): --bake bakes it here first (scene for the
 # finishes, or - for the defaults); --preview renders an unbaked model.
 # --exact-uv bakes with the original, slower UV packing, for a picture-perfect model; without it the bake warns.
-# LOOK_HOST: ssh name; LOOK_IMAGE: container with /opt/blender/blender.
+# LOOK_HOST: ssh name; LOOK_IMAGE: container with /opt/blender/blender (review/Dockerfile: with the AMD runtime, so that
+# Cycles renders on the Radeon of beelink-black; without it, or without a card, on the CPU).
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; ARGS=()
 while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --exact-uv) EXACT=--exact-uv; shift;; --preview) PREVIEW=1; shift;; *) ARGS+=("$1"); shift;; esac; done
@@ -35,7 +36,7 @@ ssh -o BatchMode=yes $H "mkdir -p ~/$D"
 trap 'ssh -o BatchMode=yes $H "rm -r ~/$D"' EXIT
 scp -q -o BatchMode=yes "$M" $H:$D/model.glb; scp -q -o BatchMode=yes "$HERE/studio.py" $H:$D/
 J=""; if [ -n "$4" ]; then scp -q -o BatchMode=yes "$4" $H:$D/shots.json; J=/r/shots.json; fi
-ssh -o BatchMode=yes $H "cd ~/$D && sudo -n docker run --rm --network none --user 1000:1000 --cpus 12 --memory 8g -v \$PWD:/r --entrypoint /opt/blender/blender $I -b --python /r/studio.py -- /r/model.glb /r '$3' $J 2>&1 | grep -E 'Error|Traceback' || true"
+ssh -o BatchMode=yes $H "cd ~/$D && G=\$(if [ -e /dev/kfd ]; then echo --device /dev/kfd --device /dev/dri/renderD128 --group-add \$(stat -c %g /dev/kfd) -e HOME=/tmp; fi); sudo -n docker run --rm \$G --network none --user 1000:1000 --cpus 12 --memory 8g -v \$PWD:/r --entrypoint /opt/blender/blender $I -b --python /r/studio.py -- /r/model.glb /r '$3' $J 2>&1 | grep -E 'STUDIO|Error|Traceback' | grep -v CUEW || true"
 scp -q -o BatchMode=yes "$H:$D/*.png" "$2/"
 python - "$2" "${BAKED:-PREVIEW - not baked}" <<'PY'
 import sys, pathlib

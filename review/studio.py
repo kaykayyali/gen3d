@@ -28,6 +28,18 @@ obs = [o for o in sc.objects if o.type == "MESH"]
 bpy.context.view_layer.update()
 
 
+def device():
+    """The Radeon where the container has it and AMD's HIP runtime (review/Dockerfile), else the processor."""
+    p = bpy.context.preferences.addons["cycles"].preferences
+    try: p.compute_device_type = "HIP"
+    except TypeError: return "CPU"   # not in this build
+    p.refresh_devices()
+    cards = [d for d in p.devices if d.type == "HIP"]
+    for d in p.devices: d.use = d.type == "HIP"
+    print("STUDIO rendering on", cards[0].name if cards else "the CPU")
+    return "GPU" if cards else "CPU"
+
+
 def node(t, kind): return next(n for n in t.nodes if n.type == kind)
 
 
@@ -53,7 +65,7 @@ for d, e, s in (((-1, -1.3, 1.4), 900, 1.4), ((1.4, -0.4, 0.8), 350, 1.8), ((0.6
     l = bpy.data.lights.new("a", "AREA"); l.energy = e * 0.03 * size ** 2; l.size = s * size; o = bpy.data.objects.new("a", l)
     o.location = mid + Vector(d).normalized() * size * 1.6; o.rotation_euler = (mid - o.location).to_track_quat("-Z", "Y").to_euler(); sc.collection.objects.link(o)
 cd = bpy.data.cameras.new("c"); cam = bpy.data.objects.new("c", cd); sc.collection.objects.link(cam); sc.camera = cam; cd.lens = 50; cd.clip_start = size * 0.002; cd.clip_end = size * 60
-sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"; sc.cycles.samples = 24; sc.cycles.use_denoising = True; sc.cycles.max_bounces = 6
+sc.render.engine = "CYCLES"; sc.cycles.device = device(); sc.cycles.samples = 24; sc.cycles.use_denoising = True; sc.cycles.denoising_prefilter = "FAST"; sc.cycles.max_bounces = 6
 sc.render.use_persistent_data = True   # the model and its 4096 maps are loaded once, not for each of fifty pictures
 sc.render.resolution_x, sc.render.resolution_y = 1100, 825; sc.view_settings.view_transform = "AgX"
 
