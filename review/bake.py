@@ -51,7 +51,7 @@ Q = 1e-5   # 10 micrometres: the same point in both files
 def key(p): return (round(p[0] / Q), round(p[1] / Q), round(p[2] / Q))
 
 
-def retarget(engine_glb, tc_glb, out):
+def retarget(engine_glb, tc_glb, out, size):
     """The engine's model with TextureCraft's UVs and materials: each corner of each triangle takes the UV that
     TextureCraft gave the same corner of the same triangle."""
     ji, bi = glb.read(engine_glb)
@@ -140,7 +140,7 @@ def retarget(engine_glb, tc_glb, out):
     else: j.pop("extensionsUsed", None)
     j.pop("extensionsRequired", None)
     # the mark studio.sh looks for: only a model that went through the texture-bake route is shown as a result
-    j.setdefault("asset", {}).setdefault("extras", {})["baked"] = "texture-bake"
+    j.setdefault("asset", {}).setdefault("extras", {}).update(baked="texture-bake", baked_size=size)
     glb.write(out, j, bytes(new))
     return missing
 
@@ -202,10 +202,11 @@ def main():
     rep = tc.bake(uv, finishes([m["name"] for m in ji["materials"]], scene.get("materials", {})), work / "tc", A.size,
                   base_dir=Path(A.scene).parent if A.scene != "-" else Path("."))
     t1 = time.time()
-    missing = retarget(A.glb, rep["textured_glb"], A.out)
+    missing = retarget(A.glb, rep["textured_glb"], A.out, A.size)
+    have = {m: round(A.size * d, 2) for m, d in per_mm.items()}
     ok = rep["ok"] and missing == 0
     print(json.dumps({"ok": ok, "out": A.out, "texture_sets": rep["texture_sets"], "triangles_without_uv": missing,
-                      "uv_gate": "pass", "mesh_gate": "pass", "size": A.size, "texels_per_mm": {m: round(A.size * d, 2) for m, d in per_mm.items()},
+                      "uv_gate": "pass", "mesh_gate": "pass", "size": A.size, "texels_per_mm": have, "too_coarse": {m: d for m, d in have.items() if d < DENSITY},
                       "stalls": rep["stalls"],
                       "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},
                       "project": rep["project"]}, indent=1))

@@ -1,12 +1,14 @@
-"""blender -b --python studio.py -- model.glb out_dir [close-up names, comma separated starts] [joins.json]
+"""blender -b --python studio.py -- model.glb out_dir [close-up names, comma separated starts] [shots.json]
 Review pictures for people: soft studio light with reflections so metal and roughness read, all six sides, and close-ups.
 Writes front, back, left, right, top, bottom, close_<name>.png, and join_<k>_a/b.png: every place two parts touch, and
-every point in joins.json ([[x, y, z], ...] in the engine's mm, z up), seen close from two sides, where a seam or a gap
-of a few pixels shows. Then face_<k>.png: every part over a tenth of the model seen square-on from its three largest
-sides in plain light, where a halo, a fold or an inside-out face shows; and uv_<k>.png: the same views with every
+every point in shots.json ([x, y, z] in the engine's mm, z up), seen close from two sides, where a seam or a gap
+of a few pixels shows. An entry {"name": "corner", "at": [x, y, z], "from": [x, y, z], "width": mm} in shots.json is a
+camera of your own: close_<name>.png, looking at that place from that side, about that wide. Then face_<k>.png: every part over a tenth of the model seen square-on from its three largest
+sides that nothing stands in front of, in plain light, where a halo, a fold or an inside-out face shows; and uv_<k>.png: the same views with every
 material swapped for a UV grid, where stretch, seams and flipped islands show."""
 import json
 import math
+import struct
 import sys
 
 from mathutils.bvhtree import BVHTree
@@ -16,7 +18,10 @@ from mathutils import Vector
 
 a = sys.argv[sys.argv.index("--") + 1:]
 glb, out, focus = a[0], a[1], [x for x in (a[2].split(",") if len(a) > 2 else []) if x]
-marks = json.load(open(a[3])) if len(a) > 3 and a[3] else []
+given = json.load(open(a[3])) if len(a) > 3 and a[3] else []
+marks, own = [m for m in given if isinstance(m, list)], [m for m in given if isinstance(m, dict)]
+raw = open(glb, "rb").read(); doc = json.loads(raw[20:20 + struct.unpack("<I", raw[12:16])[0]])
+marks += doc["asset"].get("extras", {}).get("joins", [])   # where the engine welded or merged: no two parts touch there any more
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene
 bpy.ops.import_scene.gltf(filepath=glb)
 obs = [o for o in sc.objects if o.type == "MESH"]
@@ -45,10 +50,11 @@ g = node(t, "BACKGROUND"); ramp = t.nodes.new("ShaderNodeValToRGB"); geo = t.nod
 t.links.new(geo.outputs["Generated"], sep.inputs[0]); t.links.new(sep.outputs["Z"], ramp.inputs[0]); t.links.new(ramp.outputs[0], g.inputs[0])
 ramp.color_ramp.elements[0].color = (.18, .19, .21, 1); ramp.color_ramp.elements[1].color = (.95, .97, 1, 1); ramp.color_ramp.elements[0].position = .45; g.inputs[1].default_value = 0.8
 for d, e, s in (((-1, -1.3, 1.4), 900, 1.4), ((1.4, -0.4, 0.8), 350, 1.8), ((0.6, 1.4, 1.2), 600, 1.0), ((0, 0, 1), 400, 2.5)):
-    l = bpy.data.lights.new("a", "AREA"); l.energy = e * (size / 1000) ** 2; l.size = s * size; o = bpy.data.objects.new("a", l)
+    l = bpy.data.lights.new("a", "AREA"); l.energy = e * 0.03 * size ** 2; l.size = s * size; o = bpy.data.objects.new("a", l)
     o.location = mid + Vector(d).normalized() * size * 1.6; o.rotation_euler = (mid - o.location).to_track_quat("-Z", "Y").to_euler(); sc.collection.objects.link(o)
 cd = bpy.data.cameras.new("c"); cam = bpy.data.objects.new("c", cd); sc.collection.objects.link(cam); sc.camera = cam; cd.lens = 50; cd.clip_start = size * 0.002; cd.clip_end = size * 60
-sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"; sc.cycles.samples = 48; sc.cycles.use_denoising = True; sc.cycles.max_bounces = 6
+sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"; sc.cycles.samples = 24; sc.cycles.use_denoising = True; sc.cycles.max_bounces = 6
+sc.render.use_persistent_data = True   # the model and its 4096 maps are loaded once, not for each of fifty pictures
 sc.render.resolution_x, sc.render.resolution_y = 1100, 825; sc.view_settings.view_transform = "AgX"
 
 
@@ -71,10 +77,13 @@ for f in focus:
     d = Vector((-.35, -1, .55)) if side.length < 0.08 * size else side.normalized() + Vector((-.2, -.25, .35))
     pad = Vector([max(n1[i] - n0[i] for i in range(3)) * 0.35] * 3)
     shot(f"close_{f}", d, (n0 - pad, n1 + pad))
+for m in own:
+    c, h = Vector(m["at"]) / 1000, Vector([m["width"] / 2000 / math.sqrt(3)] * 3)
+    shot(f"close_{m['name']}", m["from"], (c - h, c + h), floor=m["from"][2] > 0)
 
 
 # Joins: where two parts touch (their surfaces overlap or meet), and the points the caller names (welds, bends).
-# Each is shot close from two sides, framed to about 12% of the model, at more samples so a seam is not noise.
+# Each is shot close from two sides, framed to about 12% of the model.
 deps = bpy.context.evaluated_depsgraph_get()
 trees = {o.name: BVHTree.FromObject(o, deps) for o in obs}
 grow = 0.002 * size
@@ -112,7 +121,7 @@ while len(picked) < 10 and any(cs for _, cs in order):
             c = cs.pop(0)
             if all((c - o).length > far for o in picked): picked.append(c); break
         if len(picked) == 10: break
-sc.cycles.samples = 96
+sc.cycles.samples = 24
 half = Vector([0.06 * size] * 3)
 for k, c in enumerate(picked):
     out_dir = c - mid; out_dir = Vector((out_dir.x, out_dir.y, 0)).normalized() if out_dir.length > 1e-9 else Vector((0, -1, 0))
@@ -132,14 +141,20 @@ for o in big:
     for p in sorted(o.data.polygons, key=lambda p: -p.area):
         n = (m3 @ p.normal).normalized()
         g = next((g for g in groups if g[0].normalized().dot(n) > 0.9), None)
-        if g: g[0] += n * p.area; g[1] += p.area
-        else: groups.append([n * p.area, p.area])
-    for v, _ in sorted(groups, key=lambda g: -g[1])[:3]:
+        if g: g[0] += n * p.area; g[1] += p.area; g[2].append(p.center)
+        else: groups.append([n * p.area, p.area, [p.center]])
+    n0, n1 = hull([o]); c, r = (n0 + n1) / 2, (n1 - n0).length / 2; seen = 0
+    for v, _, at in sorted(groups, key=lambda g: -g[1]):
         d = v.normalized()
+        # most of the side lies behind another part (a hinge barrel's back, against its frame): no picture, or one from inside
+        eye = c + d * r * 3.8; at = at[::max(1, len(at) // 40)]
+        if sum(any(trees[q.name].ray_cast(p + (eye - p).normalized() * r * 1e-3, eye - p)[0] for q in obs if q != o) for p in at) > 0.6 * len(at): continue
+        seen += 1
+        if seen > 3: break
         if abs(d.z) > 0.99: d = (d + Vector((0, -0.02, 0))).normalized()  # a hair off the pole so the camera has an up
         views.append((o, d))
 views = views[:12]
-sc.view_settings.view_transform = "Standard"; sc.cycles.samples = 48
+sc.view_settings.view_transform = "Standard"; sc.cycles.samples = 24
 for l in [o for o in sc.objects if o.type == "LIGHT"]: l.hide_render = True
 node(w.node_tree, "BACKGROUND").inputs[1].default_value = 0.35  # sun 2 + sky 0.35: a lit face shows about its own albedo
 head = bpy.data.objects.new("head", bpy.data.lights.new("head", "SUN")); head.data.energy = 2.0; head.data.angle = 0.3; sc.collection.objects.link(head)

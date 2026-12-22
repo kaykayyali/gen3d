@@ -240,17 +240,25 @@ pub fn join(parts: &[Part]) -> Result<Part, String> {
 /// The parts of one rigid thing with one skin each: parts of one material that run into each other become one solid, named
 /// as the biggest of them, and what was buried between them is gone (a weld bead was three quarters inside its tubes: triangles and
 /// texture nobody sees). Parts that only touch stay apart. A join that would leave a fault is not made; its part is named.
-pub fn merge(parts: Vec<Part>) -> (Vec<Part>, Vec<String>) {
+/// Last come the places where parts ran into each other: no two parts meet there any more, so a review has to be told.
+pub fn merge(parts: Vec<Part>) -> (Vec<Part>, Vec<String>, Vec<V3>) {
     let n = parts.len();
     let boxes: Vec<(V3, V3)> = parts.iter().map(Part::bounds).collect();
     let solid: Vec<Option<Manifold>> = parts.iter().map(|p| to_m(p).ok()).collect();
-    let mut up: Vec<usize> = (0..n).collect();
+    let (mut up, mut seams): (Vec<usize>, Vec<V3>) = ((0..n).collect(), vec![]);
     fn top(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i]; } i }
     for i in 0..n { for j in i + 1..n {
         if parts[i].material != parts[j].material || top(&mut up, i) == top(&mut up, j) { continue; }
         if (0..3).any(|k| boxes[i].0[k] >= boxes[j].1[k] || boxes[j].0[k] >= boxes[i].1[k]) { continue; }
         let (Some(a), Some(b)) = (&solid[i], &solid[j]) else { continue };
-        if a.intersection(b).volume() > 0.01 { let (i, j) = (top(&mut up, i), top(&mut up, j)); up[i.max(j)] = i.min(j); }
+        let both = a.intersection(b);
+        if both.volume() > 0.01 {
+            let g = both.get_mesh_gl64(0); let p = g.num_prop as usize;
+            let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+            for v in g.vert_properties.chunks(p) { for k in 0..3 { lo[k] = lo[k].min(v[k]); hi[k] = hi[k].max(v[k]); } }
+            seams.push(mul(add(lo, hi), 0.5));
+            let (i, j) = (top(&mut up, i), top(&mut up, j)); up[i.max(j)] = i.min(j);
+        }
     } }
     let (mut out, mut left) = (vec![], vec![]);
     for r in 0..n {
@@ -271,7 +279,7 @@ pub fn merge(parts: Vec<Part>) -> (Vec<Part>, Vec<String>) {
             }
         }
     }
-    (out, left)
+    (out, left, seams)
 }
 #[cfg(test)]
 mod tests {
@@ -295,8 +303,9 @@ mod tests {
         let other = Material::new("M_other", [0.5; 3], 0.0, 0.5);
         let (a, b) = (Part::rod("post", FITTING, up(0.0), 10.0, 0.0, 100.0, 32), Part::rod("bead", FITTING, up(8.0), 6.0, 40.0, 60.0, 32));
         let (away, foot) = (Part::rod("away", FITTING, up(60.0), 5.0, 0.0, 50.0, 32), Part::rod("foot", other, up(0.0), 12.0, -5.0, 10.0, 32));
-        let (m, left) = merge(vec![b.clone(), a.clone(), away, foot]);
+        let (m, left, seams) = merge(vec![b.clone(), a.clone(), away, foot]);
         assert!(left.is_empty());
+        assert!(seams.len() == 1 && len(sub(seams[0], [6.0, 0.0, 50.0])) < 0.1, "{seams:?}");
         let mut names: Vec<&str> = m.iter().map(|p| p.name.as_str()).collect(); names.sort();
         assert_eq!(names, ["away", "foot", "post"]);
         let post = m.iter().find(|p| p.name == "post").unwrap();

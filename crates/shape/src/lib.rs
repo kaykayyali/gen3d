@@ -538,7 +538,7 @@ pub fn stl(parts: &[Part]) -> Vec<u8> {
 }
 
 /// GLB in metres, y up, one node and one PBR material per part; ports travel as node extras.
-pub fn glb(parts: &[Part], ports: &[Port]) -> Vec<u8> {
+pub fn glb(parts: &[Part], ports: &[Port], joins: &[V3]) -> Vec<u8> {
     let (mut bin, mut views, mut acc, mut meshes, mut nodes, mut mats) = (Vec::<u8>::new(), vec![], vec![], vec![], vec![], Vec::<Value>::new());
     let mut mat_ix: HashMap<&str, usize> = HashMap::new();
     let yup = |v: V3, k: f64| [(v[0] * k) as f32, (v[2] * k) as f32, (-v[1] * k) as f32];
@@ -583,7 +583,7 @@ pub fn glb(parts: &[Part], ports: &[Port]) -> Vec<u8> {
     let all: Vec<usize> = (0..nodes.len()).collect();
     let mut images = vec![];
     for img in wear() { let at = bin.len(); let l = img.len(); bin.extend(img); while bin.len() % 4 != 0 { bin.push(0); } views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": l})); images.push(json!({"bufferView": views.len() - 1, "mimeType": "image/png"})); }
-    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d"}, "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_texture_transform"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
+    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d", "extras": {"joins": joins}}, "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_texture_transform"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
         "materials": mats, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": bin.len()}], "images": images, "samplers": [{"wrapS": 10497, "wrapT": 10497}],
         "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 0}]})).unwrap();
     while j.len() % 4 != 0 { j.push(b' '); }

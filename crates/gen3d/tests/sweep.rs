@@ -1,5 +1,5 @@
 //! Random specs of ordinary sizes through every generator, by the program itself. A generator either makes a sound mesh or
-//! says what about the spec cannot work; a mesh fault is always ours. Another run of dice: SWEEP_SEED=2; more: SWEEP_N=500.
+//! says what about the spec cannot work; a mesh fault, or a part left out of the one skin it belongs to, is always ours. Another run of dice: SWEEP_SEED=2; more: SWEEP_N=500.
 use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -21,7 +21,7 @@ fn try_one(gen: &str, spec: &Value) -> Result<bool, String> {
     let r = c.wait_with_output().unwrap();
     let _ = std::fs::remove_file(&out);
     let v: Value = serde_json::from_slice(&r.stdout).map_err(|_| format!("{gen} {spec}: no report: {}", String::from_utf8_lossy(&r.stderr)))?;
-    if v["ok"] == true { if v["not_merged"].as_array().is_some_and(|a| !a.is_empty()) { eprintln!("not merged: {gen} {} {spec}", v["not_merged"]); } return Ok(true); }
+    if v["ok"] == true { if v["not_merged"].as_array().is_some_and(|a| !a.is_empty()) { return Err(format!("{gen} {spec}: should be one skin, but these stay apart: {}", v["not_merged"])); } return Ok(true); }
     let why = v["errors"].to_string();
     if ["without area", "without UV area", "not closed", "inside out", "boolean", "generator fault", "not valid", "nothing is left"].iter().any(|w| why.contains(w)) || why.len() < 5 { return Err(format!("{gen} {spec}: {why}")); }
     Ok(false)
@@ -38,7 +38,7 @@ fn sweep(gen: &'static str, spec: fn(&mut Dice) -> Value) {
         for h in hs { for r in h.join().unwrap() { match r { Ok(m) => made += m as u64, Err(e) => bad.push(e) } } }
     });
     println!("{gen}: {made} of {n} made, {} refused, {} faults", n - made - bad.len() as u64, bad.len());
-    assert!(bad.is_empty(), "{gen}: {} of {n} have mesh faults\n{}", bad.len(), bad.iter().take(5).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(bad.is_empty(), "{gen}: {} of {n} have faults\n{}", bad.len(), bad.iter().take(5).cloned().collect::<Vec<_>>().join("\n"));
     assert!(made * 2 > n, "{gen}: only {made} of {n} made; these are ordinary sizes");
 }
 macro_rules! swept { ($($t:ident $gen:literal $f:expr;)*) => { $(#[test] fn $t() { sweep($gen, $f); })* } }

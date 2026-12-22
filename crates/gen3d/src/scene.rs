@@ -151,6 +151,7 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
     let mut runs: Vec<(usize, f64, Vec<V3>, [End; 2])> = vec![];        // for the check that no run goes through something
     let mut owner: Vec<usize> = vec![];                                // which item each part belongs to
     let mut range: HashMap<&str, std::ops::Range<usize>> = HashMap::new();
+    let mut welds: Vec<V3> = vec![];                                    // where parts of an item run into each other
     let mut failed: std::collections::HashSet<String> = Default::default();   // refused items, so that what stands on them is not a second fault
     let mut faults = 0;
     let mut cable_ends: Vec<(String, [f64; 4], String)> = vec![];          // the places on sites that cable ends have taken
@@ -394,6 +395,7 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
             }
             let mut m = Made { parts: made.parts.clone(), ports: made.ports.clone(), frames: made.frames.clone(), sites: made.sites.clone(), path: made.path.clone(), report: Value::Null };
             m.apply(&f);
+            welds.extend(joins(&made.report).into_iter().map(|p| f.p(p)));
             if it.gen == "cut" {
                 // a cut lies with z = 0 on the surface: it was set down on its deepest point, so it goes back in by that much; then it is taken out of the host
                 let Some(h) = &host_item else { bad.push(format!("{}: a cut needs to: a site or cell of the item it cuts", it.name)); continue };
@@ -466,11 +468,12 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
     while let Some((p, no)) = left.next() {
         let mut of = vec![p];
         while let Some((p, _)) = left.next_if(|x| x.1 == no) { of.push(p); }
-        let (w, a) = if whole_items && !moves[no] { csg::merge(of) } else { (of, vec![]) };
-        whole.extend(w); apart.extend(a);
+        let (w, a, at) = if whole_items && !moves[no] { csg::merge(of) } else { (of, vec![], vec![]) };
+        whole.extend(w); apart.extend(a); welds.extend(at);
     }
     let mut m = finish(whole, ports, vec![])?;
     m.report["not_merged"] = json!(apart);
+    m.report["joins"] = json!(welds);
     m.report["loose"] = json!(loose);
     m.report["moved"] = json!(moved);
     m.report["through"] = json!(through);
@@ -487,6 +490,8 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
     m.report.as_object_mut().unwrap().remove("ports");
     Ok(m)
 }
+/// Where a generator welded its own parts together, from its report.
+pub fn joins(report: &Value) -> Vec<V3> { serde_json::from_value(report["joins"].clone()).unwrap_or_default() }
 fn names(sites: &HashMap<String, (Site, String)>) -> String {
     let mut n: Vec<String> = sites.values().map(|(s, _)| format!("{} {:.0}x{:.0}", s.name, s.size[0], s.size[1])).collect();
     n.sort();
