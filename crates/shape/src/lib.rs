@@ -123,6 +123,13 @@ pub fn cut_rect(x: f64, y: f64, cut: f64) -> Vec<[f64; 2]> {
 /// The same outline moved inwards by d on every side.
 pub fn inset(x: f64, y: f64, cut: f64, d: f64) -> Vec<[f64; 2]> { cut_rect(x - 2.0 * d, y - 2.0 * d, cut - d * (2.0 - 2f64.sqrt())) }
 
+/// A rectangle with round corners, centred, counter-clockwise: four steps to each corner, always twenty points.
+pub fn round_rect(x: f64, y: f64, r: f64) -> Vec<[f64; 2]> {
+    let r = r.clamp(1e-3 * x.min(y), 0.45 * x.min(y));
+    let (a, b) = (x / 2.0 - r, y / 2.0 - r);
+    [(a, -b, -90.0), (a, b, 0.0), (-a, b, 90.0), (-a, -b, 180.0)].iter().flat_map(|&(cx, cy, from): &(f64, f64, f64)| (0..=4).map(move |k| { let (s, c) = (from + 22.5 * k as f64).to_radians().sin_cos(); [cx + r * c, cy + r * s] })).collect()
+}
+
 #[derive(Clone, Debug)]
 pub struct Part { pub name: String, pub material: Material, pub v: Vec<V3>, pub t: Vec<[u32; 3]>, pub uv: Vec<[[f64; 2]; 3]> }
 
@@ -434,18 +441,43 @@ impl Part {
         out
     }
 
-    /// Corner normals: smooth across edges flatter than 40 degrees, hard across the rest. Each face counts by its angle
-    /// at the corner, not its area: a long tube quad split in two meets one ring vertex with two triangles and the next
-    /// with one, and by area the normals lean round the tube, which shades it in bands along its length.
+    /// Which flat face each triangle is part of: triangles that share an edge and lie in one plane. A needle has no
+    /// direction to go by and stays on its own.
+    pub fn flat_faces(&self) -> Vec<usize> {
+        fn top(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i]; } i }
+        let normal: Vec<Option<V3>> = self.t.iter().map(|t| {
+            let [a, b, c] = t.map(|i| self.v[i as usize]);
+            let n = cross(sub(b, a), sub(c, a));
+            let long = len(sub(b, a)).max(len(sub(c, a))).max(len(sub(c, b)));
+            (len(n) > 1e-3 * long).then(|| unit(n))
+        }).collect();
+        let mut edge: HashMap<(u32, u32), usize> = HashMap::new();
+        for (i, t) in self.t.iter().enumerate() { for k in 0..3 { edge.insert((t[k], t[(k + 1) % 3]), i); } }
+        let mut up: Vec<usize> = (0..self.t.len()).collect();
+        for (i, t) in self.t.iter().enumerate() { for k in 0..3 {
+            let Some(&j) = edge.get(&(t[(k + 1) % 3], t[k])) else { continue };
+            if let (Some(x), Some(y)) = (normal[i], normal[j]) { if dot(x, y) > 1.0 - 1e-8 { let (i, j) = (top(&mut up, i), top(&mut up, j)); up[i.max(j)] = i.min(j); } }
+        } }
+        (0..self.t.len()).map(|i| top(&mut up, i)).collect()
+    }
+
+    /// Corner normals: smooth across edges flatter than 40 degrees, hard across the rest. Each triangle counts by its
+    /// angle at the corner times the area of the whole flat face it is part of. The area keeps a big face flat right up to
+    /// its rounded edge; by angle alone the rounding pulled on the face's corners and a shadow ran across it. It is the
+    /// face's area, not the triangle's, so how a face is cut into triangles does not matter: a tube still shades round.
     pub fn normals(&self) -> Vec<[V3; 3]> {
-        let face: Vec<V3> = self.t.iter().map(|t| { let [a, b, c] = t.map(|i| self.v[i as usize]); unit(cross(sub(b, a), sub(c, a))) }).collect();
+        let raw: Vec<V3> = self.t.iter().map(|t| { let [a, b, c] = t.map(|i| self.v[i as usize]); cross(sub(b, a), sub(c, a)) }).collect();
+        let face: Vec<V3> = raw.iter().map(|n| unit(*n)).collect();
+        let flat = self.flat_faces();
+        let mut area = vec![0.0; self.t.len()];
+        for (i, n) in raw.iter().enumerate() { area[flat[i]] += len(*n) / 2.0; }
         let corner = |j: usize, k: u32| {
             let t = self.t[j];
             let at = t.iter().position(|&x| x == k).unwrap();
             let (p, q, r) = (self.v[k as usize], self.v[t[(at + 1) % 3] as usize], self.v[t[(at + 2) % 3] as usize]);
             let (e1, e2) = (sub(q, p), sub(r, p));
             let (l1, l2) = (len(e1), len(e2));
-            if l1 < 1e-12 || l2 < 1e-12 { 0.0 } else { (dot(e1, e2) / (l1 * l2)).clamp(-1.0, 1.0).acos() }
+            if l1 < 1e-12 || l2 < 1e-12 { 0.0 } else { (dot(e1, e2) / (l1 * l2)).clamp(-1.0, 1.0).acos() * area[flat[j]] }
         };
         let mut at: Vec<Vec<u32>> = vec![vec![]; self.v.len()];
         for (i, t) in self.t.iter().enumerate() { for &k in t { at[k as usize].push(i as u32); } }
@@ -613,6 +645,22 @@ mod shading_tests {
             }
         }
         assert!(worst < 1.0, "a side normal is {worst:.2} degrees off radial");
+    }
+    /// a big flat face stays flat up to a rounded edge: no shadow of the rounding across it
+    #[test]
+    fn a_flat_face_shades_flat_beside_a_round_edge() {
+        let ring = |d: f64| round_rect(300.0 - 2.0 * d, 40.0 - 2.0 * d, 6.0 - d);
+        let q: Vec<(f64, f64)> = (0..=4).map(|k| { let a = TAU / 16.0 * k as f64; (5.0 * (1.0 - a.sin()), 5.0 * (1.0 - a.cos())) }).collect();
+        let mut rings: Vec<_> = q.iter().map(|&(d, z)| (ring(d), z)).collect();
+        rings.extend(q.iter().rev().map(|&(d, z)| (ring(d), 600.0 - z)));
+        let p = Part::loft("s", FITTING, &rings);
+        assert!(p.faults().is_empty(), "{:?}", p.faults());
+        for (t, ns) in p.t.iter().zip(&p.normals()) {
+            let [a, b, c] = t.map(|i| p.v[i as usize]);
+            let f = unit(cross(sub(b, a), sub(c, a)));
+            if f[1].abs() < 0.9999 || len(cross(sub(b, a), sub(c, a))) < 1000.0 { continue; }
+            for n in ns { assert!(dot(*n, f) > 2f64.to_radians().cos(), "{n:?} on a face {f:?}"); }
+        }
     }
     /// a loop tube closes on itself: no open edge where the last ring meets the first
     #[test]
