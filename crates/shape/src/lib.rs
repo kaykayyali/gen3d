@@ -21,7 +21,7 @@ pub fn lerp(a: V3, b: V3, t: f64) -> V3 { add(mul(a, 1.0 - t), mul(b, t)) }
 /// Any direction at right angles to `t`, steady for nearby `t`.
 pub fn side(t: V3) -> V3 { unit(cross(t, if t[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] })) }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Material { pub name: &'static str, pub color: [f64; 3], pub metallic: f64, pub roughness: f64, pub emissive: [f64; 3], pub strength: f64 }
 impl Material {
     pub const fn new(name: &'static str, color: [f64; 3], metallic: f64, roughness: f64) -> Material { Material { name, color, metallic, roughness, emissive: [0.0; 3], strength: 0.0 } }
@@ -296,8 +296,43 @@ impl Part {
         p.outward()
     }
 
+    /// A full round solid: the outline runs from the axis out and back to the axis, and both ends close in a point. (A ring
+    /// there has a hair-thin bore through the middle, a wall nobody sees that takes its share of the texture.)
+    fn spun(name: &str, material: Material, f: Frame, outline: &[(f64, f64)], n: usize) -> Part {
+        let m = outline.len();
+        let small = outline[0].0.max(outline[m - 1].0);
+        let o = outline;
+        let mut p = Part::new(name, material);
+        for &(r, h) in o { for k in 0..n { let a = TAU * k as f64 / n as f64; p.v.push(f.p(r * a.cos(), r * a.sin(), h)); } }
+        let mut s = small;
+        let id = |i: usize, k: usize| (i * n + k % n) as u32;
+        for i in 0..m - 1 {
+            let (a, b) = (o[i], o[i + 1]);
+            let (arc, to) = (tiles((a.0 + b.0) / 2.0 * TAU) / n as f64, s + (a.0 - b.0).hypot(a.1 - b.1));
+            for k in 0..n {
+                let (u0, u1) = (arc * k as f64, arc * (k + 1) as f64);
+                p.quad([id(i, k), id(i, k + 1), id(i + 1, k + 1), id(i + 1, k)], [[u0, s], [u1, s], [u1, to], [u0, to]]);
+            }
+            s = to;
+        }
+        for (i, tip) in [(0, 0.0), (m - 1, s + small)] {
+            let c = p.v.len() as u32;
+            p.v.push(f.p(0.0, 0.0, outline[i].1));
+            let (arc, at) = (tiles(small * TAU) / n as f64, if i == 0 { small } else { s });
+            for k in 0..n {
+                let (a, b) = if i == 0 { (k + 1, k) } else { (k, k + 1) };
+                p.tri([id(i, a), id(i, b), c], [[arc * a as f64, at], [arc * b as f64, at], [arc * (k as f64 + 0.5), tip]]);
+            }
+        }
+        p.outward()
+    }
+
     /// A ring: a closed outline of (radius, height) turned about the frame's z axis. Every radius must be above zero.
     pub fn ring(name: &str, material: Material, f: Frame, outline: &[(f64, f64)], n: usize) -> Part {
+        // an outline that starts and ends (almost) on the axis is a full solid
+        let near = 0.031 * outline.iter().map(|p| p.0).fold(0.0, f64::max);
+        let near = near.max(0.2001);
+        if outline.len() > 2 && outline[0].0 <= near && outline[outline.len() - 1].0 <= near && outline[0].1 != outline[outline.len() - 1].1 { return Part::spun(name, material, f, outline, n); }
         let mut p = Part::new(name, material);
         let m = outline.len();
         let mut s = vec![0.0; m + 1];
@@ -668,5 +703,16 @@ mod shading_tests {
         let pts: Vec<V3> = (0..40).map(|i| { let a = TAU * i as f64 / 40.0; [30.0 * a.cos(), 30.0 * a.sin(), 8.0 * (2.0 * a).cos()] }).collect();
         let p = Part::loop_tube("l", FITTING, &pts, 24, 3.0);
         assert!(p.faults().is_empty(), "{:?}", p.faults());
+    }
+    #[test]
+    fn a_full_round_solid_has_no_bore_through_its_middle() {
+        let p = Part::ring("cap", FITTING, Frame { o: [0.0; 3], x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0], z: [0.0, 0.0, 1.0] }, &[(0.2, 0.0), (10.0, 0.0), (10.0, 5.0), (0.2, 5.0)], 32);
+        assert!(p.faults().is_empty(), "{:?}", p.faults());
+        // every triangle faces up, down or away from the axis: a bore's wall would face the axis
+        for t in &p.t {
+            let [a, b, c] = t.map(|i| p.v[i as usize]);
+            let (n, m) = (cross(sub(b, a), sub(c, a)), mul(add(a, add(b, c)), 1.0 / 3.0));
+            assert!(n[0] * m[0] + n[1] * m[1] > -1e-6, "a wall inside the solid");
+        }
     }
 }

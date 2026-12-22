@@ -16,6 +16,7 @@ fn help() {
             axis: "[x, y, z] direction of the axles; only needed when all wheels are in one line: default level and square to that line"
         },
         places: #{ wheel: "site wheel_<i> at each wheel's centre, facing along the axles" },
+        moves: "every link turns on its pins, so the links stay parts of their own and are not merged into one skin",
         example: #{ wheels: [#{ at: [0, 0, 0], radius: 90 }, #{ at: [0, 420, 30], radius: 35 }], style: "chain", width: 8 }
     }
 }

@@ -2,7 +2,8 @@
 //! are laid out, what it refuses); this crate gives it the geometry kernels from `shape` and runs the same checks as
 //! every other generator. Scripts are read on every call, so a rule changes without a rebuild.
 //!
-//! A script defines `fn help()` (a map: makes, fields, example, places) and `fn make(s)`, which reads the spec map `s`
+//! A script defines `fn help()` (a map: makes, fields, example, places; `moves`, the reason, if its
+//! parts move on each other and must not be merged into one skin) and `fn make(s)`, which reads the spec map `s`
 //! and returns a `model()`. It refuses a spec with `throw "why"` or `throw ["why", "and why"]`.
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Scope, AST};
 use serde_json::{json, Value};
@@ -205,6 +206,8 @@ pub fn help(name: &str) -> Value {
         Err(e) => json!({"name": name, "makes": "(broken script)", "errors": e}),
     }
 }
+/// Whether this script's parts move on each other: such an item keeps its parts apart.
+pub fn moves(name: &str) -> bool { is_script(name) && !help(name)["moves"].is_null() }
 pub fn make(name: &str, spec: &Value) -> Result<Made, Vec<String>> {
     let (e, ast) = load(name)?;
     let s = rhai::serde::to_dynamic(floats(spec)).map_err(|x| vec![x.to_string()])?;
@@ -279,6 +282,17 @@ mod tests {
             all += len(z); if (len(g) - 1.0).abs() > 0.05 { bent += len(z); }
         }
         assert!(bent < 0.02 * all, "{:.1}% of the frame has a sheared texture", 100.0 * bent / all);
+        // merged with its weld beads: neighbours meet in the layout or are a seam apart, never a hair (that cut the tubes in strips)
+        let (whole, left) = shape::csg::merge(m.parts.clone());
+        assert!(left.is_empty() && whole.len() == 1, "{} parts, {left:?} left", whole.len());
+        let p = &whole[0];
+        let mut edge: HashMap<(u32, u32), [[f64; 2]; 2]> = HashMap::new();
+        for (t, u) in p.t.iter().zip(&p.uv) { for k in 0..3 { edge.insert((t[k], t[(k + 1) % 3]), [u[k], u[(k + 1) % 3]]); } }
+        let hairs = edge.iter().filter(|(&(a, b), u)| edge.get(&(b, a)).is_some_and(|w| {
+            let d = (0..2).map(|k| (u[k][0] - w[1 - k][0]).hypot(u[k][1] - w[1 - k][1])).fold(0.0, f64::max) * UV_TILE_MM;
+            d > 1e-6 && d < 0.15
+        })).count();
+        assert!(hairs * 200 < edge.len(), "{hairs} of {} edges miss by a hair", edge.len());
     }
     #[test]
     fn a_tube_frame_is_one_closed_solid_through_every_node() {

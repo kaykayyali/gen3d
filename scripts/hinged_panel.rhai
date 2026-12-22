@@ -140,9 +140,10 @@ fn make(s) {
     let e0 = start + play;
     let e1 = start + 0.8 * span - play;
     parts.push(rod("hinge_pin", pin, vadd(o, vmul(axis, e0)), vadd(o, vmul(axis, e1)), 0.4 * r));
-    let dome = [[0.45 * r, 0.0], [r, 0.0], [r, 0.12 * r], [0.85 * r, 0.32 * r], [0.55 * r, 0.45 * r], [0.2 * r, 0.5 * r]];
-    parts.push(lathe("hinge_cap_top", pin, vadd(o, vmul(axis, e1)), axis, dome));
-    parts.push(lathe("hinge_cap_bottom", pin, vadd(o, vmul(axis, e0)), vmul(axis, -1.0), dome));
+    let dome = [[0.0, 0.0], [r, 0.0], [r, 0.12 * r], [0.85 * r, 0.32 * r], [0.55 * r, 0.45 * r], [0.2 * r, 0.5 * r], [0.0, 0.51 * r]];
+    // sunk a little into the end knuckles, so that the merge makes them one solid
+    parts.push(lathe("hinge_cap_top", pin, vadd(o, vmul(axis, e1 - 0.3)), axis, dome));
+    parts.push(lathe("hinge_cap_bottom", pin, vadd(o, vmul(axis, e0 + 0.3)), vmul(axis, -1.0), dome));
 
     // the handle sits on the front, near the free edge
     if handle != "none" {

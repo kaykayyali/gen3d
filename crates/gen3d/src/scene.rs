@@ -128,7 +128,9 @@ fn bundles(s: &Scene) -> Result<(Scene, HashMap<String, (String, usize, usize, f
     if bad.is_empty() { Ok((out, of)) } else { Err(bad) }
 }
 
-pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
+pub fn make(s: &Scene) -> Result<Made, Vec<String>> { assemble(s, true) }
+/// The scene; `whole`: each item merged into one skin a material, else every part as its generator made it.
+fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
     let (s, bundle) = bundles(s)?;
     let s = &s;
     let mut bad = vec![];
@@ -457,7 +459,18 @@ pub fn make(s: &Scene) -> Result<Made, Vec<String>> {
     if s.strict && !through.is_empty() { return Err(through); }
     let (loose, pairs) = holds_together(s, &parts, &owner);
     if s.strict && !loose.is_empty() { return Err(loose); }
-    let mut m = finish(parts, ports, vec![])?;
+    // the parts of one item are one rigid thing: it leaves here with one skin a material, and nothing buried under it
+    let (mut whole, mut apart) = (vec![], vec![]);
+    let moves: Vec<bool> = s.items.iter().map(|i| gen_script::moves(&i.gen)).collect();
+    let mut left = parts.into_iter().zip(owner.iter().copied()).peekable();
+    while let Some((p, no)) = left.next() {
+        let mut of = vec![p];
+        while let Some((p, _)) = left.next_if(|x| x.1 == no) { of.push(p); }
+        let (w, a) = if whole_items && !moves[no] { csg::merge(of) } else { (of, vec![]) };
+        whole.extend(w); apart.extend(a);
+    }
+    let mut m = finish(whole, ports, vec![])?;
+    m.report["not_merged"] = json!(apart);
     m.report["loose"] = json!(loose);
     m.report["moved"] = json!(moved);
     m.report["through"] = json!(through);
@@ -873,7 +886,7 @@ mod tests {
             let mut spec = json!({"kind": kind, "radius": 4, "points": [{"to": "box.left", "pos": [0.1, 0.3]}, {"to": "box.left", "pos": [0.5, 0.3]}, {"to": "box.left", "pos": [0.7, 0.6]}, {"to": "box.front", "pos": [0.2, 0.2]}, {"to": "box.front", "pos": [0.9, 0.2]}]});
             for (k, v) in extra.as_object().unwrap() { spec[k] = v.clone(); }
             let s: Scene = serde_json::from_value(json!({"items": [{"name": "box", "gen": "case", "spec": {"size": [440, 300, 250], "lid": 80, "wall": 12, "corner": 30, "lock": false}}, {"name": "t", "gen": "run", "spec": spec}]})).unwrap();
-            let m = make(&s).unwrap_or_else(|e| panic!("{kind}: {e:?}"));
+            let m = assemble(&s, false).unwrap_or_else(|e| panic!("{kind}: {e:?}"));
             let tube = m.parts.iter().find(|p| p.name.starts_with("t_") && p.name.ends_with("_body")).unwrap();
             let rings: Vec<&Part> = m.parts.iter().filter(|p| p.name.contains("_mount") && p.name.contains("ring")).collect();
             assert!(rings.len() >= 3, "{kind}: {}", rings.len());

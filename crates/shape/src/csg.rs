@@ -101,8 +101,27 @@ fn back_as(m: &Manifold, like: &Part, collapse: Option<f64>, own: bool) -> Resul
     if p.t.is_empty() { return Err(format!("{}: nothing is left after the cut", like.name)); }
     flip_needles(&mut p);
     lay_flat_faces(&mut p);
+    meet(&mut p);
     let f = p.faults();
     if f.is_empty() { Ok(p) } else { Err(f.join("; ")) }
+}
+/// Closing up a crumb moves a corner by up to a tenth of a millimetre, but each triangle round it keeps the place in the
+/// layout that it had: neighbours then miss each other by a hair, which an unwrapper takes for a seam (a tube came out
+/// as a hundred strips). Places in the layout that belong to one corner and are that close are made one.
+fn meet(p: &mut Part) {
+    const HAIR: f64 = 0.2 / UV_TILE_MM;
+    let turn = |u: &[[f64; 2]; 3]| (u[1][0] - u[0][0]) * (u[2][1] - u[0][1]) - (u[2][0] - u[0][0]) * (u[1][1] - u[0][1]);
+    let mut at: Vec<Vec<[f64; 2]>> = vec![vec![]; p.v.len()];
+    // the biggest triangles say where a corner lies
+    let mut by: Vec<usize> = (0..p.t.len()).collect();
+    by.sort_by(|&a, &b| turn(&p.uv[b]).abs().total_cmp(&turn(&p.uv[a]).abs()));
+    for i in by {
+        let old = p.uv[i];
+        let new = [0, 1, 2].map(|k| at[p.t[i][k] as usize].iter().copied().find(|q| (q[0] - old[k][0]).hypot(q[1] - old[k][1]) < HAIR).unwrap_or(old[k]));
+        // a sliver that would fold or vanish keeps its own
+        if turn(&new) * turn(&old) > 0.0 && turn(&new).abs() > 1e-13 { p.uv[i] = new; }
+        for k in 0..3 { let l = &mut at[p.t[i][k] as usize]; if !l.contains(&p.uv[i][k]) { l.push(p.uv[i][k]); } }
+    }
 }
 /// A triangle's height over its longest side, and which side that is (from corner k to k + 1).
 fn needle(p: &Part, t: [u32; 3]) -> (f64, usize) {
@@ -218,6 +237,42 @@ pub fn join(parts: &[Part]) -> Result<Part, String> {
     for p in &parts[1..] { m = m.union(&to_m(p)?); }
     back(&m, &parts[0])
 }
+/// The parts of one rigid thing with one skin each: parts of one material that run into each other become one solid, named
+/// as the biggest of them, and what was buried between them is gone (a weld bead was three quarters inside its tubes: triangles and
+/// texture nobody sees). Parts that only touch stay apart. A join that would leave a fault is not made; its part is named.
+pub fn merge(parts: Vec<Part>) -> (Vec<Part>, Vec<String>) {
+    let n = parts.len();
+    let boxes: Vec<(V3, V3)> = parts.iter().map(Part::bounds).collect();
+    let solid: Vec<Option<Manifold>> = parts.iter().map(|p| to_m(p).ok()).collect();
+    let mut up: Vec<usize> = (0..n).collect();
+    fn top(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i]; } i }
+    for i in 0..n { for j in i + 1..n {
+        if parts[i].material != parts[j].material || top(&mut up, i) == top(&mut up, j) { continue; }
+        if (0..3).any(|k| boxes[i].0[k] >= boxes[j].1[k] || boxes[j].0[k] >= boxes[i].1[k]) { continue; }
+        let (Some(a), Some(b)) = (&solid[i], &solid[j]) else { continue };
+        if a.intersection(b).volume() > 0.01 { let (i, j) = (top(&mut up, i), top(&mut up, j)); up[i.max(j)] = i.min(j); }
+    } }
+    let (mut out, mut left) = (vec![], vec![]);
+    for r in 0..n {
+        let mut of: Vec<&Part> = (0..n).filter(|&i| top(&mut up, i) == r).map(|i| &parts[i]).collect();
+        if of.is_empty() { continue; }
+        of.sort_by(|a, b| b.volume().total_cmp(&a.volume()));
+        if of.len() == 1 { out.push(of[0].clone()); continue; }
+        let all: Vec<Part> = of.iter().map(|p| (*p).clone()).collect();
+        match join(&all) {
+            Ok(p) => out.push(p),
+            // one at a time: whatever will not go on cleanly stays a part of its own
+            // (a big group is not tried one by one: every try costs the whole of what is there already)
+            Err(_) if all.len() > 40 => { left.extend(all[1..].iter().map(|p| p.name.clone())); out.extend(all); }
+            Err(_) => {
+                let (mut one, mut own) = (all[0].clone(), vec![]);
+                for p in &all[1..] { match join(&[one.clone(), p.clone()]) { Ok(q) => one = q, Err(_) => { left.push(p.name.clone()); own.push(p.clone()); } } }
+                out.push(one); out.extend(own);
+            }
+        }
+    }
+    (out, left)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +288,19 @@ mod tests {
         assert!((r.volume() - want).abs() < 1e-6 * want, "{} {}", r.volume(), want);
         assert!(r.faults().is_empty());
         assert!(join(&[slab, hole]).unwrap().faults().is_empty());
+    }
+    #[test]
+    fn merge_makes_one_skin_of_what_runs_into_each_other_and_leaves_the_rest() {
+        let up = |x: f64| Frame { o: [x, 0.0, 0.0], x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0], z: [0.0, 0.0, 1.0] };
+        let other = Material::new("M_other", [0.5; 3], 0.0, 0.5);
+        let (a, b) = (Part::rod("post", FITTING, up(0.0), 10.0, 0.0, 100.0, 32), Part::rod("bead", FITTING, up(8.0), 6.0, 40.0, 60.0, 32));
+        let (away, foot) = (Part::rod("away", FITTING, up(60.0), 5.0, 0.0, 50.0, 32), Part::rod("foot", other, up(0.0), 12.0, -5.0, 10.0, 32));
+        let (m, left) = merge(vec![b.clone(), a.clone(), away, foot]);
+        assert!(left.is_empty());
+        let mut names: Vec<&str> = m.iter().map(|p| p.name.as_str()).collect(); names.sort();
+        assert_eq!(names, ["away", "foot", "post"]);
+        let post = m.iter().find(|p| p.name == "post").unwrap();
+        assert!(post.volume() < a.volume() + b.volume() - 100.0, "the buried part of the bead is still counted");
+        assert!(post.faults().is_empty());
     }
 }
