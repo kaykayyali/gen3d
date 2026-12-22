@@ -2,7 +2,8 @@
 //! are laid out, what it refuses); this crate gives it the geometry kernels from `shape` and runs the same checks as
 //! every other generator. Scripts are read on every call, so a rule changes without a rebuild.
 //!
-//! A script defines `fn help()` (a map: makes, fields, example, places) and `fn make(s)`, which reads the spec map `s`
+//! A script defines `fn help()` (a map: makes, fields, example, places; `moves`, the reason, if its
+//! parts move on each other and must not be merged into one skin) and `fn make(s)`, which reads the spec map `s`
 //! and returns a `model()`. It refuses a spec with `throw "why"` or `throw ["why", "and why"]`.
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Scope, AST};
 use serde_json::{json, Value};
@@ -58,7 +59,8 @@ fn about(o: V3, axis: V3, deg: f64) -> Xf {
     Xf::shift(o).after(&x).after(&Xf::shift(mul(o, -1.0)))
 }
 fn moved(p: &Part, x: &Xf) -> Part { let mut q = p.clone(); for v in &mut q.v { *v = x.p(*v); } q }
-/// A rounded or cut box outline as a loft: bevel on the top and bottom edges, corners cut at 45 degrees.
+/// A box as a loft, every edge rounded: bevel is the radius of the top and bottom edges, corner of the upright ones (at
+/// least the bevel, so no edge is one flat 45-degree cut among round ones, which reads as a seam).
 fn slab(name: &str, m: Material, w: f64, d: f64, h: f64, corner: f64, bevel: f64) -> Part {
     let b = bevel.clamp(0.0, 0.45 * h.min(w).min(d));
     if b <= 1e-6 { return Part::loft(name, m, &[(cut_rect(w, d, corner), 0.0), (cut_rect(w, d, corner), h)]); }
@@ -66,8 +68,9 @@ fn slab(name: &str, m: Material, w: f64, d: f64, h: f64, corner: f64, bevel: f64
     // the arris is a quarter round in four steps, not one 45-degree chamfer: a flat chamfer catches the light as a hard line
     // and the part reads as a block
     let q: Vec<(f64, f64)> = (0..=4).map(|k| { let a = std::f64::consts::FRAC_PI_2 * k as f64 / 4.0; (b * (1.0 - a.sin()), b * (1.0 - a.cos())) }).collect();
-    let mut rings: Vec<(Vec<[f64; 2]>, f64)> = q.iter().map(|&(i, z)| (if i > 1e-9 { inset(w, d, c, i) } else { cut_rect(w, d, c) }, z)).collect();
-    rings.extend(q.iter().rev().map(|&(i, z)| (if i > 1e-9 { inset(w, d, c, i) } else { cut_rect(w, d, c) }, h - z)));
+    let ring = |i: f64| round_rect(w - 2.0 * i, d - 2.0 * i, c - i);
+    let mut rings: Vec<(Vec<[f64; 2]>, f64)> = q.iter().map(|&(i, z)| (ring(i), z)).collect();
+    rings.extend(q.iter().rev().map(|&(i, z)| (ring(i), h - z)));
     Part::loft(name, m, &rings)
 }
 
@@ -203,6 +206,8 @@ pub fn help(name: &str) -> Value {
         Err(e) => json!({"name": name, "makes": "(broken script)", "errors": e}),
     }
 }
+/// Whether this script's parts move on each other: such an item keeps its parts apart.
+pub fn moves(name: &str) -> bool { is_script(name) && !help(name)["moves"].is_null() }
 pub fn make(name: &str, spec: &Value) -> Result<Made, Vec<String>> {
     let (e, ast) = load(name)?;
     let s = rhai::serde::to_dynamic(floats(spec)).map_err(|x| vec![x.to_string()])?;
@@ -240,6 +245,54 @@ mod tests {
         assert!(make("hinged_panel", &s(200.0, "left")).is_err());
         assert!(make("hinged_panel", &json!({"size": [300, 400], "thickness": 18, "hinge": "middle"})).is_err());
         assert!(make("hinged_panel", &json!({"size": [300, 400], "thickness": 18, "colour": "red"})).is_err());
+    }
+    /// the barrels of a hinge run on each other: a gap of a millimetre or more reads as a break in it
+    #[test]
+    fn hinge_barrels_have_no_gap_between_them() {
+        for (w, h) in [(150, 300), (300, 600), (900, 2000)] {
+            let m = ok("hinged_panel", json!({"size": [w, h], "thickness": 18, "hinge": "left", "open": 35}));
+            let mut z: Vec<(f64, f64)> = m.parts.iter().filter(|p| p.name.contains("knuckle")).map(|p| { let (a, b) = p.bounds(); (a[2], b[2]) }).collect();
+            z.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert!(z.len() > 2);
+            for k in z.windows(2) { let gap = k[1].0 - k[0].1; assert!(gap > 0.0 && gap < 1.0, "{w} x {h}: a gap of {gap:.2} mm"); }
+        }
+    }
+    /// the joins do not shear the texture: along every tube V is a millimetre a millimetre (Manifold's own collapse
+    /// left the UVs of a tenth of this frame slanted, kaykayyali/gen3d#1)
+    #[test]
+    fn a_welded_frame_keeps_its_texture_true() {
+        let mut nodes = serde_json::Map::new();
+        for (c, x, y) in [("fl", -1.0, -1.0), ("fr", 1.0, -1.0), ("br", 1.0, 1.0), ("bl", -1.0, 1.0)] {
+            nodes.insert(c.into(), json!([181.0 * x, 244.0 * y, 0])); nodes.insert(format!("m{c}"), json!([179.23 * x, 240.51 * y, 560.04])); nodes.insert(format!("t{c}"), json!([178.0 * x, 239.0 * y, 924]));
+        }
+        let mut tubes = vec![];
+        for (a, b) in [("fl", "fr"), ("fr", "br"), ("br", "bl"), ("bl", "fl")] {
+            tubes.extend([json!([a, format!("m{a}")]), json!([format!("m{a}"), format!("t{a}")]), json!([format!("t{a}"), format!("t{b}")]), json!([format!("m{a}"), format!("m{b}")])]);
+        }
+        let m = ok("tube_frame", json!({"nodes": nodes, "tubes": tubes, "radius": 10.8}));
+        let p = &m.parts[0];
+        let (mut all, mut bent) = (0.0, 0.0);
+        for (t, uv) in p.t.iter().zip(&p.uv) {
+            let q = t.map(|i| p.v[i as usize]);
+            let (e, f) = (sub(q[1], q[0]), sub(q[2], q[0]));
+            let z = cross(e, f);
+            if len(z) < 20.0 { continue; }
+            let (a, b) = ((uv[1][1] - uv[0][1]) * UV_TILE_MM, (uv[2][1] - uv[0][1]) * UV_TILE_MM);
+            let g = mul(add(mul(cross(f, z), a), mul(cross(z, e), b)), 1.0 / dot(z, z));
+            all += len(z); if (len(g) - 1.0).abs() > 0.05 { bent += len(z); }
+        }
+        assert!(bent < 0.02 * all, "{:.1}% of the frame has a sheared texture", 100.0 * bent / all);
+        // merged with its weld beads: neighbours meet in the layout or are a seam apart, never a hair (that cut the tubes in strips)
+        let (whole, left) = shape::csg::merge(m.parts.clone());
+        assert!(left.is_empty() && whole.len() == 1, "{} parts, {left:?} left", whole.len());
+        let p = &whole[0];
+        let mut edge: HashMap<(u32, u32), [[f64; 2]; 2]> = HashMap::new();
+        for (t, u) in p.t.iter().zip(&p.uv) { for k in 0..3 { edge.insert((t[k], t[(k + 1) % 3]), [u[k], u[(k + 1) % 3]]); } }
+        let hairs = edge.iter().filter(|(&(a, b), u)| edge.get(&(b, a)).is_some_and(|w| {
+            let d = (0..2).map(|k| (u[k][0] - w[1 - k][0]).hypot(u[k][1] - w[1 - k][1])).fold(0.0, f64::max) * UV_TILE_MM;
+            d > 1e-6 && d < 0.15
+        })).count();
+        assert!(hairs * 200 < edge.len(), "{hairs} of {} edges miss by a hair", edge.len());
     }
     #[test]
     fn a_tube_frame_is_one_closed_solid_through_every_node() {

@@ -114,10 +114,12 @@ fn make(s) {
     let k = kn;
     let pitch = span * 0.8 / k;
     let start = span * 0.1;
+    // the barrels run on each other with a hair between them; a wider gap reads as a break in the hinge
+    let play = lib::clamp(0.004 * pitch, 0.1, 0.4);
     let pin = fitting();
     for i in 0..k {
-        let a = start + pitch * i + 0.04 * pitch;
-        let b = start + pitch * (i + 1) - 0.04 * pitch;
+        let a = start + pitch * i + play;
+        let b = start + pitch * (i + 1) - play;
         let p0 = vadd(o, vmul(axis, a));
         let p1 = vadd(o, vmul(axis, b));
         let barrel = lathe(`hinge_knuckle${i}`, pin, p0, axis, [[0.45 * r, 0.0], [0.9 * r, 0.0], [r, 0.1 * r], [r, b - a - 0.1 * r], [0.9 * r, b - a], [0.45 * r, b - a]]);
@@ -135,12 +137,13 @@ fn make(s) {
         if on_leaf { swing.push(barrel); swing.push(plate); } else if fw > 0.0 { parts.push(barrel); parts.push(plate); } else { parts.push(barrel); }
     }
     // the pin runs inside the knuckles and is capped at both ends by a domed button (a bare pin end reads as unfinished)
-    let e0 = start + 0.04 * pitch;
-    let e1 = start + 0.8 * span - 0.04 * pitch;
+    let e0 = start + play;
+    let e1 = start + 0.8 * span - play;
     parts.push(rod("hinge_pin", pin, vadd(o, vmul(axis, e0)), vadd(o, vmul(axis, e1)), 0.4 * r));
-    let dome = [[0.45 * r, 0.0], [r, 0.0], [r, 0.12 * r], [0.85 * r, 0.32 * r], [0.55 * r, 0.45 * r], [0.2 * r, 0.5 * r]];
-    parts.push(lathe("hinge_cap_top", pin, vadd(o, vmul(axis, e1)), axis, dome));
-    parts.push(lathe("hinge_cap_bottom", pin, vadd(o, vmul(axis, e0)), vmul(axis, -1.0), dome));
+    let dome = [[0.0, 0.0], [r, 0.0], [r, 0.12 * r], [0.85 * r, 0.32 * r], [0.55 * r, 0.45 * r], [0.2 * r, 0.5 * r], [0.0, 0.51 * r]];
+    // sunk a little into the end knuckles, so that the merge makes them one solid
+    parts.push(lathe("hinge_cap_top", pin, vadd(o, vmul(axis, e1 - 0.3)), axis, dome));
+    parts.push(lathe("hinge_cap_bottom", pin, vadd(o, vmul(axis, e0 + 0.3)), vmul(axis, -1.0), dome));
 
     // the handle sits on the front, near the free edge
     if handle != "none" {
@@ -160,8 +163,20 @@ fn make(s) {
             let out = -2.4 * hr;
             let a = vsub(at, vmul(up, l / 2.0));
             let b = vadd(at, vmul(up, l / 2.0));
-            let q = 0.6 * hr;
-            swing.push(tube("handle", fitting(), [vadd(a, [0.0, 0.3 * hr, 0.0]), vadd(a, [0.0, out + q, 0.0]), vadd(vadd(a, vmul(up, q)), [0.0, out, 0.0]), vadd(vsub(b, vmul(up, q)), [0.0, out, 0.0]), vadd(b, [0.0, out + q, 0.0]), vadd(b, [0.0, 0.3 * hr, 0.0])], 0.5 * hr));
+            // up from the leaf, a quarter round, along, a quarter round, and back
+            let q = 1.4 * hr;
+            let path = [vadd(a, [0.0, 0.3 * hr, 0.0])];
+            for e in 0..2 {
+                let end = if e == 0 { a } else { b };
+                let inward = if e == 0 { up } else { vmul(up, -1.0) };
+                let c = vadd(vadd(end, vmul(inward, q)), [0.0, out + q, 0.0]);
+                for i in 0..=8 {
+                    let g = (if e == 0 { i } else { 8 - i }) * 90.0 / 8.0;
+                    path.push(vadd(c, vadd(vmul(inward, -q * cos(g.to_radians())), [0.0, -q * sin(g.to_radians()), 0.0])));
+                }
+            }
+            path.push(vadd(b, [0.0, 0.3 * hr, 0.0]));
+            swing.push(tube("handle", fitting(), path, 0.5 * hr));
         }
     }
 

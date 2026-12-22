@@ -21,7 +21,7 @@ fn try_one(gen: &str, spec: &Value) -> Result<bool, String> {
     let r = c.wait_with_output().unwrap();
     let _ = std::fs::remove_file(&out);
     let v: Value = serde_json::from_slice(&r.stdout).map_err(|_| format!("{gen} {spec}: no report: {}", String::from_utf8_lossy(&r.stderr)))?;
-    if v["ok"] == true { return Ok(true); }
+    if v["ok"] == true { if v["not_merged"].as_array().is_some_and(|a| !a.is_empty()) { eprintln!("not merged: {gen} {} {spec}", v["not_merged"]); } return Ok(true); }
     let why = v["errors"].to_string();
     if ["without area", "without UV area", "not closed", "inside out", "boolean", "generator fault", "not valid", "nothing is left"].iter().any(|w| why.contains(w)) || why.len() < 5 { return Err(format!("{gen} {spec}: {why}")); }
     Ok(false)

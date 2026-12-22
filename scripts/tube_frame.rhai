@@ -214,7 +214,7 @@ fn make(s) {
         let r = r0;
         for t in ts { if t.a == n || t.b == n { r = lib::hi(r, t.r); } }
         if d != 2 || !(n in through) { joins.push(nodes[n]); }
-        if d >= 2 && !(n in through) { solids.push(ball("frame", steel, nodes[n], 1.04 * r)); }
+        if d >= 2 && !(n in through) { solids.push(ball("frame", steel, nodes[n], r)); }
         else if d == 1 && caps { solids.push(ball("frame", steel, nodes[n], r)); }
     }
     let m = model();

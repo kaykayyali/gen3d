@@ -1,7 +1,7 @@
 """Bake a gen3d model: the shared texture-bake skill (Blender UVs, TextureCraft bake and wear), then the textures go
 back on the model the engine made (its parts, names, ports and places are kept).
 
-  python bake.py scene.json model.glb out.glb [--size 2048] [--keep work_dir]
+  python bake.py scene.json model.glb out.glb [--size N] [--keep work_dir]
 
 The finish of each material comes from the scene ("finish" on a material) or, for the engine's own materials
 (screws, bolts, lamp trim, lens ...), from DEFAULTS below. The skill is found at TEXTURE_BAKE, else in the installed
@@ -145,10 +145,32 @@ def retarget(engine_glb, tc_glb, out):
     return missing
 
 
+DENSITY = 4.0   # texels a millimetre: a scratch half a millimetre wide is two texels, not a smear
+
+
+def density(path):
+    """For each material, texels a millimetre of surface on a map one texel a side."""
+    j, b = glb.read(path)
+    area = {}
+    for ni, nd in enumerate(j["nodes"]):
+        if "mesh" not in nd: continue
+        m = glb.world(j)[ni]
+        for p in j["meshes"][nd["mesh"]]["primitives"]:
+            P, U, I = (glb.get(j, b, x) for x in (p["attributes"]["POSITION"], p["attributes"]["TEXCOORD_0"], p["indices"]))
+            W = [[sum(m[r][c] * v[c] for c in range(3)) for r in range(3)] for v in P]
+            a = area.setdefault(j["materials"][p["material"]]["name"], [0.0, 0.0])
+            for t in range(0, len(I), 3):
+                (x, y, z), (u, v, w) = (W[i] for i in I[t:t + 3]), (U[i] for i in I[t:t + 3])
+                e, g = [y[k] - x[k] for k in range(3)], [z[k] - x[k] for k in range(3)]
+                n = (e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0])
+                a[0] += sum(q * q for q in n) ** 0.5; a[1] += abs((v[0] - u[0]) * (w[1] - u[1]) - (w[0] - u[0]) * (v[1] - u[1]))
+    return {m: (uv / (g * 1e6)) ** 0.5 for m, (g, uv) in area.items() if g > 0}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("scene"); ap.add_argument("glb"); ap.add_argument("out")
-    ap.add_argument("--size", type=int, default=2048); ap.add_argument("--keep")
+    ap.add_argument("--size", type=int, default=0, help="texels a side; by default as many as give every material DENSITY, 1024 to 4096"); ap.add_argument("--keep")
     A = ap.parse_args()
     t0 = time.time()
     scene = json.loads(Path(A.scene).read_text(encoding="utf-8")) if A.scene != "-" else {}
@@ -156,9 +178,11 @@ def main():
     work = Path(A.keep) if A.keep else Path(tempfile.mkdtemp(prefix="h3d-bake-"))
     work.mkdir(parents=True, exist_ok=True)
     uv = work / "uv.glb"
-    r = subprocess.run([sys.executable, str(SKILL / "uv_pack.py"), A.glb, str(uv)], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(SKILL / "uv_pack.py"), A.glb, str(uv), "--own"], capture_output=True, text=True)
     if r.returncode: sys.exit(r.stdout + r.stderr)
     t_uv = time.time()
+    per_mm = density(uv)   # texels a millimetre on a map one texel wide
+    if not A.size: A.size = next((n for n in (1024, 2048) if n * min(per_mm.values()) >= DENSITY), 4096)
     gate = subprocess.run([sys.executable, str(SKILL / "uv_report.py"), str(uv), "--size", str(A.size), "--json"], capture_output=True, text=True)
     uvr = json.loads(gate.stdout)
     # HaBB's mesh and UV proof (texture-bake mesh_check.py): surfaces crossing themselves (an inside-out cap), same-facing
@@ -181,7 +205,7 @@ def main():
     missing = retarget(A.glb, rep["textured_glb"], A.out)
     ok = rep["ok"] and missing == 0
     print(json.dumps({"ok": ok, "out": A.out, "texture_sets": rep["texture_sets"], "triangles_without_uv": missing,
-                      "uv_gate": "pass", "mesh_gate": "pass",
+                      "uv_gate": "pass", "mesh_gate": "pass", "size": A.size, "texels_per_mm": {m: round(A.size * d, 2) for m, d in per_mm.items()},
                       "stalls": rep["stalls"],
                       "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},
                       "project": rep["project"]}, indent=1))

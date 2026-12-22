@@ -30,22 +30,25 @@ fn to_m(p: &Part) -> Result<Manifold, String> {
     Ok(m)
 }
 fn back(m: &Manifold, like: &Part) -> Result<Part, String> {
-    // the collapse can fold a UV seam flat; then the mesh as the boolean left it is the better of the two. Where three
-    // round surfaces cross near one curve (a weld bead round a tube joint) a hundredth of a millimetre can leave a
-    // needle or an open edge: then a coarser collapse, still well under any detail the engine draws, is tried
+    // crumbs and needles are closed up here, a hundredth of a millimetre first. Where three round surfaces cross near one
+    // curve (a weld bead round a tube joint) that can leave a needle or an open edge: then a coarser distance, still well
+    // under any detail the engine draws, is tried. Manifold's own collapse comes last: it moves an edge's end along the
+    // surface and keeps the old UV, which sheared the texture on every tube of a joined frame
     let mut first = None;
-    for tol in [0.01, 0.03, 0.1] {
-        match back_as(m, like, Some(tol)) { Ok(p) => return Ok(p), Err(e) => { first.get_or_insert(e); } }
+    for own in [true, false] {
+        for tol in [0.01, 0.03, 0.1] {
+            match back_as(m, like, Some(tol), own) { Ok(p) => return Ok(p), Err(e) => { first.get_or_insert(e); } }
+        }
     }
-    back_as(m, like, None).map_err(|_| first.unwrap())
+    back_as(m, like, None, true).map_err(|_| first.unwrap())
 }
-fn back_as(m: &Manifold, like: &Part, collapse: Option<f64>) -> Result<Part, String> {
+fn back_as(m: &Manifold, like: &Part, collapse: Option<f64>, own: bool) -> Result<Part, String> {
     if m.status() != Error::NoError { return Err(format!("{}: the boolean failed ({:?})", like.name, m.status())); }
     // where two round surfaces cross, the boolean leaves sliver triangles with no area: no UV packer can give those
     // texels, so they are collapsed (by a hundredth of a millimetre, well below any detail the engine draws)
     let g = m.get_mesh_gl64(0);
     let n = g.num_prop as usize;
-    let sliver = collapse.is_some() && n >= 5 && g.tri_verts.chunks(3).any(|c| {
+    let sliver = !own && collapse.is_some() && n >= 5 && g.tri_verts.chunks(3).any(|c| {
         let p = |k: usize| { let o = c[k] as usize * n; [g.vert_properties[o], g.vert_properties[o + 1], g.vert_properties[o + 2]] };
         // a needle: its height over its longest side is under a hundredth of a millimetre
         let (a, b, c) = (p(0), p(1), p(2));
@@ -98,8 +101,27 @@ fn back_as(m: &Manifold, like: &Part, collapse: Option<f64>) -> Result<Part, Str
     if p.t.is_empty() { return Err(format!("{}: nothing is left after the cut", like.name)); }
     flip_needles(&mut p);
     lay_flat_faces(&mut p);
+    meet(&mut p);
     let f = p.faults();
     if f.is_empty() { Ok(p) } else { Err(f.join("; ")) }
+}
+/// Closing up a crumb moves a corner by up to a tenth of a millimetre, but each triangle round it keeps the place in the
+/// layout that it had: neighbours then miss each other by a hair, which an unwrapper takes for a seam (a tube came out
+/// as a hundred strips). Places in the layout that belong to one corner and are that close are made one.
+fn meet(p: &mut Part) {
+    const HAIR: f64 = 0.2 / UV_TILE_MM;
+    let turn = |u: &[[f64; 2]; 3]| (u[1][0] - u[0][0]) * (u[2][1] - u[0][1]) - (u[2][0] - u[0][0]) * (u[1][1] - u[0][1]);
+    let mut at: Vec<Vec<[f64; 2]>> = vec![vec![]; p.v.len()];
+    // the biggest triangles say where a corner lies
+    let mut by: Vec<usize> = (0..p.t.len()).collect();
+    by.sort_by(|&a, &b| turn(&p.uv[b]).abs().total_cmp(&turn(&p.uv[a]).abs()));
+    for i in by {
+        let old = p.uv[i];
+        let new = [0, 1, 2].map(|k| at[p.t[i][k] as usize].iter().copied().find(|q| (q[0] - old[k][0]).hypot(q[1] - old[k][1]) < HAIR).unwrap_or(old[k]));
+        // a sliver that would fold or vanish keeps its own
+        if turn(&new) * turn(&old) > 0.0 && turn(&new).abs() > 1e-13 { p.uv[i] = new; }
+        for k in 0..3 { let l = &mut at[p.t[i][k] as usize]; if !l.contains(&p.uv[i][k]) { l.push(p.uv[i][k]); } }
+    }
 }
 /// A triangle's height over its longest side, and which side that is (from corner k to k + 1).
 fn needle(p: &Part, t: [u32; 3]) -> (f64, usize) {
@@ -110,9 +132,9 @@ fn needle(p: &Part, t: [u32; 3]) -> (f64, usize) {
 }
 /// A needle whose third corner lies on its own longest side has no area, and no short side to close up. The side is
 /// turned over with the triangle behind it: the corner then splits that triangle in two, and the needle is gone. The
-/// surface moves by the needle's height at most, under a thousandth of a millimetre.
+/// surface moves by the needle's height at most, under a hundredth of a millimetre.
 fn flip_needles(p: &mut Part) {
-    const FLAT: f64 = 1e-3;
+    const FLAT: f64 = 0.01;
     for _ in 0..8 {
         let mut edge: HashMap<(u32, u32), usize> = HashMap::new();
         for (i, t) in p.t.iter().enumerate() { for k in 0..3 { edge.insert((t[k], t[(k + 1) % 3]), i); } }
@@ -150,14 +172,7 @@ fn flip_needles(p: &mut Part) {
 fn lay_flat_faces(p: &mut Part) {
     let n = p.t.len();
     let normal: Vec<Option<V3>> = p.t.iter().map(|&t| (needle(p, t).0 > 1e-3).then(|| { let [a, b, c] = t.map(|i| p.v[i as usize]); unit(cross(sub(b, a), sub(c, a))) })).collect();
-    let mut up: Vec<usize> = (0..n).collect();
-    fn top(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i]; } i }
-    let mut edge: HashMap<(u32, u32), usize> = HashMap::new();
-    for (i, t) in p.t.iter().enumerate() { for k in 0..3 { edge.insert((t[k], t[(k + 1) % 3]), i); } }
-    for (&(a, b), &i) in &edge {
-        let Some(&j) = edge.get(&(b, a)) else { continue };
-        if let (Some(x), Some(y)) = (normal[i], normal[j]) { if dot(x, y) > 1.0 - 1e-8 { let (i, j) = (top(&mut up, i), top(&mut up, j)); up[i.max(j)] = i.min(j); } }
-    }
+    let flat = p.flat_faces();
     // the least a millimetre of the face gets, in any direction, as a share of the true size
     let least = |i: usize| {
         let [a, b, c] = p.t[i].map(|i| p.v[i as usize]);
@@ -170,13 +185,45 @@ fn lay_flat_faces(p: &mut Part) {
         let big = ((s + (s * s - 4.0 * det * det).max(0.0).sqrt()) / 2.0).sqrt();
         if big > 0.0 { det / big } else { 0.0 }
     };
-    let bad: std::collections::HashSet<usize> = (0..n).filter(|&i| normal[i].is_some() && least(i) < 0.1).map(|i| top(&mut up, i)).collect();
+    let bad: std::collections::HashSet<usize> = (0..n).filter(|&i| normal[i].is_some() && least(i) < 0.1).map(|i| flat[i]).collect();
+    let area = |i: usize| { let [a, b, c] = p.t[i].map(|k| p.v[k as usize]); len(cross(sub(b, a), sub(c, a))) };
+    // where triangle j's layout puts the corners of triangle i
+    let carry = |j: usize, i: usize| {
+        let [a, b, c] = p.t[j].map(|k| p.v[k as usize]);
+        let (e, f, w) = (sub(b, a), sub(c, a), p.uv[j]);
+        let z = cross(e, f); let d = dot(z, z);
+        p.t[i].map(|k| {
+            let q = sub(p.v[k as usize], a);
+            let (s, t) = (dot(cross(q, f), z) / d, dot(cross(e, q), z) / d);
+            [0, 1].map(|m| w[0][m] + s * (w[1][m] - w[0][m]) + t * (w[2][m] - w[0][m]))
+        })
+    };
+    // a face that is still laid out as one piece keeps it, and its few bad triangles carry that layout on. One facet of a
+    // tube laid out afresh would be cut off from its neighbours, a seam down each side of it
+    let mut lead: HashMap<usize, usize> = HashMap::new();   // the biggest good triangle of each bad face
     for i in 0..n {
-        let r = top(&mut up, i);
-        if !bad.contains(&r) { continue; }
-        let z = normal[r].unwrap(); let x = side(z); let y = cross(z, x);
-        p.uv[i] = p.t[i].map(|k| { let q = p.v[k as usize]; [dot(q, x) / UV_TILE_MM, dot(q, y) / UV_TILE_MM] });
+        if !bad.contains(&flat[i]) || normal[i].is_none() || least(i) < 0.5 { continue; }
+        let l = lead.entry(flat[i]).or_insert(i);
+        if area(i) > area(*l) { *l = i; }
     }
+    let fits = |j: usize, i: usize| carry(j, i).iter().zip(&p.uv[i]).all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) * UV_TILE_MM < 0.1);
+    let mut share: HashMap<usize, (f64, f64)> = HashMap::new();   // area of the face, and of what fits its lead
+    for i in 0..n {
+        let Some(&j) = lead.get(&flat[i]) else { continue };
+        let s = share.entry(flat[i]).or_default();
+        s.0 += area(i); if fits(j, i) { s.1 += area(i); }
+    }
+    let uv: Vec<(usize, [[f64; 2]; 3])> = (0..n).filter(|&i| bad.contains(&flat[i])).filter_map(|i| {
+        let r = flat[i];
+        match lead.get(&r) {
+            Some(&j) if share[&r].1 > 0.9 * share[&r].0 => (!fits(j, i)).then(|| (i, carry(j, i))),
+            _ => {
+                let z = normal[r].unwrap(); let x = side(z); let y = cross(z, x);
+                Some((i, p.t[i].map(|k| { let q = p.v[k as usize]; [dot(q, x) / UV_TILE_MM, dot(q, y) / UV_TILE_MM] })))
+            }
+        }
+    }).collect();
+    for (i, w) in uv { p.uv[i] = w; }
 }
 /// `part` minus every cutter.
 pub fn cut(part: &Part, cutters: &[Part]) -> Result<Part, String> {
@@ -189,6 +236,42 @@ pub fn join(parts: &[Part]) -> Result<Part, String> {
     let mut m = to_m(&parts[0])?;
     for p in &parts[1..] { m = m.union(&to_m(p)?); }
     back(&m, &parts[0])
+}
+/// The parts of one rigid thing with one skin each: parts of one material that run into each other become one solid, named
+/// as the biggest of them, and what was buried between them is gone (a weld bead was three quarters inside its tubes: triangles and
+/// texture nobody sees). Parts that only touch stay apart. A join that would leave a fault is not made; its part is named.
+pub fn merge(parts: Vec<Part>) -> (Vec<Part>, Vec<String>) {
+    let n = parts.len();
+    let boxes: Vec<(V3, V3)> = parts.iter().map(Part::bounds).collect();
+    let solid: Vec<Option<Manifold>> = parts.iter().map(|p| to_m(p).ok()).collect();
+    let mut up: Vec<usize> = (0..n).collect();
+    fn top(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i]; } i }
+    for i in 0..n { for j in i + 1..n {
+        if parts[i].material != parts[j].material || top(&mut up, i) == top(&mut up, j) { continue; }
+        if (0..3).any(|k| boxes[i].0[k] >= boxes[j].1[k] || boxes[j].0[k] >= boxes[i].1[k]) { continue; }
+        let (Some(a), Some(b)) = (&solid[i], &solid[j]) else { continue };
+        if a.intersection(b).volume() > 0.01 { let (i, j) = (top(&mut up, i), top(&mut up, j)); up[i.max(j)] = i.min(j); }
+    } }
+    let (mut out, mut left) = (vec![], vec![]);
+    for r in 0..n {
+        let mut of: Vec<&Part> = (0..n).filter(|&i| top(&mut up, i) == r).map(|i| &parts[i]).collect();
+        if of.is_empty() { continue; }
+        of.sort_by(|a, b| b.volume().total_cmp(&a.volume()));
+        if of.len() == 1 { out.push(of[0].clone()); continue; }
+        let all: Vec<Part> = of.iter().map(|p| (*p).clone()).collect();
+        match join(&all) {
+            Ok(p) => out.push(p),
+            // one at a time: whatever will not go on cleanly stays a part of its own
+            // (a big group is not tried one by one: every try costs the whole of what is there already)
+            Err(_) if all.len() > 40 => { left.extend(all[1..].iter().map(|p| p.name.clone())); out.extend(all); }
+            Err(_) => {
+                let (mut one, mut own) = (all[0].clone(), vec![]);
+                for p in &all[1..] { match join(&[one.clone(), p.clone()]) { Ok(q) => one = q, Err(_) => { left.push(p.name.clone()); own.push(p.clone()); } } }
+                out.push(one); out.extend(own);
+            }
+        }
+    }
+    (out, left)
 }
 #[cfg(test)]
 mod tests {
@@ -205,5 +288,19 @@ mod tests {
         assert!((r.volume() - want).abs() < 1e-6 * want, "{} {}", r.volume(), want);
         assert!(r.faults().is_empty());
         assert!(join(&[slab, hole]).unwrap().faults().is_empty());
+    }
+    #[test]
+    fn merge_makes_one_skin_of_what_runs_into_each_other_and_leaves_the_rest() {
+        let up = |x: f64| Frame { o: [x, 0.0, 0.0], x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0], z: [0.0, 0.0, 1.0] };
+        let other = Material::new("M_other", [0.5; 3], 0.0, 0.5);
+        let (a, b) = (Part::rod("post", FITTING, up(0.0), 10.0, 0.0, 100.0, 32), Part::rod("bead", FITTING, up(8.0), 6.0, 40.0, 60.0, 32));
+        let (away, foot) = (Part::rod("away", FITTING, up(60.0), 5.0, 0.0, 50.0, 32), Part::rod("foot", other, up(0.0), 12.0, -5.0, 10.0, 32));
+        let (m, left) = merge(vec![b.clone(), a.clone(), away, foot]);
+        assert!(left.is_empty());
+        let mut names: Vec<&str> = m.iter().map(|p| p.name.as_str()).collect(); names.sort();
+        assert_eq!(names, ["away", "foot", "post"]);
+        let post = m.iter().find(|p| p.name == "post").unwrap();
+        assert!(post.volume() < a.volume() + b.volume() - 100.0, "the buried part of the bead is still counted");
+        assert!(post.faults().is_empty());
     }
 }
