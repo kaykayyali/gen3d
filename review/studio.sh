@@ -1,20 +1,21 @@
 #!/bin/bash
-# studio.sh [--bake scene.json|-] [--preview] <model.glb> <out_dir> [close-up names] [shots.json]
+# studio.sh [--bake scene.json|-] [--exact-uv] [--preview] <model.glb> <out_dir> [close-up names] [shots.json]
 # Review pictures (studio.py) on another machine: six sides, close-ups, every join from two sides, big faces square-on
 # and on a UV grid; then sheet.png, sheet_close.png, sheet_joins.png, sheet_faces.png and sheet_uv.png. shots.json holds
 # points to see as joins and cameras of your own (studio.py says how). Every picture is stamped: BAKED and its map size, or PREVIEW. A picture more than 30% near-black
 # fails the run (HaBB's NAGER-RETRO-018/019: a dark render hides what it should show). A model is shown only once baked (bake.py marks it): --bake bakes it here first (scene for the
 # finishes, or - for the defaults); --preview renders an unbaked model.
+# --exact-uv bakes with the original, slower UV packing, for a picture-perfect model; without it the bake warns.
 # LOOK_HOST: ssh name; LOOK_IMAGE: container with /opt/blender/blender.
 set -e
-HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; ARGS=()
-while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --preview) PREVIEW=1; shift;; *) ARGS+=("$1"); shift;; esac; done
+HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; ARGS=()
+while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --exact-uv) EXACT=--exact-uv; shift;; --preview) PREVIEW=1; shift;; *) ARGS+=("$1"); shift;; esac; done
 set -- "${ARGS[@]}"
-[ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--preview] <model.glb> <out_dir> [close-up names] [shots.json]" >&2; exit 2; }
+[ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--exact-uv] [--preview] <model.glb> <out_dir> [close-up names] [shots.json]" >&2; exit 2; }
 M="$1"; mkdir -p "$2"
 rm -f "$2"/{front,back,left,right,top,bottom}.png "$2"/{close,join,face,uv,sheet}*.png   # an older run's pictures are not this model's
 if [ -n "$BAKE" ]; then
-  python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" > "$2/bake.json" || { cat "$2/bake.json" >&2; exit 1; }
+  python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" $EXACT > "$2/bake.json" || { cat "$2/bake.json" >&2; exit 1; }
   M="$2/baked.glb"
 fi
 BAKED=$(python - "$M" <<'PY'

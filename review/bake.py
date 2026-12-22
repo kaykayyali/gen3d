@@ -1,7 +1,9 @@
 """Bake a gen3d model: the shared texture-bake skill (Blender UVs, TextureCraft bake and wear), then the textures go
 back on the model the engine made (its parts, names, ports and places are kept).
 
-  python bake.py scene.json model.glb out.glb [--size N] [--keep work_dir]
+  python bake.py scene.json model.glb out.glb [--size N] [--exact-uv] [--keep work_dir]
+
+UVs are packed the fast way, with a warning; --exact-uv packs them the original way, for a picture-perfect model.
 
 The finish of each material comes from the scene ("finish" on a material) or, for the engine's own materials
 (screws, bolts, lamp trim, lens ...), from DEFAULTS below. The skill is found at TEXTURE_BAKE, else in the installed
@@ -171,6 +173,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("scene"); ap.add_argument("glb"); ap.add_argument("out")
     ap.add_argument("--size", type=int, default=0, help="texels a side; by default as many as give every material DENSITY, 1024 to 4096"); ap.add_argument("--keep")
+    ap.add_argument("--exact-uv", action="store_true", help="the original, slower UV packing, for a picture-perfect model")
     A = ap.parse_args()
     t0 = time.time()
     scene = json.loads(Path(A.scene).read_text(encoding="utf-8")) if A.scene != "-" else {}
@@ -178,8 +181,11 @@ def main():
     work = Path(A.keep) if A.keep else Path(tempfile.mkdtemp(prefix="h3d-bake-"))
     work.mkdir(parents=True, exist_ok=True)
     uv = work / "uv.glb"
-    r = subprocess.run([sys.executable, str(SKILL / "uv_pack.py"), A.glb, str(uv), "--own"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(SKILL / "uv_pack.py"), A.glb, str(uv), "--own", *(["--exact"] if A.exact_uv else [])], capture_output=True, text=True)
     if r.returncode: sys.exit(r.stdout + r.stderr)
+    packed = json.loads(r.stdout.splitlines()[-1])
+    warning = packed.get("warning", "").replace("--exact", "--exact-uv")
+    if warning: print("WARNING: " + warning, file=sys.stderr)
     t_uv = time.time()
     per_mm = density(uv)   # texels a millimetre on a map one texel wide
     if not A.size: A.size = next((n for n in (1024, 2048) if n * min(per_mm.values()) >= DENSITY), 4096)
@@ -207,7 +213,7 @@ def main():
     ok = rep["ok"] and missing == 0
     print(json.dumps({"ok": ok, "out": A.out, "texture_sets": rep["texture_sets"], "triangles_without_uv": missing,
                       "uv_gate": "pass", "mesh_gate": "pass", "size": A.size, "texels_per_mm": have, "too_coarse": {m: d for m, d in have.items() if d < DENSITY},
-                      "stalls": rep["stalls"],
+                      "uv_packing": packed.get("packing"), **({"warning": warning} if warning else {}), "stalls": rep["stalls"],
                       "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},
                       "project": rep["project"]}, indent=1))
     if not A.keep: shutil.rmtree(work, ignore_errors=True)
