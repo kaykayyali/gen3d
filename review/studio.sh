@@ -26,7 +26,7 @@ if [ -z "$BAKED" ] && [ -z "$PREVIEW" ]; then
   echo "For a shape-only look, --preview stamps every picture PREVIEW - not baked." >&2
   exit 1
 fi
-H=${LOOK_HOST:?}; I=${LOOK_IMAGE:?}; D=scratch/harness3d/studio_$$_$RANDOM
+H=${LOOK_HOST:?}; I=${LOOK_IMAGE:?}; D=scratch/gen3d/studio_$$_$RANDOM
 ssh -o BatchMode=yes $H "mkdir -p ~/$D"
 trap 'ssh -o BatchMode=yes $H "rm -r ~/$D"' EXIT
 scp -q -o BatchMode=yes "$M" $H:$D/model.glb; scp -q -o BatchMode=yes "$HERE/studio.py" $H:$D/

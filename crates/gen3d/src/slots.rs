@@ -1,4 +1,4 @@
-//! Slots: named cells on a site (engine/SLOTS.md). `box.back:2,2` is row 2, column 2 of the back at level 2 (3 x 3);
+//! Slots: named cells on a site (docs/slots.md). `box.back:2,2` is row 2, column 2 of the back at level 2 (3 x 3);
 //! `box.back@3:1,5` is level 3 (5 x 5); `box.back:1,1-1,3` spans those cells. Rows count from the top, seen from outside.
 use shape::Site;
 

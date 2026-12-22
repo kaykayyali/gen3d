@@ -1,7 +1,7 @@
 ---
 purpose: Design of slots (named snap points on every face), sizing to a slot, ports, a cable router, fastened joins, surface detail, bridging mounts and lamps for the gen3d engine
 owner: kaykayyali
-issue: "#11"
+issue: "#1"
 last-reviewed: 2026-12-17
 ---
 
@@ -29,11 +29,11 @@ everything holds.
 ## 2. What exists today
 
 - Every generator returns **sites**: `Site { name, at: Xf, size: [w, h], taken: [[x0, y0, x1, y1]] }`, a flat
-  rectangle with a position and orientation, its usable size and the areas already used (`engine/crates/shape`). The body,
+  rectangle with a position and orientation, its usable size and the areas already used (`crates/shape`). The body,
   case, plate, turned and library generators all emit them.
 - A scene item attaches with `to: "<item>.<site>"` plus `pos: [across, up]` as fractions, or `grid` + `area` for copies.
   The scene checks fit and overlap, marks the area taken and refuses with the nearest free place
-  (`engine/crates/gen3d/src/scene.rs`).
+  (`crates/gen3d/src/scene.rs`).
 - A placed item's own sites join the scene as `<item>.<site>`, so stacking already works recursively.
 - Runs take points on sites (`{to, pos}`), are led round edges and corners, get clips by themselves, and are refused when
   they pass through another part (`route`, `goes_through`). `holds_together` refuses anything loose.
@@ -304,7 +304,7 @@ Levels tile the face (1, 3, 5, 7 cells per side), Kay 2026-12-17: "Tile (1, 3, 5
 ## 18. Generators in Rhai
 
 Kay, 2026-12-17: rules and generators move to Rhai so they change without a rebuild; Rust keeps the kernels and checks.
-`engine/crates/gen-script` runs `engine/scripts/<name>.rhai` (read on every call; `GEN3D_SCRIPTS` points elsewhere).
+`crates/gen-script` runs `scripts/<name>.rhai` (read on every call; `GEN3D_SCRIPTS` points elsewhere).
 A script defines `help()` and `make(s)`, refuses with `throw`, and gets these kernels: `slab`, `loft`, `rod`, `lathe`,
 `ball`, `tube`, `join`, `cut`, `moved`, `turned`, vector maths, and `model()` with `add`, `site`, `swing`, `report`.
 Every part still goes through `finish` (closed, no thin triangles, UVs), and the scene's checks apply as to any item.

@@ -1,4 +1,4 @@
-//! Generators written in Rhai. A script in `engine/scripts/<name>.rhai` holds a generator's rules (what fits, how parts
+//! Generators written in Rhai. A script in `scripts/<name>.rhai` holds a generator's rules (what fits, how parts
 //! are laid out, what it refuses); this crate gives it the geometry kernels from `shape` and runs the same checks as
 //! every other generator. Scripts are read on every call, so a rule changes without a rebuild.
 //!

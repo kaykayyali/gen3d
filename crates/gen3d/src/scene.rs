@@ -11,7 +11,7 @@ pub struct Scene { #[serde(default)] pub materials: HashMap<String, Mat>, pub it
 fn yes() -> bool { true }
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
-pub struct Mat { #[serde(default)] pub color: Option<String>, #[serde(default)] pub metallic: f64, #[serde(default)] pub roughness: Option<f64>, #[serde(default)] pub glow: Option<String>, #[serde(default)] pub strength: Option<f64>, /** how it is worn, for the bake (harness/bake.py): {"base"?: a TextureCraft material, "under"?: what shows through worn paint, "wear": {"edges"|"chips"|"dirt"|"dust"|"grime"|"rust"|"stains": 0..1}} */ #[serde(default)] pub finish: Option<Value> }
+pub struct Mat { #[serde(default)] pub color: Option<String>, #[serde(default)] pub metallic: f64, #[serde(default)] pub roughness: Option<f64>, #[serde(default)] pub glow: Option<String>, #[serde(default)] pub strength: Option<f64>, /** how it is worn, for the bake (review/bake.py): {"base"?: a TextureCraft material, "under"?: what shows through worn paint, "wear": {"edges"|"chips"|"dirt"|"dust"|"grime"|"rust"|"stains": 0..1}} */ #[serde(default)] pub finish: Option<Value> }
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Item {

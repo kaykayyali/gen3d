@@ -1,0 +1,17 @@
+# Builds the engine and runs every test, the sweep of random specs included, on each pull request.
+name: rust
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: toon-rust
+    timeout-minutes: 20
+    container:
+      image: toon-ci:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --workspace --locked

@@ -1,0 +1,34 @@
+---
+purpose: Where every file in gen3d goes (enforced by docs-check layout)
+owner: kaykayyali
+issue: "#1"
+last-reviewed: 2026-12-22
+---
+
+# Layout
+
+The standard doc set (README.md, AGENTS.md, CLAUDE.md, CODEOWNERS, .gitignore, .gitattributes, .gitea/, docs/layout.md,
+docs/contract.md, docs/standing-rules.md, docs/adr/, docs/adr/reasons/, docs/adr/archive/, docs/decisions/,
+docs/runbooks/) is always allowed (agent-base ADR-0052). Declare everything else below. Kay approves changes.
+
+| Path | What |
+|---|---|
+| `Cargo.toml`, `Cargo.lock` | the Rust workspace |
+| `crates/` | shape kernel, generators, program |
+| `scripts/` | generators in Rhai |
+| `examples/` | scenes |
+| `review/` | bake and review pictures |
+| `docs/slots.md` | design of slots, joins, runs and struts |
+
+```docs-layout
+allow:
+  - Cargo.toml
+  - Cargo.lock
+  - crates/**
+  - scripts/**
+  - examples/**
+  - review/**
+  - docs/slots.md
+exempt-frontmatter:
+legacy-below: 0
+```
