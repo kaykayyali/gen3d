@@ -28,7 +28,7 @@ pub fn is_script(name: &str) -> bool { names().iter().any(|n| n == name) }
 
 /// What a script builds: parts, places that swing (like a lid), sites to put things on, extra report.
 #[derive(Clone, Default)]
-pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>, report: Map }
+pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>, report: Map, ports: Vec<Port>, connectors: Vec<Value> }
 
 fn f(d: &Dynamic) -> Result<f64, Box<EvalAltResult>> {
     d.as_float().or_else(|_| d.as_int().map(|i| i as f64)).map_err(|t| format!("a number was wanted, not {t}").into())
@@ -171,6 +171,18 @@ fn engine() -> Engine {
         for s in m.sites.iter_mut().filter(|s| s.name == n || s.name.starts_with(&format!("{n}_"))) { s.at = x.after(&s.at); }
         m.frames.push((n.into(), x)); Ok(())
     });
+    // a typed connector: where something plugs in, which way it faces, and what fits it (kind, nominal size, gender)
+    e.register_fn("port", |m: &mut Model, n: &str, pos: Array, dir: Array, what: Map| -> Result<(), Box<EvalAltResult>> {
+        let (pos, dir) = (v3(&pos)?, unit(v3(&dir)?));
+        let kind = what.get("kind").map(|k| k.to_string()).ok_or_else(|| format!("port {n}: a kind is needed (flange, gland, barb, shaft, ...)"))?;
+        let size = what.get("size").map(f).transpose()?.ok_or_else(|| format!("port {n}: a nominal size is needed"))?;
+        let gender = what.get("gender").map(|k| k.to_string()).unwrap_or_else(|| "sym".into());
+        if !["male", "female", "sym"].contains(&gender.as_str()) { return Err(format!("port {n}: gender is male, female or sym, not {gender}").into()); }
+        let radius = what.get("radius").map(f).transpose()?.unwrap_or(size / 2.0);
+        m.ports.push(Port { name: n.into(), pos, dir, radius });
+        m.connectors.push(json!({"name": n, "kind": kind, "size": size, "gender": gender, "pos": pos, "dir": dir}));
+        Ok(())
+    });
     e.register_fn("report", |m: &mut Model, k: &str, v: Dynamic| { m.report.insert(k.into(), v); });
     e
 }
@@ -214,7 +226,8 @@ pub fn make(name: &str, spec: &Value) -> Result<Made, Vec<String>> {
     if !s.is_map() { return Err(vec!["the spec must be an object".into()]); }
     let m: Model = e.call_fn(&mut Scope::new(), &ast, "make", (s,)).map_err(|x| refusal(x, name))?;
     if m.parts.is_empty() { return Err(vec![format!("generator fault in {name}.rhai, please report: it made nothing")]); }
-    let mut made = finish(m.parts, vec![], m.frames)?.with(m.sites);
+    let mut made = finish(m.parts, m.ports, m.frames)?.with(m.sites);
+    if !m.connectors.is_empty() { made.report["connectors"] = json!(m.connectors); }
     for (k, v) in m.report { if let Ok(j) = rhai::serde::from_dynamic::<Value>(&v) { made.report[k.as_str()] = j; } }
     Ok(made)
 }
