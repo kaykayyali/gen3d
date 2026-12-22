@@ -8,6 +8,7 @@ sides that nothing stands in front of, in plain light, where a halo, a fold or a
 material swapped for a UV grid, where stretch, seams and flipped islands show."""
 import json
 import math
+import os
 import struct
 import sys
 
@@ -15,6 +16,9 @@ from mathutils.bvhtree import BVHTree
 
 import bpy
 from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from render_device import device  # noqa: E402
 
 a = sys.argv[sys.argv.index("--") + 1:]
 glb, out, focus = a[0], a[1], [x for x in (a[2].split(",") if len(a) > 2 else []) if x]
@@ -53,7 +57,7 @@ for d, e, s in (((-1, -1.3, 1.4), 900, 1.4), ((1.4, -0.4, 0.8), 350, 1.8), ((0.6
     l = bpy.data.lights.new("a", "AREA"); l.energy = e * 0.03 * size ** 2; l.size = s * size; o = bpy.data.objects.new("a", l)
     o.location = mid + Vector(d).normalized() * size * 1.6; o.rotation_euler = (mid - o.location).to_track_quat("-Z", "Y").to_euler(); sc.collection.objects.link(o)
 cd = bpy.data.cameras.new("c"); cam = bpy.data.objects.new("c", cd); sc.collection.objects.link(cam); sc.camera = cam; cd.lens = 50; cd.clip_start = size * 0.002; cd.clip_end = size * 60
-sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"; sc.cycles.samples = 24; sc.cycles.use_denoising = True; sc.cycles.max_bounces = 6
+sc.render.engine = "CYCLES"; sc.cycles.device = device(); sc.cycles.samples = 24; sc.cycles.use_denoising = True; sc.cycles.denoising_prefilter = "FAST"; sc.cycles.max_bounces = 6
 sc.render.use_persistent_data = True   # the model and its 4096 maps are loaded once, not for each of fifty pictures
 sc.render.resolution_x, sc.render.resolution_y = 1100, 825; sc.view_settings.view_transform = "AgX"
 

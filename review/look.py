@@ -2,10 +2,14 @@
 Plain pictures to judge a model by: even light, matt floor, no mood, glow turned down so that shapes stay readable. Frames itself; knows nothing of the object.
 Writes front.png, back.png, top.png and, with names, close.png."""
 import math
+import os
 import sys
 
 import bpy
 from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from render_device import device  # noqa: E402
 
 a = sys.argv[sys.argv.index("--") + 1:]
 glb, out, focus = a[0], a[1], [x for x in (a[2].split(",") if len(a) > 2 else []) if x]
@@ -36,7 +40,7 @@ w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; g = node(w.node_
 for d, e in (((-1, -1.4, 1.6), 3.2), ((1.3, 1.2, 1.5), 2.2)):
     l = bpy.data.lights.new("s", "SUN"); l.energy = e; l.angle = .3; o = bpy.data.objects.new("s", l); o.rotation_euler = (-Vector(d)).to_track_quat("-Z", "Y").to_euler(); sc.collection.objects.link(o)
 cd = bpy.data.cameras.new("c"); cam = bpy.data.objects.new("c", cd); sc.collection.objects.link(cam); sc.camera = cam; cd.lens = 50; cd.clip_start = size * 0.002; cd.clip_end = size * 60
-sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"; sc.cycles.samples = 12; sc.cycles.use_denoising = True; sc.cycles.max_bounces = 4
+sc.render.engine = "CYCLES"; sc.cycles.device = device(); sc.cycles.samples = 12; sc.cycles.use_denoising = True; sc.cycles.denoising_prefilter = "FAST"; sc.cycles.max_bounces = 4
 sc.render.resolution_x, sc.render.resolution_y = 896, 672; sc.view_settings.view_transform = "Standard"
 
 
