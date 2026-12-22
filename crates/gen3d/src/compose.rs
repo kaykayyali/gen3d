@@ -184,6 +184,7 @@ pub fn block(a: &Ask) -> Result<Block, Vec<String>> {
         let mut tries = 0;
         while u < l / 2.0 - 300.0 && tries < 60 {
             tries += 1;
+            u = (u / 50.0).round() * 50.0;                 // places an agent can read and retype
             if dice.next() > t.fill { u += dice.between(600.0, 1500.0); continue; }
             let mut pick = dice.next() * total;
             let e = t.wall.iter().find(|e| { pick -= e.weight; pick <= 0.0 }).unwrap_or(&t.wall[0]);
