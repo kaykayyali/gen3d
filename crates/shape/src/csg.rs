@@ -96,8 +96,87 @@ fn back_as(m: &Manifold, like: &Part, collapse: Option<f64>) -> Result<Part, Str
         p.uv.push([0, 1, 2].map(|k| { let o = c[k] as usize * n; [g.vert_properties[o + 3], g.vert_properties[o + 4]] }));
     }
     if p.t.is_empty() { return Err(format!("{}: nothing is left after the cut", like.name)); }
+    flip_needles(&mut p);
+    lay_flat_faces(&mut p);
     let f = p.faults();
     if f.is_empty() { Ok(p) } else { Err(f.join("; ")) }
+}
+/// A triangle's height over its longest side, and which side that is (from corner k to k + 1).
+fn needle(p: &Part, t: [u32; 3]) -> (f64, usize) {
+    let q = t.map(|i| p.v[i as usize]);
+    let l = [0, 1, 2].map(|k| len(sub(q[(k + 1) % 3], q[k])));
+    let k = (0..3).max_by(|&a, &b| l[a].total_cmp(&l[b])).unwrap();
+    (len(cross(sub(q[1], q[0]), sub(q[2], q[0]))) / l[k].max(1e-12), k)
+}
+/// A needle whose third corner lies on its own longest side has no area, and no short side to close up. The side is
+/// turned over with the triangle behind it: the corner then splits that triangle in two, and the needle is gone. The
+/// surface moves by the needle's height at most, under a thousandth of a millimetre.
+fn flip_needles(p: &mut Part) {
+    const FLAT: f64 = 1e-3;
+    for _ in 0..8 {
+        let mut edge: HashMap<(u32, u32), usize> = HashMap::new();
+        for (i, t) in p.t.iter().enumerate() { for k in 0..3 { edge.insert((t[k], t[(k + 1) % 3]), i); } }
+        let mut touched = vec![false; p.t.len()];
+        let mut any = false;
+        for i in 0..p.t.len() {
+            let (h, k) = needle(p, p.t[i]);
+            if touched[i] || h >= FLAT { continue; }
+            let (a, b, c) = (p.t[i][k], p.t[i][(k + 1) % 3], p.t[i][(k + 2) % 3]);
+            let Some(&j) = edge.get(&(b, a)) else { continue };
+            if touched[j] || j == i { continue; }
+            let m = (0..3).find(|&m| p.t[j][m] == b).unwrap();
+            let d = p.t[j][(m + 2) % 3];
+            // c and d already joined: the turned side would be there twice
+            if d == c || edge.contains_key(&(c, d)) || edge.contains_key(&(d, c)) { continue; }
+            let (new1, new2) = ([a, d, c], [d, b, c]);
+            if needle(p, new1).0.min(needle(p, new2).0) <= h.min(needle(p, p.t[j]).0) { continue; }
+            // the corner's place in the other triangle's layout
+            let (va, vb, vc) = (p.v[a as usize], p.v[b as usize], p.v[c as usize]);
+            let s = (dot(sub(vc, va), sub(vb, va)) / dot(sub(vb, va), sub(vb, va))).clamp(0.0, 1.0);
+            let (ub, ua, ud) = (p.uv[j][m], p.uv[j][(m + 1) % 3], p.uv[j][(m + 2) % 3]);
+            let uc = [ua[0] + s * (ub[0] - ua[0]), ua[1] + s * (ub[1] - ua[1])];
+            (p.t[i], p.uv[i]) = (new1, [ua, ud, uc]);
+            (p.t[j], p.uv[j]) = (new2, [ud, ub, uc]);
+            touched[i] = true; touched[j] = true; any = true;
+            // the edge map is stale round these two until the next pass
+            for t in [new1, new2] { for k in 0..3 { edge.insert((t[k], t[(k + 1) % 3]), usize::MAX); } }
+            for x in [a, b, c, d] { for (q, t) in p.t.iter().enumerate() { if t.contains(&x) { touched[q] = true; } } }
+        }
+        if !any { break; }
+    }
+}
+/// A boolean draws a flat face again with fewer triangles and drops the points inside it. An end that was laid out in rings
+/// then has only its rim left, all at one V: no texels, or a smear. Such a face gets a plain flat layout at true size.
+fn lay_flat_faces(p: &mut Part) {
+    let n = p.t.len();
+    let normal: Vec<Option<V3>> = p.t.iter().map(|&t| (needle(p, t).0 > 1e-3).then(|| { let [a, b, c] = t.map(|i| p.v[i as usize]); unit(cross(sub(b, a), sub(c, a))) })).collect();
+    let mut up: Vec<usize> = (0..n).collect();
+    fn top(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i]; } i }
+    let mut edge: HashMap<(u32, u32), usize> = HashMap::new();
+    for (i, t) in p.t.iter().enumerate() { for k in 0..3 { edge.insert((t[k], t[(k + 1) % 3]), i); } }
+    for (&(a, b), &i) in &edge {
+        let Some(&j) = edge.get(&(b, a)) else { continue };
+        if let (Some(x), Some(y)) = (normal[i], normal[j]) { if dot(x, y) > 1.0 - 1e-8 { let (i, j) = (top(&mut up, i), top(&mut up, j)); up[i.max(j)] = i.min(j); } }
+    }
+    // the least a millimetre of the face gets, in any direction, as a share of the true size
+    let least = |i: usize| {
+        let [a, b, c] = p.t[i].map(|i| p.v[i as usize]);
+        let u = p.uv[i].map(|u| [u[0] * UV_TILE_MM, u[1] * UV_TILE_MM]);
+        let (e, f) = (sub(b, a), sub(c, a));
+        let x = unit(e); let (l, fx) = (len(e), dot(f, x)); let fy = len(sub(f, mul(x, fx)));
+        let col = |k: usize| { let (p, q) = (u[1][k] - u[0][k], u[2][k] - u[0][k]); (p / l, (q - fx * p / l) / fy) };
+        let ((a, b), (c, d)) = (col(0), col(1));
+        let (s, det) = (a * a + b * b + c * c + d * d, (a * d - b * c).abs());
+        let big = ((s + (s * s - 4.0 * det * det).max(0.0).sqrt()) / 2.0).sqrt();
+        if big > 0.0 { det / big } else { 0.0 }
+    };
+    let bad: std::collections::HashSet<usize> = (0..n).filter(|&i| normal[i].is_some() && least(i) < 0.1).map(|i| top(&mut up, i)).collect();
+    for i in 0..n {
+        let r = top(&mut up, i);
+        if !bad.contains(&r) { continue; }
+        let z = normal[r].unwrap(); let x = side(z); let y = cross(z, x);
+        p.uv[i] = p.t[i].map(|k| { let q = p.v[k as usize]; [dot(q, x) / UV_TILE_MM, dot(q, y) / UV_TILE_MM] });
+    }
 }
 /// `part` minus every cutter.
 pub fn cut(part: &Part, cutters: &[Part]) -> Result<Part, String> {

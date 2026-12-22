@@ -12,3 +12,7 @@ serde_json = "1"
 
 [profile.release]
 opt-level = 3
+
+# the sweep test runs the program some thousands of times; the booleans are too slow without this
+[profile.dev]
+opt-level = 2

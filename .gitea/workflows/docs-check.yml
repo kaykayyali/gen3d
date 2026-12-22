@@ -1,0 +1,9 @@
+# The docs gate (agent-base ADR-0049/0052/0053/0054). Once Kay registers kaykayyali/ci-standard as a required
+# user-level scoped workflow, this per-repo caller is redundant and can be deleted.
+name: docs-check
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+jobs:
+  docs:
+    uses: kaykayyali/ci-standard/.gitea/workflows/docs-check.yml@docs-check-v2
