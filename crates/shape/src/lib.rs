@@ -44,6 +44,14 @@ impl Xf {
     /// First `o`, then self.
     pub fn after(&self, o: &Xf) -> Xf { Xf { x: self.dir(o.x), y: self.dir(o.y), z: self.dir(o.z), t: self.p(o.t) } }
     pub fn shift(t: V3) -> Xf { Xf { t, ..Xf::ID } }
+    /// A turn by `deg` about the line through `o` along `axis`.
+    pub fn about(o: V3, axis: V3, deg: f64) -> Xf {
+        let k = unit(axis);
+        let (s, c) = deg.to_radians().sin_cos();
+        let r = |v: V3| add(add(mul(v, c), mul(cross(k, v), s)), mul(k, dot(k, v) * (1.0 - c)));
+        let x = Xf { x: r([1.0, 0.0, 0.0]), y: r([0.0, 1.0, 0.0]), z: r([0.0, 0.0, 1.0]), t: [0.0; 3] };
+        Xf::shift(o).after(&x).after(&Xf::shift(mul(o, -1.0)))
+    }
     /// Turn about x, then y, then z, in degrees.
     pub fn turn(d: V3) -> Xf {
         let [(sx, cx), (sy, cy), (sz, cz)] = d.map(|a| a.to_radians().sin_cos());

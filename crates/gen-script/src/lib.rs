@@ -28,7 +28,7 @@ pub fn is_script(name: &str) -> bool { names().iter().any(|n| n == name) }
 
 /// What a script builds: parts, places that swing (like a lid), sites to put things on, extra report.
 #[derive(Clone, Default)]
-pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>, report: Map }
+pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>, motions: Vec<csg::Motion>, report: Map }
 
 fn f(d: &Dynamic) -> Result<f64, Box<EvalAltResult>> {
     d.as_float().or_else(|_| d.as_int().map(|i| i as f64)).map_err(|t| format!("a number was wanted, not {t}").into())
@@ -49,14 +49,6 @@ fn leak(name: &str) -> &'static str {
     static NAMES: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
     let mut g = NAMES.lock().unwrap();
     *g.get_or_insert_with(HashMap::new).entry(name.to_string()).or_insert_with(|| Box::leak(name.to_string().into_boxed_str()))
-}
-/// A turn by `deg` about the line through `o` along `axis`.
-fn about(o: V3, axis: V3, deg: f64) -> Xf {
-    let k = unit(axis);
-    let (s, c) = deg.to_radians().sin_cos();
-    let r = |v: V3| add(add(mul(v, c), mul(cross(k, v), s)), mul(k, dot(k, v) * (1.0 - c)));
-    let x = Xf { x: r([1.0, 0.0, 0.0]), y: r([0.0, 1.0, 0.0]), z: r([0.0, 0.0, 1.0]), t: [0.0; 3] };
-    Xf::shift(o).after(&x).after(&Xf::shift(mul(o, -1.0)))
 }
 fn moved(p: &Part, x: &Xf) -> Part { let mut q = p.clone(); for v in &mut q.v { *v = x.p(*v); } q }
 /// A box as a loft, every edge rounded: bevel is the radius of the top and bottom edges, corner of the upright ones (at
@@ -143,12 +135,12 @@ fn engine() -> Engine {
     });
     // moving parts
     e.register_fn("moved", |p: &mut Part, d: Array| -> Result<Part, Box<EvalAltResult>> { Ok(moved(p, &Xf::shift(v3(&d)?))) });
-    e.register_fn("turned", |p: &mut Part, o: Array, axis: Array, deg: Dynamic| -> Result<Part, Box<EvalAltResult>> { Ok(moved(p, &about(v3(&o)?, v3(&axis)?, f(&deg)?))) });
+    e.register_fn("turned", |p: &mut Part, o: Array, axis: Array, deg: Dynamic| -> Result<Part, Box<EvalAltResult>> { Ok(moved(p, &Xf::about(v3(&o)?, v3(&axis)?, f(&deg)?))) });
     e.register_fn("named", |p: &mut Part, n: &str| { let mut q = p.clone(); q.name = n.into(); q });
     e.register_get("name", |p: &mut Part| p.name.clone());
     e.register_fn("bounds", |p: &mut Part| { let (a, b) = p.bounds(); vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))] });
     // vectors, for the rules
-    e.register_fn("turn_point", |p: Array, o: Array, axis: Array, deg: Dynamic| -> Result<Array, Box<EvalAltResult>> { Ok(arr(about(v3(&o)?, v3(&axis)?, f(&deg)?).p(v3(&p)?))) });
+    e.register_fn("turn_point", |p: Array, o: Array, axis: Array, deg: Dynamic| -> Result<Array, Box<EvalAltResult>> { Ok(arr(Xf::about(v3(&o)?, v3(&axis)?, f(&deg)?).p(v3(&p)?))) });
     e.register_fn("vadd", |a: Array, b: Array| -> Result<Array, Box<EvalAltResult>> { Ok(arr(add(v3(&a)?, v3(&b)?))) });
     e.register_fn("vsub", |a: Array, b: Array| -> Result<Array, Box<EvalAltResult>> { Ok(arr(sub(v3(&a)?, v3(&b)?))) });
     e.register_fn("vmul", |a: Array, k: Dynamic| -> Result<Array, Box<EvalAltResult>> { Ok(arr(mul(v3(&a)?, f(&k)?))) });
@@ -167,10 +159,17 @@ fn engine() -> Engine {
     });
     // a place that swings: things put "to" it are given as if it had not turned
     e.register_fn("swing", |m: &mut Model, n: &str, o: Array, axis: Array, deg: Dynamic| -> Result<(), Box<EvalAltResult>> {
-        let x = about(v3(&o)?, v3(&axis)?, f(&deg)?);
+        let x = Xf::about(v3(&o)?, v3(&axis)?, f(&deg)?);
         for s in m.sites.iter_mut().filter(|s| s.name == n || s.name.starts_with(&format!("{n}_"))) { s.at = x.after(&s.at); }
         m.frames.push((n.into(), x)); Ok(())
     });
+    // what turns or slides against the rest, and how far, counted from where it is now: refused when it would cut into anything
+    let motion = |turn: bool| move |m: &mut Model, ps: Array, o: Array, axis: Array, from: Dynamic, to: Dynamic| -> Result<(), Box<EvalAltResult>> {
+        let parts = ps.into_iter().map(|p| p.try_cast::<Part>().map(|p| p.name).ok_or_else(|| "a motion takes the list of parts that move".to_string())).collect::<Result<_, _>>()?;
+        m.motions.push(csg::Motion { parts, turn, o: v3(&o)?, axis: v3(&axis)?, from: f(&from)?, to: f(&to)? }); Ok(())
+    };
+    e.register_fn("turns", motion(true));
+    e.register_fn("slides", motion(false));
     e.register_fn("report", |m: &mut Model, k: &str, v: Dynamic| { m.report.insert(k.into(), v); });
     e
 }
@@ -214,6 +213,11 @@ pub fn make(name: &str, spec: &Value) -> Result<Made, Vec<String>> {
     if !s.is_map() { return Err(vec!["the spec must be an object".into()]); }
     let m: Model = e.call_fn(&mut Scope::new(), &ast, "make", (s,)).map_err(|x| refusal(x, name))?;
     if m.parts.is_empty() { return Err(vec![format!("generator fault in {name}.rhai, please report: it made nothing")]); }
+    for x in &m.motions {
+        if let Some((a, b, at, vol)) = csg::strikes(&m.parts, x).map_err(|e| vec![format!("generator fault in {name}.rhai, please report: {e}")])? {
+            return Err(vec![format!("generator fault in {name}.rhai, please report: {a} cuts into {b} by {vol:.0} mm3 after {} {at:.0} {}", if x.turn { "turning" } else { "sliding" }, if x.turn { "degrees" } else { "mm" })]);
+        }
+    }
     let mut made = finish(m.parts, vec![], m.frames)?.with(m.sites);
     for (k, v) in m.report { if let Ok(j) = rhai::serde::from_dynamic::<Value>(&v) { made.report[k.as_str()] = j; } }
     Ok(made)
@@ -245,6 +249,21 @@ mod tests {
         assert!(make("hinged_panel", &s(200.0, "left")).is_err());
         assert!(make("hinged_panel", &json!({"size": [300, 400], "thickness": 18, "hinge": "middle"})).is_err());
         assert!(make("hinged_panel", &json!({"size": [300, 400], "thickness": 18, "colour": "red"})).is_err());
+    }
+    /// every door opens all the way with nothing cutting into anything (the leaf's barrels cut into the frame of 27 doors in 59)
+    #[test]
+    fn a_moving_part_that_cuts_into_another_is_a_fault() {
+        for side in ["left", "right", "top", "bottom"] { for kn in [2, 5] {
+            ok("hinged_panel", json!({"size": [348, 1408], "thickness": 33, "hinge": side, "knuckles": kn, "open": 40}));
+        } }
+        let cube = |n: &str, x: f64| { let mut p = slab(n, FITTING, 10.0, 10.0, 10.0, 0.0, 0.0); for v in &mut p.v { v[0] += x; } p };
+        let parts = [cube("a", 0.0), cube("b", 30.0)];
+        let go = |turn, axis, to| csg::strikes(&parts, &csg::Motion { parts: vec!["a".into()], turn, o: [15.0, 0.0, 0.0], axis, from: 0.0, to }).unwrap();
+        assert!(go(false, [1.0, 0.0, 0.0], 20.0).is_none(), "they only touch");
+        assert!(go(false, [1.0, 0.0, 0.0], 25.0).is_some_and(|x| x.0 == "a" && x.1 == "b"));
+        assert!(go(true, [0.0, 0.0, 1.0], 90.0).is_none());
+        assert!(go(true, [0.0, 0.0, 1.0], 180.0).is_some());
+        assert!(csg::strikes(&parts, &csg::Motion { parts: vec!["c".into()], turn: true, o: [0.0; 3], axis: [0.0, 0.0, 1.0], from: 0.0, to: 9.0 }).is_err());
     }
     /// the barrels of a hinge run on each other: a gap of a millimetre or more reads as a break in it
     #[test]
