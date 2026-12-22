@@ -34,7 +34,8 @@ const LIP: Material = Material::new("M_Cut_Lip", [0.5, 0.51, 0.53], 1.0, 0.35);
 pub fn round_rect(w: f64, h: f64, r: f64) -> Vec<[f64; 2]> {
     let r = r.clamp(0.01, 0.4999 * w.min(h));
     let c = [(w / 2.0 - r, h / 2.0 - r, 0.0), (-w / 2.0 + r, h / 2.0 - r, FRAC_PI_2), (-w / 2.0 + r, -h / 2.0 + r, 2.0 * FRAC_PI_2), (w / 2.0 - r, -h / 2.0 + r, 3.0 * FRAC_PI_2)];
-    c.iter().flat_map(|&(x, y, a0)| (0..6).map(move |k| { let a = a0 + FRAC_PI_2 * k as f64 / 5.0; [x + r * a.cos(), y + r * a.sin()] })).collect()
+    let n = quality::steps(5, r, FRAC_PI_2);
+    c.iter().flat_map(|&(x, y, a0)| (0..=n).map(move |k| { let a = a0 + FRAC_PI_2 * k as f64 / n as f64; [x + r * a.cos(), y + r * a.sin()] })).collect()
 }
 fn grow(o: &[[f64; 2]], w: f64, h: f64, d: f64) -> Vec<[f64; 2]> { o.iter().map(|p| [p[0] * (w + 2.0 * d) / w, p[1] * (h + 2.0 * d) / h]).collect() }
 

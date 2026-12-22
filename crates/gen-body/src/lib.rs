@@ -35,10 +35,9 @@ fn one() -> f64 { 1.0 }
 const SAG: f64 = 0.6;
 
 /// One outline seen from above, with a fixed number of points whatever its size, so that outlines can be lofted.
-fn outline(w: f64, d: f64, round: f64, cut: f64) -> Vec<[f64; 2]> {
+fn outline(w: f64, d: f64, round: f64, cut: f64, n: usize) -> Vec<[f64; 2]> {
     if cut > 0.0 { return cut_rect(w, d, cut); }
     let r = round.clamp(0.05, 0.499 * w.min(d));
-    let n = 12;
     let mut o = vec![];
     for (k, (sx, sy)) in [(1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)].iter().enumerate() {
         let (cx, cy) = (sx * (w / 2.0 - r), sy * (d / 2.0 - r));
@@ -86,7 +85,9 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     let smallest = knots.iter().map(|k| k[1]).fold(f64::MAX, f64::min);
     if 2.0 * e > smallest * m - 1.0 { return Err(vec![format!("edge {e} is too big for the narrowest part, {:.0} mm across", smallest * m)]); }
     // the outline at a height, given its scale and how far the rounded edge pulls it in
-    let ring = |sc: f64, inn: f64, z: f64| (outline(w * sc - 2.0 * inn, d * sc - 2.0 * inn, s.round * sc - inn, s.cut * sc - inn * (2.0 - 2f64.sqrt())), z);
+    // every ring has the same number of points, set by the widest corner
+    let round_steps = quality::steps(12, s.round.max(0.05) * knots.iter().map(|k| k[1]).fold(0.0, f64::max), std::f64::consts::FRAC_PI_2);
+    let ring = |sc: f64, inn: f64, z: f64| (outline(w * sc - 2.0 * inn, d * sc - 2.0 * inn, s.round * sc - inn, s.cut * sc - inn * (2.0 - 2f64.sqrt()), round_steps), z);
     // the straight stretches between the rounded edges: (height, scale), steps give two at one height
     let mut mid: Vec<(f64, f64)> = vec![(e, scale(e))];
     for (i, k) in knots.iter().enumerate() {
@@ -99,7 +100,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     }
     mid.push((h - e, scale(h - e)));
     let mut rings = vec![];
-    let steps = if e > 0.0 { 6 } else { 0 };
+    let steps = if e > 0.0 { quality::steps(6, e, std::f64::consts::FRAC_PI_2) } else { 0 };
     for j in 0..steps { let a = std::f64::consts::FRAC_PI_2 * j as f64 / steps as f64; rings.push(ring(scale(e - e * a.cos()), e - e * a.sin(), e - e * a.cos())); }
     for &(z, sc) in &mid { rings.push(ring(sc, 0.0, z)); }
     for j in (0..steps).rev() { let a = std::f64::consts::FRAC_PI_2 * j as f64 / steps as f64; let z = h - e + e * a.cos(); rings.push(ring(scale(z), e - e * a.sin(), z)); }

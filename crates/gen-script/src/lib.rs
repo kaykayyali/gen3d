@@ -116,7 +116,7 @@ fn engine() -> Engine {
         let r = f(&r)?;
         if r <= 0.0 { return Err(format!("ball {n}: radius must be above 0").into()); }
         let sides = round_sides(r);
-        let k = (sides / 2).max(12);
+        let k = quality::steps((sides / 2).max(12), r, std::f64::consts::PI);
         let o: Vec<(f64, f64)> = (0..=k).map(|i| { let a = std::f64::consts::PI * i as f64 / k as f64; ((r * a.sin()).max(0.03 * r), -r * a.cos()) }).collect();
         Ok(Part::ring(n, m, Frame::at(v3(&c)?, [0.0, 0.0, 1.0]), &o, sides))
     });
@@ -147,6 +147,8 @@ fn engine() -> Engine {
     e.register_fn("named", |p: &mut Part, n: &str| { let mut q = p.clone(); q.name = n.into(); q });
     e.register_get("name", |p: &mut Part| p.name.clone());
     e.register_fn("bounds", |p: &mut Part| { let (a, b) = p.bounds(); vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))] });
+    // steps along an arc of radius r through `degrees`, where the script would use n: the global quality decides
+    e.register_fn("arc_steps", |n: i64, r: Dynamic, degrees: Dynamic| -> Result<i64, Box<EvalAltResult>> { Ok(quality::steps(n.max(1) as usize, f(&r)?, f(&degrees)?.to_radians()) as i64) });
     // vectors, for the rules
     e.register_fn("turn_point", |p: Array, o: Array, axis: Array, deg: Dynamic| -> Result<Array, Box<EvalAltResult>> { Ok(arr(about(v3(&o)?, v3(&axis)?, f(&deg)?).p(v3(&p)?))) });
     e.register_fn("vadd", |a: Array, b: Array| -> Result<Array, Box<EvalAltResult>> { Ok(arr(add(v3(&a)?, v3(&b)?))) });

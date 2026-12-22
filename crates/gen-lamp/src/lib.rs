@@ -63,7 +63,7 @@ fn head(kind: &str, w: f64, h: f64) -> Result<(Vec<Part>, f64, f64, f64, f64), S
             len = if kind == "can" { 1.15 * r } else { 1.3 * r };
             let back = if kind == "can" { 0.95 * r } else { 0.5 * r };
             // the shell: wall 0.07 r, closed at the back, a lip at the front
-            let k = 10;
+            let k = quality::steps(10, r, FRAC_PI_2);
             let outer: Vec<(f64, f64)> = (0..=k).map(|i| { let t = i as f64 / k as f64; (back + (0.95 * r - back) * t.powf(1.6), len * t) }).collect();
             let mut o = vec![(0.05 * r, 0.0)];
             o.extend(outer.iter().map(|&(x, z)| (x, z)));
@@ -93,7 +93,7 @@ fn head(kind: &str, w: f64, h: f64) -> Result<(Vec<Part>, f64, f64, f64, f64), S
         "dome" => {
             len = 0.9 * r;
             p.push(turned("body_housing", HOUSING, &[(0.05 * r, 0.0), (0.95 * r, 0.0), (r, 0.06 * r), (r, 0.3 * r), (0.05 * r, 0.3 * r)], 48));
-            let k = 10;
+            let k = quality::steps(10, 0.85 * r, FRAC_PI_2);
             let mut g: Vec<(f64, f64)> = (0..=k).map(|i| { let a = FRAC_PI_2 * i as f64 / k as f64; ((0.85 * r * a.cos()).max(0.02 * r), 0.28 * r + 0.6 * r * a.sin()) }).collect();
             g.insert(0, (0.02 * r, 0.28 * r));
             p.push(turned("light_lens", LENS, &g, 40));
@@ -101,7 +101,8 @@ fn head(kind: &str, w: f64, h: f64) -> Result<(Vec<Part>, f64, f64, f64, f64), S
             p.push(turned("metal_ring", TRIM, &[(0.86 * r, 0.26 * r), (0.98 * r, 0.26 * r), (0.98 * r, 0.36 * r), (0.86 * r, 0.36 * r)], 48));
             for j in 0..2 {
                 let a = PI / 2.0 * j as f64;
-                let pts: Vec<V3> = (0..=16).map(|i| { let t = PI * i as f64 / 16.0; let (x, z) = (0.93 * r * t.cos(), 0.31 * r + 0.65 * r * t.sin()); [x * a.cos(), x * a.sin(), z] }).collect();
+                let nk = quality::steps(16, 0.93 * r, PI);
+                let pts: Vec<V3> = (0..=nk).map(|i| { let t = PI * i as f64 / nk as f64; let (x, z) = (0.93 * r * t.cos(), 0.31 * r + 0.65 * r * t.sin()); [x * a.cos(), x * a.sin(), z] }).collect();
                 p.push(Part::sweep("metal_cage", TRIM, &frames(&pts), 12, None, |_, _| 0.035 * r));
             }
             reach = r;

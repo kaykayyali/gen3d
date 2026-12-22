@@ -225,6 +225,99 @@ fn lay_flat_faces(p: &mut Part) {
     }).collect();
     for (i, w) in uv { p.uv[i] = w; }
 }
+/// The mesh with edges closed up that stray under `tol` mm (decimation, to compare with regenerating).
+pub fn decimate(p: &Part, tol: f64) -> Result<Part, String> { back(&to_m(p)?.simplify(tol), p) }
+/// Every sharp convex edge (flatter than `min_deg` is left) rounded over radius `r`: a cutter is swept along each closed
+/// loop of them, its section the sliver between the edge and the arc tangent to both faces. Works on what a boolean left,
+/// where there is no bevel. Loops only: an edge that ends at a corner of three is left sharp and counted.
+pub fn soften(p: &Part, r: f64, min_deg: f64) -> Result<(Part, usize, usize), String> {
+    let steps = quality::steps(3, r, std::f64::consts::FRAC_PI_2).clamp(1, 8);
+    let normal: Vec<V3> = p.t.iter().map(|t| { let [a, b, c] = t.map(|i| p.v[i as usize]); unit(cross(sub(b, a), sub(c, a))) }).collect();
+    let mut edge: HashMap<(u32, u32), usize> = HashMap::new();
+    for (i, t) in p.t.iter().enumerate() { for k in 0..3 { edge.insert((t[k], t[(k + 1) % 3]), i); } }
+    // sharp convex edges, directed as in the triangle on their left
+    let mut next: HashMap<u32, Vec<(u32, V3, V3)>> = HashMap::new();
+    let mut deg: HashMap<u32, usize> = HashMap::new();
+    let mut keys: Vec<(u32, u32)> = edge.keys().copied().filter(|&(a, b)| a < b).collect();
+    keys.sort_unstable();
+    for (a, b) in keys {
+        let (Some(&i), Some(&j)) = (edge.get(&(a, b)), edge.get(&(b, a))) else { continue };
+        let (n, m) = (normal[i], normal[j]);
+        if dot(n, m) > min_deg.to_radians().cos() || dot(cross(n, m), sub(p.v[b as usize], p.v[a as usize])) <= 0.0 { continue; }
+        next.entry(a).or_default().push((b, n, m));
+        next.entry(b).or_default().push((a, m, n));
+        *deg.entry(a).or_default() += 1; *deg.entry(b).or_default() += 1;
+    }
+    let mut used: std::collections::HashSet<(u32, u32)> = Default::default();
+    let mut starts: Vec<u32> = next.keys().copied().collect();
+    starts.sort_unstable();
+    let (mut tools, mut loops, mut left) = (vec![], 0, 0);
+    for s in starts {
+        if deg[&s] != 2 { continue; }
+        let mut path: Vec<(u32, V3, V3)> = vec![];
+        let mut at = s;
+        loop {
+            let Some(&(to, n, m)) = next[&at].iter().find(|e| !used.contains(&(at.min(e.0), at.max(e.0)))) else { break };
+            used.insert((at.min(to), at.max(to)));
+            path.push((at, n, m));
+            at = to;
+            if at == s || deg[&at] != 2 { break; }
+        }
+        if at != s || path.len() < 3 { left += path.len(); continue; }
+        // points closer than a tenth of the radius make a section cross itself
+        let mut q: Vec<(V3, V3, V3)> = vec![];
+        for &(i, n, m) in &path { let v = p.v[i as usize]; if q.last().is_none_or(|l| len(sub(l.0, v)) > 0.1 * r) { q.push((v, n, m)); } }
+        if q.len() > 1 && len(sub(q[0].0, q[q.len() - 1].0)) <= 0.1 * r { q.pop(); }
+        if q.len() < 3 { left += path.len(); continue; }
+        tools.push(fillet_tool(&q, r, steps));
+        loops += 1;
+    }
+    left += edge.keys().filter(|&&(a, b)| a < b && deg.get(&a).is_some_and(|&d| d != 2) && deg.get(&b).is_some_and(|&d| d != 2)).filter(|&&(a, b)| next.get(&a).is_some_and(|n| n.iter().any(|e| e.0 == b)) && !used.contains(&(a, b))).count();
+    if tools.is_empty() { return Ok((p.clone(), 0, left)); }
+    let mut m = to_m(p)?;
+    for t in &tools { m = m.difference(&to_m(t)?); }
+    Ok((back(&m, p)?, loops, left))
+}
+/// A closed loop of (point, normal on one side, normal on the other) to the ring that shaves that edge to radius r.
+fn fillet_tool(q: &[(V3, V3, V3)], r: f64, steps: usize) -> Part {
+    let n = q.len();
+    let mut p = Part::new("fillet", FITTING);
+    let mut along = vec![0.0; n + 1];
+    for i in 0..n { along[i + 1] = along[i] + len(sub(q[(i + 1) % n].0, q[i].0)); }
+    let ns = steps + 2;                               // the arc's points and one outside the edge
+    for i in 0..n {
+        let (v, prev, next) = (q[i].0, q[(i + n - 1) % n].0, q[(i + 1) % n].0);
+        let t = unit(add(unit(sub(v, prev)), unit(sub(next, v))));
+        // the two face normals at this point, from the edges either side, square to the path
+        let square = |x: V3| unit(sub(x, mul(t, dot(x, t))));
+        let a = square(add(q[i].1, q[(i + n - 1) % n].1));
+        let b = square(add(q[i].2, q[(i + n - 1) % n].2));
+        let c = dot(a, b).clamp(-0.9, 0.999);
+        // the ball of radius r touching both faces from inside, its middle r from each
+        let o = sub(v, mul(add(a, b), r / (1.0 + c)));
+        let angle = c.acos();
+        for k in 0..=steps {
+            let s = k as f64 / steps as f64;
+            let d = mul(add(mul(a, ((1.0 - s) * angle).sin()), mul(b, (s * angle).sin())), 1.0 / angle.sin());
+            // a hair outside at the two tangent points, so the cutter crosses each face and does not lie in it
+            let out = if k == 0 || k == steps { 0.004 } else { 0.0 };
+            p.v.push(add(o, mul(d, r + out)));
+        }
+        p.v.push(add(v, mul(add(a, b), 0.75 * r / (1.0 + c))));
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let mut around = 0.0;
+        for k in 0..ns {
+            let k1 = (k + 1) % ns;
+            let step = len(sub(p.v[i * ns + k1], p.v[i * ns + k]));
+            let quad = [i * ns + k, i * ns + k1, j * ns + k1, j * ns + k].map(|x| x as u32);
+            p.quad(quad, [[around, along[i]], [around + step, along[i]], [around + step, along[i + 1]], [around, along[i + 1]]]);
+            around += step;
+        }
+    }
+    p.outward()
+}
 /// `part` minus every cutter.
 pub fn cut(part: &Part, cutters: &[Part]) -> Result<Part, String> {
     let mut m = to_m(part)?;

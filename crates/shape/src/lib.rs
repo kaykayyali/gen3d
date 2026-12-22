@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 
 pub mod touch;
 pub mod csg;
+pub mod quality;
 pub type V3 = [f64; 3];
 /// One UV unit is this many millimetres on the surface, on every part (NAGER's panel tile is 150 cm).
 pub const UV_TILE_MM: f64 = 1500.0;
@@ -127,7 +128,9 @@ pub fn inset(x: f64, y: f64, cut: f64, d: f64) -> Vec<[f64; 2]> { cut_rect(x - 2
 pub fn round_rect(x: f64, y: f64, r: f64) -> Vec<[f64; 2]> {
     let r = r.clamp(1e-3 * x.min(y), 0.45 * x.min(y));
     let (a, b) = (x / 2.0 - r, y / 2.0 - r);
-    [(a, -b, -90.0), (a, b, 0.0), (-a, b, 90.0), (-a, -b, 180.0)].iter().flat_map(|&(cx, cy, from): &(f64, f64, f64)| (0..=4).map(move |k| { let (s, c) = (from + 22.5 * k as f64).to_radians().sin_cos(); [cx + r * c, cy + r * s] })).collect()
+    // one count whatever the radius: a loft needs every outline the same length
+    let n = quality::steps(4, 10.0, TAU / 4.0);
+    [(a, -b, -90.0), (a, b, 0.0), (-a, b, 90.0), (-a, -b, 180.0)].iter().flat_map(|&(cx, cy, from): &(f64, f64, f64)| (0..=n).map(move |k| { let (s, c) = (from + 90.0 / n as f64 * k as f64).to_radians().sin_cos(); [cx + r * c, cy + r * s] })).collect()
 }
 
 #[derive(Clone, Debug)]
@@ -227,6 +230,8 @@ impl Part {
     pub fn sweep(name: &str, material: Material, f: &[Frame], n: usize, wall: Option<f64>, r: impl Fn(usize, f64) -> f64) -> Part {
         let mut p = Part::new(name, material);
         let m = f.len();
+        let round = (0..8).all(|k| (r(0, TAU * k as f64 / 8.0) - r(0, 0.0)).abs() < 1e-9);
+        let n = if round { quality::sides(n, (0..m).map(|i| r(i, 0.0)).fold(0.0, f64::max)) } else { n };
         let mut s = vec![0.0; m];
         for i in 1..m { s[i] = s[i - 1] + len(sub(f[i].o, f[i - 1].o)); }
         let mean = (0..n).map(|k| r(0, TAU * k as f64 / n as f64)).sum::<f64>() / n as f64;
@@ -279,6 +284,7 @@ impl Part {
     /// A round tube along a closed loop of points (a weld bead round a joint, a hoop): no ends, the last ring joins the first.
     pub fn loop_tube(name: &str, material: Material, pts: &[V3], n: usize, r: f64) -> Part {
         let mut p = Part::new(name, material);
+        let n = quality::sides(n, r);
         let f = loop_frames(pts);
         let m = f.len();
         let u = loop_u(pts);
@@ -329,6 +335,7 @@ impl Part {
 
     /// A ring: a closed outline of (radius, height) turned about the frame's z axis. Every radius must be above zero.
     pub fn ring(name: &str, material: Material, f: Frame, outline: &[(f64, f64)], n: usize) -> Part {
+        let n = quality::sides(n, outline.iter().map(|p| p.0).fold(0.0, f64::max));
         // an outline that starts and ends (almost) on the axis is a full solid
         let near = 0.031 * outline.iter().map(|p| p.0).fold(0.0, f64::max);
         let near = near.max(0.2001);
@@ -379,7 +386,8 @@ impl Part {
             let mut v = if last { side_s } else { 0.0 };
             // an end that comes to a point (a turned part closed on its axis) has nothing to draw in
             let around: f64 = (0..n).map(|k| len(sub(p.v[i * n + (k + 1) % n], p.v[i * n + k]))).sum();
-            let steps = if around < 1.0 { 0 } else { 6 };
+            // the rings only spread the texture: a coarse level needs fewer
+            let steps = if around < 1.0 { 0 } else { match quality::tol() { Some(t) if t > 0.5 => 1, Some(t) if t > 0.1 => 3, _ => 6 } };
             for step in 1..=steps {
                 let t = step as f64 / (steps as f64 + 1.0);
                 let base = p.v.len() as u32;
@@ -538,7 +546,9 @@ pub fn stl(parts: &[Part]) -> Vec<u8> {
 }
 
 /// GLB in metres, y up, one node and one PBR material per part; ports travel as node extras.
-pub fn glb(parts: &[Part], ports: &[Port], joins: &[V3]) -> Vec<u8> {
+pub fn glb(parts: &[Part], ports: &[Port], joins: &[V3]) -> Vec<u8> { glb_with(parts, ports, joins, Value::Null) }
+/// The same, with the recipe that made it, so that the program can make it again at another quality.
+pub fn glb_with(parts: &[Part], ports: &[Port], joins: &[V3], recipe: Value) -> Vec<u8> {
     let (mut bin, mut views, mut acc, mut meshes, mut nodes, mut mats) = (Vec::<u8>::new(), vec![], vec![], vec![], vec![], Vec::<Value>::new());
     let mut mat_ix: HashMap<&str, usize> = HashMap::new();
     let yup = |v: V3, k: f64| [(v[0] * k) as f32, (v[2] * k) as f32, (-v[1] * k) as f32];
@@ -583,7 +593,7 @@ pub fn glb(parts: &[Part], ports: &[Port], joins: &[V3]) -> Vec<u8> {
     let all: Vec<usize> = (0..nodes.len()).collect();
     let mut images = vec![];
     for img in wear() { let at = bin.len(); let l = img.len(); bin.extend(img); while bin.len() % 4 != 0 { bin.push(0); } views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": l})); images.push(json!({"bufferView": views.len() - 1, "mimeType": "image/png"})); }
-    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d", "extras": {"joins": joins}}, "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_texture_transform"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
+    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d", "extras": {"joins": joins, "recipe": recipe}}, "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_texture_transform"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
         "materials": mats, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": bin.len()}], "images": images, "samplers": [{"wrapS": 10497, "wrapT": 10497}],
         "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 0}]})).unwrap();
     while j.len() % 4 != 0 { j.push(b' '); }
