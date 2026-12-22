@@ -8,6 +8,7 @@ sides that nothing stands in front of, in plain light, where a halo, a fold or a
 material swapped for a UV grid, where stretch, seams and flipped islands show."""
 import json
 import math
+import os
 import struct
 import sys
 
@@ -15,6 +16,9 @@ from mathutils.bvhtree import BVHTree
 
 import bpy
 from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from render_device import device  # noqa: E402
 
 a = sys.argv[sys.argv.index("--") + 1:]
 glb, out, focus = a[0], a[1], [x for x in (a[2].split(",") if len(a) > 2 else []) if x]
@@ -26,18 +30,6 @@ bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene
 bpy.ops.import_scene.gltf(filepath=glb)
 obs = [o for o in sc.objects if o.type == "MESH"]
 bpy.context.view_layer.update()
-
-
-def device():
-    """The Radeon where the container has it and AMD's HIP runtime (review/Dockerfile), else the processor."""
-    p = bpy.context.preferences.addons["cycles"].preferences
-    try: p.compute_device_type = "HIP"
-    except TypeError: return "CPU"   # not in this build
-    p.refresh_devices()
-    cards = [d for d in p.devices if d.type == "HIP"]
-    for d in p.devices: d.use = d.type == "HIP"
-    print("STUDIO rendering on", cards[0].name if cards else "the CPU")
-    return "GPU" if cards else "CPU"
 
 
 def node(t, kind): return next(n for n in t.nodes if n.type == kind)
