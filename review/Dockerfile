@@ -1,4 +1,4 @@
-# Blender with the AMD HIP runtime, so that the review pictures render on a Radeon (beelink-black). h3d-parts is the
+# Blender with the AMD HIP runtime, so that the review pictures render on a Radeon. h3d-parts is the
 # harness3d toolbox image. Build there: docker build --network host -t h3d-parts-gpu - < Dockerfile
 FROM h3d-parts
 USER root

@@ -1,14 +1,15 @@
 #!/bin/bash
 # blender.sh <script.py> <model.glb> <out_dir> [names] [shots.json] : runs a review script in Blender on a graphics card
 # (render_device.py) and leaves its pictures in out_dir.
-# LOOK_HOST: where; beelink-black unless set, or "here" for this machine's own Blender (BLENDER, else the newest installed).
+# LOOK_HOST: an ssh host to render on, which the project that uses gen3d chooses; unset, this machine's own Blender
+# (BLENDER, else the newest installed). No machine is named in this repo.
 # LOOK_IMAGE: the container there; h3d-parts-gpu unless set (Dockerfile: Blender with the AMD runtime).
 set -e
-HERE=$(cd "$(dirname "$0")" && pwd); H=${LOOK_HOST:-beelink-black}; I=${LOOK_IMAGE:-h3d-parts-gpu}
+HERE=$(cd "$(dirname "$0")" && pwd); H=${LOOK_HOST:-here}; I=${LOOK_IMAGE:-h3d-parts-gpu}
 S=$1; M=$2; O=$3; N=$4; J=$5; keep="grep -E RENDER|Error:|Traceback"; mkdir -p "$O"
 if [ "$H" = here ]; then
   B=${BLENDER:-$(command -v blender || ls -d "/c/Program Files/Blender Foundation/"*/blender.exe 2>/dev/null | sort -V | tail -1)}
-  [ -n "$B" ] || { echo "no Blender on this machine: set BLENDER, or LOOK_HOST to another one" >&2; exit 2; }
+  [ -n "$B" ] || { echo "no Blender on this machine: set BLENDER, or LOOK_HOST to a machine that has it" >&2; exit 2; }
   # Blender on Windows takes a relative output folder from the top of the drive
   full() { local p; p=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); command -v cygpath >/dev/null && cygpath -m "$p" || echo "$p"; }
   "$B" -b --factory-startup --python "$(full "$HERE/$S")" -- "$(full "$M")" "$(full "$O")" "$N" ${J:+"$(full "$J")"} 2>&1 | $keep || true
