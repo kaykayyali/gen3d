@@ -1,0 +1,37 @@
+{
+ "fixes": [
+  {
+   "id": "g3d-01",
+   "problem": "session 0ebb2129 (transcript in ~/.claude/projects/C--Users-kayka-projects-harness3d), lines 1430, 2756, 2782, 3324, 9724, 9809, 14302, 14398, 14453: 10 corrections of the kind 'a real one is not like that' (60 screws for 3 or 4, a cable ending on bare hull, a hinge pin with no cap, wear only on the corners, a frame in pieces)",
+   "rootCause": "brief: generators were designed from how to build the shape; nobody asked, or asked Kay, what the real thing is for, how it is held and where it wears",
+   "fix": "docs/briefs/README.md (seven questions and Kay's answer), crates/gen3d/tests/briefs.rs, a line in AGENTS.md and standing-rules.md (gen3d#4)",
+   "predicted": "on the next new generator, corrections from Kay about something its brief never asked: 0; about something the brief answered but the program did not do: at most 1",
+   "check": "cargo test --test briefs (a script without a brief fails, tried with wall_bracket); then a fresh agent tags Kay's messages on the next generator against its brief",
+   "date": "2026-12-22",
+   "observed": [],
+   "verdict": "pending"
+  },
+  {
+   "id": "g3d-02",
+   "problem": "session 0ebb2129 (transcript in ~/.claude/projects/C--Users-kayka-projects-harness3d), lines 13367, 15184: Kay could not tell whether a picture was baked; the last frame and door sheets came from a throwaway renderer without the join, face, UV and dark checks",
+   "rootCause": "tool: baked pictures looked like any other, the review tool could not take a chosen close-up, and its own pictures were poor: the studio lights were a million times too dim, one square-on view was taken from inside the door frame, and after merging it no longer found the welds; it took 20 minutes a model",
+   "fix": "studio.sh stamps every picture BAKED <map size> or PREVIEW and removes an older run's pictures; shots.json takes cameras of your own, on sheet_close.png; the lights are at full strength, a side hidden by another part is skipped, the model file carries where it was welded so those places are shot, and a picture takes 24 samples, about 10 s for 45, with no difference seen side by side (gen3d#4)",
+   "predicted": "pictures sent to Kay without a stamp: 2 sheets -> 0 on the next generator; 'is this baked?' 1 -> 0",
+   "check": "studio.sh <raw glb> <dir> exits 1; open every picture sent in the next work's transcript and look for the stamp",
+   "date": "2026-12-22",
+   "observed": [],
+   "verdict": "pending"
+  },
+  {
+   "id": "g3d-03",
+   "problem": "session 0ebb2129 (transcript in ~/.claude/projects/C--Users-kayka-projects-harness3d), lines 14453, 13253: parts of one frame left separate, three quarters of each weld bead buried; textures too coarse for the scratches",
+   "rootCause": "tool: the sweep printed what was not merged and passed; the bake said its density but not that it was too low",
+   "fix": "tests/sweep.rs fails when not_merged is not empty; bake.py reports too_coarse, the materials under 4 texels a millimetre (gen3d#4)",
+   "predicted": "separate parts or coarse textures that Kay finds first: 2 -> 0 on the next generator",
+   "check": "cargo test --test sweep; with every join made to fail, 20 of 20 levers are refused",
+   "date": "2026-12-22",
+   "observed": [],
+   "verdict": "pending"
+  }
+ ]
+}

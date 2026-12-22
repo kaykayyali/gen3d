@@ -24,10 +24,11 @@ fn main() {
             if let Err(e) = read { no(2, vec![format!("cannot read {file}: {e}")]) }
             let hint = |e| vec![format!("the spec is not valid: {e}; see gen3d params {g}")];
             let made = if g == "scene" { serde_json::from_str(&t).map_err(hint).and_then(|s| scene::make(&s)) } else { serde_json::from_str(&t).map_err(hint).and_then(|v| scene::call(g, &v)).and_then(|m| {
-                let (parts, left) = if gen_script::moves(g) { (m.parts, vec![]) } else { shape::csg::merge(m.parts) };
+                let (parts, left, seams) = if gen_script::moves(g) { (m.parts, vec![], vec![]) } else { shape::csg::merge(m.parts) };
                 let faults: Vec<String> = parts.iter().flat_map(|p| p.faults()).map(|x| format!("generator fault, please report: {x}")).collect();
                 if !faults.is_empty() { return Err(faults); }
                 let mut report = m.report;
+                report["joins"] = json!([scene::joins(&report), seams].concat());
                 report["parts"] = json!(parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
                 report["triangles"] = json!(parts.iter().map(|p| p.t.len()).sum::<usize>());
                 report["not_merged"] = json!(left);
@@ -35,7 +36,7 @@ fn main() {
             }) };
             let mut m = made.unwrap_or_else(|e| no(1, e));
             for o in out.split(',') {
-                let b = if o.ends_with(".glb") { shape::glb(&m.parts, &m.ports) } else if o.ends_with(".stl") { shape::stl(&m.parts) } else { no(2, vec![format!("{o}: only .glb and .stl")]) };
+                let b = if o.ends_with(".glb") { shape::glb(&m.parts, &m.ports, &scene::joins(&m.report)) } else if o.ends_with(".stl") { shape::stl(&m.parts) } else { no(2, vec![format!("{o}: only .glb and .stl")]) };
                 if let Err(e) = std::fs::write(o, b) { no(2, vec![format!("cannot write {o}: {e}")]) }
             }
             m.report["files"] = json!(out.split(',').collect::<Vec<_>>());

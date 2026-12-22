@@ -19,6 +19,8 @@ docs/runbooks/) is always allowed (agent-base ADR-0052). Declare everything else
 | `examples/` | scenes |
 | `review/` | bake and review pictures |
 | `docs/slots.md` | design of slots, joins, runs and struts |
+| `docs/briefs/` | what each new generator is for, answered with Kay before it is built (#4) |
+| `docs/retro.json` | retro fixes, each with its prediction and check |
 
 ```docs-layout
 allow:
@@ -29,6 +31,8 @@ allow:
   - examples/**
   - review/**
   - docs/slots.md
+  - docs/briefs/**
+  - docs/retro.json
 exempt-frontmatter:
 legacy-below: 0
 ```

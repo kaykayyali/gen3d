@@ -283,7 +283,7 @@ mod tests {
         }
         assert!(bent < 0.02 * all, "{:.1}% of the frame has a sheared texture", 100.0 * bent / all);
         // merged with its weld beads: neighbours meet in the layout or are a seam apart, never a hair (that cut the tubes in strips)
-        let (whole, left) = shape::csg::merge(m.parts.clone());
+        let (whole, left, _) = shape::csg::merge(m.parts.clone());
         assert!(left.is_empty() && whole.len() == 1, "{} parts, {left:?} left", whole.len());
         let p = &whole[0];
         let mut edge: HashMap<(u32, u32), [[f64; 2]; 2]> = HashMap::new();

@@ -20,5 +20,6 @@ Base rules: agent-base `AGENTS.md` (installed on every host). This file says whe
   observations with `project:gen3d`, `by:<you>`, `status:unverified` (Hermes specialists hand them to HaBB).
 - **Deploy / run**: `cargo build --release`; `cargo test --workspace`. `crates/gen3d/tests/sweep.rs` puts random ordinary specs through every
   generator and fails on any mesh fault; run one with `cargo test --test sweep -- lever`. A push to `main` deploys nothing.
+- **A new generator** starts with its brief, before any code: `docs/briefs/README.md` has the questions you answer and put to Kay.
 - **Don't**: never loosen `Part::faults` or the sweep to let a generator pass; fix the mesh. A new generator gets a line in the sweep and is
   looked at (`docs/standing-rules.md`) before it is called done.
