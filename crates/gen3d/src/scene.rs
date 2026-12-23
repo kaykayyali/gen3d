@@ -138,7 +138,7 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
     for (n, m) in &s.materials {
         let c = |x: &Option<String>| x.as_deref().map(hex).transpose();
         match (c(&m.color), c(&m.glow)) {
-            (Ok(a), Ok(g)) => { mats.insert(n, Material { name: Box::leak(format!("M_{n}").into_boxed_str()), color: a.unwrap_or([0.02; 3]), metallic: m.metallic, roughness: m.roughness.unwrap_or(0.4), emissive: g.unwrap_or([0.0; 3]), strength: if g.is_some() { m.strength.unwrap_or(5.0) } else { 0.0 } }); }
+            (Ok(a), Ok(g)) => { mats.insert(n, Material { name: Box::leak(format!("M_{n}").into_boxed_str()), color: a.unwrap_or([0.02; 3]), metallic: m.metallic, roughness: m.roughness.unwrap_or(0.4), emissive: g.unwrap_or([0.0; 3]), strength: if g.is_some() { m.strength.unwrap_or(5.0) } else { 0.0 }, of: "" }); }
             (a, g) => bad.extend([a.err(), g.err()].into_iter().flatten().map(|e| format!("material {n}: {e}"))),
         }
     }

@@ -10,7 +10,7 @@ fn make(s) {
     let a = pr::ask(s);
     let m = model();
     let ph = 60.0;
-    m.add(slab("plinth", mat("M_Bay_Plinth", [0.3, 0.3, 0.32], 0.0, 0.8), a.w, a.d, ph, 10.0, 4.0));
+    m.add(slab("plinth", mat("M_Bay_Plinth", [0.3, 0.3, 0.32], 0.0, 0.8, "concrete"), a.w, a.d, ph, 10.0, 4.0));
     let k = 0;
     for side in [["left", -1.0], ["right", 1.0]] {
         k += 1;

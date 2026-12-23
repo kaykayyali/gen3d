@@ -6,13 +6,13 @@ fn help() {
     #{
         makes: "PROTOTYPE: a pipe manifold: a header on posts, a flanged inlet, a blind flange, and branches on a pitch that clears the flanges, each with a gate valve and a long-radius elbow to a flanged outlet (EN 1092-1 PN16)",
         units: "mm; the header lies along x, the floor is z = 0, outlets face +y, handwheels -y",
-        fields: #{ branches: "how many, 1 to 8 (needed)", branch_dn: "DN of the branches, 50 to 150; default 100", header_dn: "DN of the header; default one size above the branches", valve: "true or false; default true", height: "header centre above the floor; default 600" },
+        fields: #{ branches: "how many, 1 to 8 (needed)", branch_dn: "DN of the branches, 50 to 150; default 100", header_dn: "DN of the header; default one size above the branches", valve: "true or false; default true", valve_style: "gate (default), ball or butterfly: the valve generator makes it", height: "header centre above the floor; default 600" },
         places: #{},
         example: #{ branches: 3, branch_dn: 100 }
     }
 }
 fn make(s) {
-    lib::only(s, ["branches", "branch_dn", "header_dn", "valve", "height"]);
+    lib::only(s, ["branches", "branch_dn", "header_dn", "valve", "valve_style", "height"]);
     let n = lib::within("branches", lib::need(s, "branches"), 1.0, 8.0).to_int();
     let bdn = lib::or(s, "branch_dn", 100.0); let ds = c::dns();
     if !ds.contains(bdn) || bdn < 50.0 || bdn > 150.0 { throw `branch_dn ${bdn} must be one of 50, 80, 100, 150`; }
@@ -20,12 +20,18 @@ fn make(s) {
     if hdn < bdn { throw `the header DN${hdn} is smaller than its branches DN${bdn}: make it DN${bdn} or more`; }
     let valve = lib::or(s, "valve", true); let hc = lib::or(s, "height", 600.0);
     let fb = c::flange(bdn); let fh = c::flange(hdn); let rb = fb.od / 2.0; let rh = fh.od / 2.0;
-    let wheel = 2.3 * bdn;
+    // one valve from the valve generator, stood in the riser: flow up, stem and handwheel to the front (-y); every branch gets a copy
+    let v = (); let wheel = 0.0; let vff = 0.0;
+    if valve {
+        v = gen("valve", #{ dn: bdn, style: lib::or(s, "valve_style", "gate"), colors: #{ body: [0.16, 0.33, 0.55], accent: [0.65, 0.08, 0.06], hardware: [0.72, 0.73, 0.75] } })
+            .turned([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], -90.0).turned([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 90.0);
+        let vb = v.bounds(); wheel = vb[1][0] - vb[0][0]; vff = vb[1][2] - vb[0][2] + fb.g;      // its flange faces stand a gasket apart from the mating planes
+    }
     let pitch = lib::hi(fb.D + 100.0, if valve { wheel + 50.0 } else { 0.0 });     // flange to flange 100 clear for the spanner; handwheels 50 apart
     let x0 = -(n - 1).to_float() * pitch / 2.0 - fb.D / 2.0 - 180.0; let x1 = -x0;
-    let steel = mat("M_Pipe", [0.16, 0.33, 0.55], 0.3, 0.5); let bolt = mat("M_Bolt", [0.72, 0.73, 0.75], 1.0, 0.35);
-    let rubber = mat("M_Gasket", [0.05, 0.05, 0.05], 0.0, 0.8); let red = mat("M_Handwheel", [0.65, 0.08, 0.06], 0.2, 0.5);
-    let grey = mat("M_Support", [0.45, 0.46, 0.48], 0.6, 0.6);
+    let steel = mat("M_Pipe", [0.16, 0.33, 0.55], 0.3, 0.5, "enamel"); let bolt = mat("M_Bolt", [0.72, 0.73, 0.75], 1.0, 0.35, "galvanized");
+    let rubber = mat("M_Gasket", [0.05, 0.05, 0.05], 0.0, 0.8, "rubber");
+    let grey = mat("M_Support", [0.45, 0.46, 0.48], 0.6, 0.6, "galvanized");
     let m = model(); let X = [1.0, 0.0, 0.0]; let Y = [0.0, 1.0, 0.0]; let Z = [0.0, 0.0, 1.0];
     let fl = c::flange_len(fh);
     m.add(rod("header", steel, [x0 + fl - 1.0, 0.0, hc], [x1 - fl + 1.0, 0.0, hc], rh));
@@ -44,20 +50,15 @@ fn make(s) {
         for q in 0..28 { let a = 2.0 * PI() * q.to_float() / 28.0; let y = (rb + 2.0) * a.sin(); sad.push([x + (rb + 2.0) * a.cos(), y, hc + (rh * rh - y * y).sqrt() + 1.0]); }
         m.add(loop_tube(`${t}_saddle_weld`, steel, sad, 5.0));
         m.add(c::weld(`${t}_weld0`, steel, [x, 0.0, za - flb], Z, rb));
-        m.add(c::flange_joint(`${t}_j1`, [x, 0.0, za], Z, fb, steel, bolt, rubber, false));
         let zt = za;
         if valve {
-            let ff = fb.ff; zt = za + ff; let od = fb.od; let mid = [x, 0.0, za + ff / 2.0];
-            m.add(lathe(`${t}_valve_body`, steel, [x, 0.0, za], Z, [[0.0, 0.2 * ff], [0.55 * od, 0.2 * ff], [0.8 * od, 0.36 * ff], [0.8 * od, 0.64 * ff], [0.55 * od, 0.8 * ff], [0.0, 0.8 * ff]]));
-            let b = [0.0, -1.0, 0.0];
-            m.add(lathe(`${t}_bonnet`, steel, mid, b, [[0.0, 0.0], [0.5 * od, 0.0], [0.5 * od, 0.95 * od], [0.72 * od, 0.95 * od], [0.72 * od, 0.95 * od + 16.0], [0.34 * od, 0.95 * od + 16.0], [0.2 * od, 1.5 * od], [0.0, 1.5 * od]]));
-            m.add(rod(`${t}_stem`, bolt, c::at(mid, b, 1.45 * od), c::at(mid, b, 2.3 * od + 14.0), 0.09 * od));
-            let wc = c::at(mid, b, 2.3 * od); let ring = [];
-            for q in 0..32 { let a = 2.0 * PI() * q.to_float() / 32.0; ring.push([wc[0] + wheel / 2.0 * a.cos(), wc[1], wc[2] + wheel / 2.0 * a.sin()]); }
-            m.add(loop_tube(`${t}_wheel`, red, ring, 9.0));
-            m.add(lathe(`${t}_wheel_hub`, red, c::at(wc, b, -12.0), b, [[0.0, 0.0], [0.2 * od, 0.0], [0.2 * od, 24.0], [0.0, 24.0]]));
-            for q in 0..4 { let a = PI() / 2.0 * q.to_float() + PI() / 4.0; m.add(rod(`${t}_spoke${q}`, red, wc, [wc[0] + (wheel / 2.0 - 2.0) * a.cos(), wc[1], wc[2] + (wheel / 2.0 - 2.0) * a.sin()], 6.0)); }
-            m.add(c::flange_joint(`${t}_j2`, [x, 0.0, zt], Z, fb, steel, bolt, rubber, false));
+            // the valve brings its own two flange halves: each joint adds the pipe's half, the gasket and the bolts
+            zt = za + vff;
+            m.add(c::flange_mate(`${t}_j1`, [x, 0.0, za], [0.0, 0.0, -1.0], fb, steel, bolt, rubber, false));
+            m.place(`${t}_valve`, v.moved([x, 0.0, za + vff / 2.0]));
+            m.add(c::flange_mate(`${t}_j2`, [x, 0.0, zt], Z, fb, steel, bolt, rubber, false));
+        } else {
+            m.add(c::flange_joint(`${t}_j1`, [x, 0.0, za], Z, fb, steel, bolt, rubber, false));
         }
         let zc = zt + flb + 20.0 + fb.R; let ye = fb.R + 20.0 + flb;
         let el = c::elbows([[x, 0.0, zt + flb - 1.0], [x, 0.0, zc], [x, ye - flb + 1.0, zc]], fb.R);

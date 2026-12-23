@@ -21,7 +21,7 @@ impl Dice {
 // ---------------------------------------------------------------- what fits a box
 
 #[derive(Clone, Debug)]
-struct Decl { name: String, kind: String, min: V3, max: V3, clear: f64, styles: Vec<String>, ports: Vec<String>, /** moving parts may reach into the clear space in front */ swings: bool, kit: bool }
+struct Decl { name: String, kind: String, min: V3, max: V3, clear: f64, styles: Vec<String>, ports: Vec<String>, /** moving parts may reach into the clear space in front */ swings: bool, /** how far a face trim may lap onto the wall round the box: left, right and top */ trim: f64, kit: bool }
 
 /// Every generator that says what box it fits. Scripts say it in their help; the Rust panels of `library` are listed here.
 fn catalog() -> Vec<Decl> {
@@ -30,10 +30,10 @@ fn catalog() -> Vec<Decl> {
     let mut all: Vec<Decl> = gen_script::names().into_iter().filter_map(|n| {
         let h = gen_script::help(&n);
         let f = h.get("fits")?;
-        Some(Decl { kind: f["kind"].as_str()?.into(), min: v3(&f["min"])?, max: v3(&f["max"])?, clear: f["clear"].as_f64().unwrap_or(0.0), styles: strs(&f["styles"]), ports: strs(&f["ports"]), swings: f["swings"].as_bool().unwrap_or(false), kit: false, name: n })
+        Some(Decl { kind: f["kind"].as_str()?.into(), min: v3(&f["min"])?, max: v3(&f["max"])?, clear: f["clear"].as_f64().unwrap_or(0.0), styles: strs(&f["styles"]), ports: strs(&f["ports"]), swings: f["swings"].as_bool().unwrap_or(false), trim: f["trim"].as_f64().unwrap_or(0.0).clamp(0.0, 60.0), kit: false, name: n })
     }).collect();
     for n in ["controls", "gauges", "display", "sockets", "hatch"] {
-        all.push(Decl { name: n.into(), kind: "panel".into(), min: [250.0, 30.0, 250.0], max: [1600.0, 400.0, 1600.0], clear: 600.0, styles: vec![], ports: vec![], swings: false, kit: true });
+        all.push(Decl { name: n.into(), kind: "panel".into(), min: [250.0, 30.0, 250.0], max: [1600.0, 400.0, 1600.0], clear: 600.0, styles: vec![], ports: vec![], swings: false, trim: 0.0, kit: true });
     }
     all.sort_by(|a, b| a.name.cmp(&b.name));
     all
@@ -67,12 +67,12 @@ pub fn fit(ask: &Value) -> Result<Made, Vec<String>> {
     for k in 0..can.len() {
         let d = can[(first + k) % can.len()];
         let inner = [bx[0].min(d.max[0]), bx[1].min(d.max[1]), bx[2].min(d.max[2])];
-        let made = if d.kit { kit_panel(&d.name, inner, seed) } else { crate::scene::call(&d.name, &json!({"box": inner, "style": style, "seed": seed})) };
+        let made = if d.kit { kit_panel(&d.name, inner, seed) } else { { let mut spec = json!({"box": inner, "style": style, "seed": seed}); for (k, v) in ask["with"].as_object().into_iter().flatten() { spec[k] = v.clone(); } crate::scene::call(&d.name, &spec) } };
         let mut m = match made { Ok(m) => m, Err(e) => { why.extend(e.into_iter().map(|x| format!("{}: {x}", d.name))); continue; } };
         // the parent knows nothing of the child, so it measures it: nothing may leave the box (but what swings, to the front)
         let (lo, hi) = bounds(&m.parts);
         let front = if d.swings { d.clear } else { 0.0 };
-        let out = [-inner[0] / 2.0 - lo[0], hi[0] - inner[0] / 2.0, -inner[1] / 2.0 - front - lo[1], hi[1] - inner[1] / 2.0, -lo[2], hi[2] - inner[2]];
+        let out = [-inner[0] / 2.0 - d.trim - lo[0], hi[0] - inner[0] / 2.0 - d.trim, -inner[1] / 2.0 - front - lo[1], hi[1] - inner[1] / 2.0, -lo[2], hi[2] - inner[2] - d.trim];
         if let Some(i) = (0..6).find(|&i| out[i] > 1.0) { why.push(format!("{}: generator fault, please report: it leaves its box by {:.0} mm to the {}", d.name, out[i], ["left", "right", "front", "back", "bottom", "top"][i])); continue; }
         m.apply(&Xf::shift([0.0, (bx[1] - inner[1]) / 2.0, 0.0]));
         m.report["gen"] = json!(d.name);
@@ -94,11 +94,11 @@ fn kit_panel(name: &str, b: V3, seed: u64) -> Result<Made, Vec<String>> {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Ask { /** inside width (x), depth (y) and height, mm */ pub room: V3, pub topic: String, #[serde(default = "one")] pub seed: u64 }
+pub struct Ask { /** inside width (x), depth (y) and height, mm */ pub room: V3, pub topic: String, #[serde(default = "one")] pub seed: u64, /** the state it is in: a name in conditions.yaml, or the wear itself */ #[serde(default)] pub condition: Value }
 fn one() -> u64 { 1 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Block { pub room: V3, pub topic: String, pub seed: u64, pub style: String, /** wall thickness */ pub wall: f64, pub boxes: Vec<Slot>, #[serde(default)] pub notes: Vec<String> }
+pub struct Block { pub room: V3, pub topic: String, pub seed: u64, pub style: String, /** wall thickness */ pub wall: f64, pub boxes: Vec<Slot>, #[serde(default)] pub condition: Value, #[serde(default)] pub notes: Vec<String> }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Slot {
     pub id: String, pub kind: String,
@@ -117,7 +117,14 @@ pub struct Slot {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub gen: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize)]
-struct Entry { kind: String, #[serde(default = "onef")] weight: f64, w: [f64; 2], d: [f64; 2], h: [f64; 2], #[serde(default)] z: [f64; 2], #[serde(default)] clear: f64 }
+struct Entry { kind: String, #[serde(default = "onef")] weight: f64, w: [f64; 2], d: [f64; 2], h: [f64; 2], #[serde(default)] z: [f64; 2], #[serde(default)] clear: f64,
+    /// one generator by name, and how many of them a room has at least and at most
+    #[serde(default)] gen: Option<String>, #[serde(default)] min: usize, #[serde(default = "many")] max: usize,
+    /// things of one zone stand together: `plant` gets the longest wall without a door and the wall next to it, the rest gets the others
+    #[serde(default)] zone: String,
+    /// `door`: next to a door, as a fire extinguisher is
+    #[serde(default)] by: String }
+fn many() -> usize { 99 }
 fn onef() -> f64 { 1.0 }
 #[derive(Clone, Debug, Deserialize)]
 struct Topic { style: String, doors: [usize; 2], wall: Vec<Entry>, #[serde(default)] island: Vec<Entry>, #[serde(default)] islands: [usize; 2], /** share of wall length that is tried */ #[serde(default = "onef")] fill: f64 }
@@ -133,12 +140,12 @@ impl Slot {
         let (a, b) = (x.p([-self.size[0] / 2.0, y0, 0.0]), x.p([self.size[0] / 2.0, y1, 0.0]));
         [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
     }
-    fn foot(&self) -> Rect { self.rect_of(-self.size[1] / 2.0, self.size[1] / 2.0) }
+    pub fn foot(&self) -> Rect { self.rect_of(-self.size[1] / 2.0, self.size[1] / 2.0) }
     fn space(&self) -> Rect { self.rect_of(-self.size[1] / 2.0 - self.clear, -self.size[1] / 2.0) }
     /// where someone stands to use it
     fn stand(&self) -> V3 { add(self.at, mul(self.front(), self.size[1] / 2.0 + 450.0)) }
 }
-const WALLS: [(&str, f64); 4] = [("n", 0.0), ("e", -90.0), ("s", 180.0), ("w", 90.0)];
+pub const WALLS: [(&str, f64); 4] = [("n", 0.0), ("e", -90.0), ("s", 180.0), ("w", 90.0)];
 const AISLE: f64 = 900.0;
 
 fn topics() -> Result<serde_json::Map<String, Value>, Vec<String>> {
@@ -152,7 +159,7 @@ pub fn block(a: &Ask) -> Result<Block, Vec<String>> {
     if w < 2500.0 || d < 2500.0 || !(2200.0..=8000.0).contains(&h) || w > 40000.0 || d > 40000.0 { return Err(vec!["room is [width, depth, height] in mm: 2500 to 40000 wide and deep, 2200 to 8000 high".into()]); }
     let wall = 150.0;
     let mut dice = Dice::of(a.seed, 1);
-    let mut out = Block { room: a.room, topic: a.topic.clone(), seed: a.seed, style: t.style.clone(), wall, boxes: vec![], notes: vec![] };
+    let mut out = Block { room: a.room, topic: a.topic.clone(), seed: a.seed, style: t.style.clone(), wall, condition: a.condition.clone(), boxes: vec![], notes: vec![] };
     let len = |i: usize| if i % 2 == 0 { w } else { d };
     // a slot with its back on wall i, its middle u along the wall (seen from inside, left to right is -u to +u in its own frame)
     let on_wall = |i: usize, u: f64, size: V3, z: f64, sink: f64| -> (V3, f64) {
@@ -175,29 +182,59 @@ pub fn block(a: &Ask) -> Result<Block, Vec<String>> {
         out.boxes.push(Slot { id: format!("door{}", k + 1), kind: "door".into(), wall: Some(WALLS[i].0.into()), at, turn, size, clear: 1200.0, seed: Dice::of(a.seed, 100 + k as u64).0 % 100000, gen: None });
     }
     let free = |boxes: &[Slot], s: &Slot| -> bool { boxes.iter().all(|o| !hits(&grown(&s.foot(), 50.0), &o.foot()) && !hits(&s.foot(), &o.space()) && !hits(&s.space(), &o.foot())) };
-    let total: f64 = t.wall.iter().map(|e| e.weight).sum();
     let mut count = std::collections::HashMap::<String, usize>::new();
     let mut name = |kind: &str| { let c = count.entry(kind.to_string()).or_insert(0); *c += 1; format!("{kind}{c}") };
-    for i in 0..4 {
+    let mut had = vec![0usize; t.wall.len()];
+    // what belongs next to a door goes there before the walls fill up
+    for (n, e) in t.wall.iter().enumerate().filter(|(_, e)| e.by == "door") {
+        for (k, &i) in door_walls.iter().enumerate() {
+            if had[n] >= e.max { break; }
+            let door = out.boxes[k].clone();
+            let du = dot(door.at, Xf::turn([0.0, 0.0, WALLS[i].1]).dir([1.0, 0.0, 0.0]));
+            let size = [dice.size(e.w), dice.size(e.d), dice.size(e.h)];
+            let (z, first) = (dice.size(e.z), if dice.next() < 0.5 { -1.0 } else { 1.0 });
+            for side in [first, -first] {
+                let u = du + side * (door.size[0] / 2.0 + 200.0 + size[0] / 2.0);
+                if u.abs() + size[0] / 2.0 > len(i) / 2.0 - 50.0 { continue; }
+                let (at, turn) = on_wall(i, u, size, z, 0.0);
+                let s = Slot { id: String::new(), kind: e.kind.clone(), wall: Some(WALLS[i].0.into()), at, turn, size, clear: e.clear, seed: Dice::of(a.seed, 900 + k as u64).0 % 100000, gen: e.gen.clone() };
+                if free(&out.boxes, &s) { had[n] += 1; out.boxes.push(Slot { id: name(&e.kind), ..s }); break; }
+            }
+        }
+    }
+    // the plant takes the longest wall without a door and one next to it; its machines stay close enough to pipe up
+    let score = |i: usize| len(i) - if door_walls.contains(&i) { 2500.0 } else { 0.0 };
+    let best = (0..4).max_by(|&p, &q| score(p).total_cmp(&score(q)).then(q.cmp(&p))).unwrap();
+    let next = if score((best + 1) % 4) >= score((best + 3) % 4) { (best + 1) % 4 } else { (best + 3) % 4 };
+    let zoned = t.wall.iter().any(|e| e.zone == "plant");
+    for i in [best, next, (best + 2) % 4, (2 * best + 4 - next) % 4] {
         let l = len(i);
+        let here = |e: &Entry| e.by.is_empty() && (!zoned || (e.zone == "plant") == (i == best || i == next) || (i == next && e.zone.is_empty()));
         let mut u = -l / 2.0 + dice.between(100.0, 600.0);
         let mut tries = 0;
         while u < l / 2.0 - 300.0 && tries < 60 {
             tries += 1;
             u = (u / 50.0).round() * 50.0;                 // places an agent can read and retype
             if dice.next() > t.fill { u += dice.between(600.0, 1500.0); continue; }
-            let mut pick = dice.next() * total;
-            let e = t.wall.iter().find(|e| { pick -= e.weight; pick <= 0.0 }).unwrap_or(&t.wall[0]);
+            // what the room must have comes first, then by weight what it may have more of
+            let short: Vec<usize> = (0..t.wall.len()).filter(|&n| here(&t.wall[n]) && had[n] < t.wall[n].min).collect();
+            let open: Vec<usize> = if short.is_empty() { (0..t.wall.len()).filter(|&n| here(&t.wall[n]) && had[n] < t.wall[n].max).collect() } else { short };
+            if open.is_empty() { break; }
+            let mut pick = dice.next() * open.iter().map(|&n| t.wall[n].weight).sum::<f64>();
+            let n = open.iter().copied().find(|&n| { pick -= t.wall[n].weight; pick <= 0.0 }).unwrap_or(open[0]);
+            let e = &t.wall[n];
             let mut size = [dice.size(e.w), dice.size(e.d), dice.size(e.h).min(h - 100.0)];
-            if u + size[0] > l / 2.0 - 50.0 { size[0] = ((l / 2.0 - 50.0 - u) / 50.0).floor() * 50.0; if size[0] < e.w[0] { break; } }
+            if u + size[0] > l / 2.0 - 50.0 { size[0] = ((l / 2.0 - 50.0 - u) / 50.0).floor() * 50.0; if size[0] < e.w[0] { u += 200.0; continue; } }
             let z = if e.z[1] > 0.0 { dice.size(e.z).min(h - size[2] - 100.0) } else { 0.0 };
             let (at, turn) = on_wall(i, u + size[0] / 2.0, size, z, 0.0);
-            let s = Slot { id: String::new(), kind: e.kind.clone(), wall: Some(WALLS[i].0.into()), at, turn, size, clear: e.clear, seed: Dice::of(a.seed, 1000 + 100 * i as u64 + tries).0 % 100000, gen: None };
+            let s = Slot { id: String::new(), kind: e.kind.clone(), wall: Some(WALLS[i].0.into()), at, turn, size, clear: e.clear, seed: Dice::of(a.seed, 1000 + 100 * i as u64 + tries).0 % 100000, gen: e.gen.clone() };
             if !free(&out.boxes, &s) { u += 200.0; continue; }
-            u += size[0] + dice.between(100.0, 700.0);
+            u += size[0] + dice.between(100.0, if e.zone == "plant" { 400.0 } else { 700.0 });
+            had[n] += 1;
             out.boxes.push(Slot { id: name(&e.kind), ..s });
         }
     }
+    for (e, n) in t.wall.iter().zip(&had) { if *n < e.min { out.notes.push(format!("room for {n} of the {} {} it should have: a longer wall or fewer doors would help", e.min, e.gen.as_ref().unwrap_or(&e.kind))); } }
     // islands: free standing, an aisle all round
     if !t.island.is_empty() {
         let want = t.islands[0] + dice.pick(t.islands[1].max(t.islands[0]) - t.islands[0] + 1);
@@ -208,7 +245,7 @@ pub fn block(a: &Ask) -> Result<Block, Vec<String>> {
             let size = [dice.size(e.w), dice.size(e.d), dice.size(e.h).min(h - 100.0)];
             let turn = [0.0, 90.0, 180.0, -90.0][dice.pick(4)];
             let at = [dice.size([-w / 2.0, w / 2.0]), dice.size([-d / 2.0, d / 2.0]), 0.0];
-            let s = Slot { id: String::new(), kind: e.kind.clone(), wall: None, at, turn, size, clear: AISLE, seed: Dice::of(a.seed, 5000 + tries).0 % 100000, gen: None };
+            let s = Slot { id: String::new(), kind: e.kind.clone(), wall: None, at, turn, size, clear: AISLE, seed: Dice::of(a.seed, 5000 + tries).0 % 100000, gen: e.gen.clone() };
             let r = grown(&s.foot(), AISLE);
             if r[0] < -w / 2.0 || r[1] < -d / 2.0 || r[2] > w / 2.0 || r[3] > d / 2.0 || out.boxes.iter().any(|o| hits(&r, &o.foot()) || hits(&s.foot(), &o.space())) { continue; }
             got += 1;
@@ -253,14 +290,12 @@ fn walk(b: &Block) -> (impl Fn(V3) -> bool, f64) {
 
 // ---------------------------------------------------------------- fill
 
-fn cuboid(name: &str, m: Material, lo: V3, hi: V3) -> Part {
+pub fn cuboid(name: &str, m: Material, lo: V3, hi: V3) -> Part {
     let mut p = Part::loft(name, m, &[(cut_rect(hi[0] - lo[0], hi[1] - lo[1], 2.0), 0.0), (cut_rect(hi[0] - lo[0], hi[1] - lo[1], 2.0), hi[2] - lo[2])]);
     let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, lo[2]];
     for v in &mut p.v { *v = add(*v, c); }
     p
 }
-const FLOOR: Material = Material::new("M_Room_Floor", [0.23, 0.24, 0.25], 0.0, 0.85);
-const WALL: Material = Material::new("M_Room_Wall", [0.62, 0.62, 0.58], 0.0, 0.9);
 const GRAY: Material = Material::new("M_Blockout", [0.5, 0.5, 0.52], 0.0, 0.8);
 const SPACE: Material = Material::new("M_Blockout_Clear", [0.75, 0.62, 0.2], 0.0, 0.9);
 fn tint(kind: &str) -> Material {
@@ -275,28 +310,11 @@ fn digest(parts: &[Part]) -> String {
 pub struct How { pub gray: bool, pub only: Option<String>, pub walls: Option<f64>, pub merge: bool }
 
 pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
+    if !b.condition.is_null() { shape::materials::condition(&b.condition)?; }
     if let Some(o) = &how.only { if !b.boxes.iter().any(|s| &s.id == o) { return Err(vec![format!("there is no box {o}; there are {}", b.boxes.iter().map(|s| s.id.clone()).collect::<Vec<_>>().join(", "))]); } }
-    let [w, d, h] = b.room;
-    let t = b.wall;
     let (mut parts, mut sites, mut ports, mut rows) = (vec![], vec![], vec![], vec![]);
     if how.only.is_none() {
-        parts.push(cuboid("room.floor", FLOOR, [-w / 2.0 - t, -d / 2.0 - t, -100.0], [w / 2.0 + t, d / 2.0 + t, 0.0]));
-        let top = how.walls.unwrap_or(h).min(h);
-        for (i, (wn, turn)) in WALLS.iter().enumerate() {
-            // in the wall's own frame: along u, from the inside face (half) outwards by t
-            let (l, half) = if i % 2 == 0 { (w + 2.0 * t, d / 2.0) } else { (d, w / 2.0) };
-            let x = Xf::turn([0.0, 0.0, *turn]);
-            let mut gaps: Vec<(f64, f64, f64)> = b.boxes.iter().filter(|s| s.kind == "door" && s.wall.as_deref() == Some(*wn)).map(|s| { let u = dot(s.at, x.dir([1.0, 0.0, 0.0])); (u - s.size[0] / 2.0, u + s.size[0] / 2.0, s.size[2]) }).collect();
-            gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut u = -l / 2.0;
-            let mut piece = |k: usize, u0: f64, u1: f64, z0: f64, z1: f64| { if u1 - u0 > 1.0 && z1 - z0 > 1.0 {
-                let mut p = cuboid(&format!("room.wall_{wn}{k}"), WALL, [u0, half, z0], [u1, half + t, z1]);
-                for v in &mut p.v { *v = x.p(*v); }
-                parts.push(p);
-            } };
-            for (k, g) in gaps.iter().enumerate() { piece(2 * k, u, g.0, 0.0, top); piece(2 * k + 1, g.0, g.1, g.2, top); u = g.1; }
-            piece(99, u, l / 2.0, 0.0, top);
-        }
+        parts.extend(crate::shell::make(b, how.walls));
     }
     for s in b.boxes.iter().filter(|s| how.only.as_ref().is_none_or(|o| o == &s.id)) {
         let t0 = Instant::now();
@@ -335,10 +353,17 @@ pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
 mod tests {
     use super::*;
     /// the prototype's scripts and topics are not in `scripts/` (no briefs): the tests name both folders
-    /// One value for every test here: they run side by side and share the variable, so a test that set its own folders lost them to the next one.
-    fn loop_dir() -> std::path::PathBuf { std::env::temp_dir().join("gen3d_compose_loop") }
-    fn proto() { let r = concat!(env!("CARGO_MANIFEST_DIR"), "/../.."); std::env::set_var("GEN3D_SCRIPTS", format!("{r}/crates/gen3d/tests/proto;{r}/scripts;{}", loop_dir().display())); gen_script::hooks(crate::scene::call, fit); }
-    fn ask(seed: u64) -> Ask { Ask { room: [7000.0, 5000.0, 2800.0], topic: "maintenance".into(), seed } }
+    /// (one setting for all of them, set once: they run at the same time)
+    fn proto() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let d = std::env::temp_dir().join("gen3d_compose_loop"); std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("ouroboros.rhai"), "fn help() { #{ makes: \"itself\" } }\nfn make(s) { let m = model(); m.place(\"again\", gen(\"ouroboros\", #{})); m }\n").unwrap();
+            let r = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+            std::env::set_var("GEN3D_SCRIPTS", format!("{r}/crates/gen3d/tests/proto;{r}/scripts;{}", d.display())); gen_script::hooks(crate::scene::call, fit);
+        });
+    }
+    fn ask(seed: u64) -> Ask { Ask { room: [7000.0, 5000.0, 2800.0], topic: "maintenance".into(), seed, condition: Value::Null } }
     #[test]
     fn a_seed_gives_the_same_room_again_and_another_seed_another() {
         proto();
@@ -366,7 +391,8 @@ mod tests {
             let bx = match kind { "machine" => [1400.0, 800.0, 1500.0], "cabinet" => [900.0, 500.0, 1900.0], "panel" => [800.0, 150.0, 600.0], _ => [1000.0, 150.0, 2100.0] };
             let m = fit(&json!({"kind": kind, "box": bx, "style": "industrial", "seed": seed})).unwrap_or_else(|e| panic!("{kind} {seed}: {e:?}"));
             let (lo, hi) = bounds(&m.parts);
-            assert!(lo[0] > -bx[0] / 2.0 - 1.0 && hi[0] < bx[0] / 2.0 + 1.0 && hi[1] < bx[1] / 2.0 + 1.0 && lo[2] > -1.0 && hi[2] < bx[2] + 1.0, "{kind} {seed}: {lo:?} {hi:?}");
+            let t = if kind == "door" { 60.0 } else { 0.0 };            // a door's face trim laps onto the wall
+            assert!(lo[0] > -bx[0] / 2.0 - t - 1.0 && hi[0] < bx[0] / 2.0 + t + 1.0 && hi[1] < bx[1] / 2.0 + 1.0 && lo[2] > -1.0 && hi[2] < bx[2] + t + 1.0, "{kind} {seed}: {lo:?} {hi:?}");
         } }
         let no = fit(&json!({"kind": "machine", "box": [500, 300, 600]})).err().unwrap();
         // every machine there is says what it needs: the three stand-ins of the tests, and whatever scripts/ has
@@ -381,21 +407,28 @@ mod tests {
         let rows = |b: &Block| -> Vec<(String, String)> { fill(b, &how).unwrap().report["boxes"].as_array().unwrap().iter().map(|r| (r["id"].as_str().unwrap().to_string(), r["digest"].as_str().unwrap().to_string())).collect() };
         let before = rows(&b);
         let mut c = b.clone();
-        let i = c.boxes.iter().position(|s| s.kind == "machine").unwrap();
+        let i = c.boxes.iter().position(|s| s.kind == "bench").unwrap();
         c.boxes[i].seed += 1; c.boxes[i].size[2] -= 100.0;
         let after = rows(&c);
         let changed: Vec<&String> = before.iter().zip(&after).filter(|(x, y)| x.1 != y.1).map(|(x, _)| &x.0).collect();
         assert_eq!(changed, vec![&c.boxes[i].id]);
-        let r = fill(&b, &how).unwrap().report;
-        assert!(r["boxes"].as_array().unwrap().iter().any(|x| x["kind"] == "locker" && x["gray"][0].as_str().unwrap().contains("no generator makes a locker")), "{r}");
+        c.boxes[i].kind = "throne".into(); c.boxes[i].gen = None;
+        let r = fill(&c, &how).unwrap().report;
+        assert!(r["boxes"].as_array().unwrap().iter().any(|x| x["kind"] == "throne" && x["gray"][0].as_str().unwrap().contains("no generator makes a throne")), "{r}");
+    }
+    #[test]
+    fn safety_lines_never_lie_on_each_other() {
+        proto();
+        for seed in 1..=40 {
+            let mut l = vec![]; crate::shell::lines(&block(&ask(seed)).unwrap(), &mut l);
+            let r: Vec<(V3, V3)> = l.iter().map(|p| bounds(std::slice::from_ref(p))).collect();
+            for i in 0..r.len() { for j in 0..i { assert!((0..2).any(|k| r[i].1[k] <= r[j].0[k] + 0.5 || r[j].1[k] <= r[i].0[k] + 0.5), "seed {seed}: {:?} {:?}", r[i], r[j]); } }
+        }
     }
     #[test]
     fn a_generator_that_calls_itself_is_stopped_with_the_reason() {
-        let d = loop_dir(); std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("ouroboros.rhai"), "fn help() { #{ makes: \"itself\" } }\nfn make(s) { let m = model(); m.place(\"again\", gen(\"ouroboros\", #{})); m }\n").unwrap();
         proto();
         let e = crate::scene::call("ouroboros", &json!({})).err().unwrap();
         assert!(e[0].contains("the limit is 5"), "{e:?}");
-        std::fs::remove_dir_all(&d).ok();
     }
 }
