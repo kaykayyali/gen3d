@@ -80,7 +80,8 @@ fn make(s) {
     let parts = [leaf];
     let swing = [];
 
-    // frame: four bars round the leaf, as deep as the leaf and a little more, one solid
+    // frame: four bars round the leaf, one solid. Flush with the leaf at the front, where the hinge barrels turn (standing
+    // proud there it cut into them), and a little deeper than the leaf at the back
     if fw > 0.0 {
         let d = 1.3 * t;
         let ow = w + 2.0 * (gap + fw);
@@ -91,7 +92,7 @@ fn make(s) {
             slab("frame", dark, fw, d, oh, 0.0, 0.15 * fw).moved([-(ow - fw) / 2.0, 0.0, 0.0]),
             slab("frame", dark, fw, d, oh, 0.0, 0.15 * fw).moved([(ow - fw) / 2.0, 0.0, 0.0])
         ];
-        parts.push(join(bars).named("frame"));
+        parts.push(join(bars).named("frame").moved([0.0, 0.15 * t, 0.0]));
     }
 
     // the hinge line runs in front of the leaf's front face, just outside the hinged edge
@@ -139,10 +140,12 @@ fn make(s) {
     // the pin runs inside the knuckles and is capped at both ends by a domed button (a bare pin end reads as unfinished)
     let e0 = start + play;
     let e1 = start + 0.8 * span - play;
-    parts.push(rod("hinge_pin", pin, vadd(o, vmul(axis, e0)), vadd(o, vmul(axis, e1)), 0.4 * r));
+    // with an even number of barrels the last one is the leaf's and turns under its cap: that cap sits on the pin, clear of it
+    let top = if k % 2 == 0 { 0.1 } else { -0.3 };
+    parts.push(rod("hinge_pin", pin, vadd(o, vmul(axis, e0)), vadd(o, vmul(axis, e1 + lib::hi(top + 0.1, 0.0))), 0.4 * r));
     let dome = [[0.0, 0.0], [r, 0.0], [r, 0.12 * r], [0.85 * r, 0.32 * r], [0.55 * r, 0.45 * r], [0.2 * r, 0.5 * r], [0.0, 0.51 * r]];
     // sunk a little into the end knuckles, so that the merge makes them one solid
-    parts.push(lathe("hinge_cap_top", pin, vadd(o, vmul(axis, e1 - 0.3)), axis, dome));
+    parts.push(lathe("hinge_cap_top", pin, vadd(o, vmul(axis, e1 + top)), axis, dome));
     parts.push(lathe("hinge_cap_bottom", pin, vadd(o, vmul(axis, e0 + 0.3)), vmul(axis, -1.0), dome));
 
     // the handle sits on the front, near the free edge
@@ -188,6 +191,7 @@ fn make(s) {
     for p in moving { turned.push(p.turned(o, axis, deg)); }
     m.add(turned);
     for i in 1..parts.len() { m.add(parts[i]); }
+    m.turns(turned, o, axis, -deg, sign * 180.0 - deg);
     m.site("leaf_front", [0.0, -1.0, 0.0], [0.0, -t / 2.0, zc], [w - 2.0 * bevel, h - 2.0 * bevel]);
     m.site("leaf_back", [0.0, 1.0, 0.0], [0.0, t / 2.0, zc], [w - 2.0 * bevel, h - 2.0 * bevel]);
     m.swing("leaf", o, axis, deg);

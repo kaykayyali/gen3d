@@ -237,6 +237,36 @@ pub fn join(parts: &[Part]) -> Result<Part, String> {
     for p in &parts[1..] { m = m.union(&to_m(p)?); }
     back(&m, &parts[0])
 }
+/// How a group of parts moves against the rest: about a line, in degrees, or along a direction, in mm. `from` and `to` count
+/// from where the parts are now.
+#[derive(Clone, Debug)]
+pub struct Motion { pub parts: Vec<String>, pub turn: bool, pub o: V3, pub axis: V3, pub from: f64, pub to: f64 }
+/// Where a moving part cuts into one that stays: its name, the other's, how far along and how much, mm3. Parts may touch.
+/// Looked at every 5 degrees, or in 36 steps of a slide, and at both ends.
+pub fn strikes(parts: &[Part], m: &Motion) -> Result<Option<(String, String, f64, f64)>, String> {
+    const SLACK: f64 = 1.0;
+    if let Some(n) = m.parts.iter().find(|n| !parts.iter().any(|p| &p.name == *n)) { return Err(format!("{n} is said to move, but there is no such part")); }
+    let (go, stay): (Vec<&Part>, Vec<&Part>) = parts.iter().partition(|p| m.parts.contains(&p.name));
+    let fixed = stay.iter().map(|p| Ok((p.bounds(), to_m(p)?))).collect::<Result<Vec<_>, String>>()?;
+    let steps = if m.turn { ((m.to - m.from).abs() / 5.0).ceil().max(1.0) as usize } else { 36 };
+    for i in 0..=steps {
+        let k = m.from + (m.to - m.from) * i as f64 / steps as f64;
+        let x = if m.turn { Xf::about(m.o, m.axis, k) } else { Xf::shift(mul(unit(m.axis), k)) };
+        for p in &go {
+            let mut q = (*p).clone();
+            for v in &mut q.v { *v = x.p(*v); }
+            let (a, b) = q.bounds();
+            let mut solid = None;
+            for (s, ((c, d), f)) in stay.iter().zip(&fixed) {
+                if (0..3).any(|j| a[j] >= d[j] || b[j] <= c[j]) { continue; }
+                if solid.is_none() { solid = Some(to_m(&q)?); }
+                let vol = solid.as_ref().unwrap().intersection(f).volume();
+                if vol > SLACK { return Ok(Some((p.name.clone(), s.name.clone(), k, vol))); }
+            }
+        }
+    }
+    Ok(None)
+}
 /// The parts of one rigid thing with one skin each: parts of one material that run into each other become one solid, named
 /// as the biggest of them, and what was buried between them is gone (a weld bead was three quarters inside its tubes: triangles and
 /// texture nobody sees). Parts that only touch stay apart. A join that would leave a fault is not made; its part is named.

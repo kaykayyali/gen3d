@@ -92,7 +92,9 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     }
     let swing = Xf::shift(axis).after(&Xf::turn([-s.open, 0.0, 0.0])).after(&Xf::shift(mul(axis, -1.0)));
     for p in &mut lid { for v in &mut p.v { *v = swing.p(*v); } }
+    let go = csg::Motion { parts: lid.iter().map(|p| p.name.clone()).collect(), turn: true, o: axis, axis: [1.0, 0.0, 0.0], from: s.open, to: s.open - 130.0 };
     parts.extend(lid);
+    if let Some((a, b, at, vol)) = csg::strikes(&parts, &go).map_err(|e| vec![e])? { return Err(vec![format!("generator fault in case, please report: {a} cuts into {b} by {vol:.0} mm3, {:.0} degrees open", s.open - at)]); }
     // where other things go: the walls, the cut corners, the floor inside and the lid, with the hinge and the lock already taken
     let c2 = c.max(1.2 * t);
     let (top, l) = (b - gap, s.lid);
