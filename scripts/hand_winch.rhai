@@ -31,8 +31,8 @@ fn make(s) {
     let dl = w - 110.0; let x0 = -w / 2.0 + 20.0;
     m.add(lathe("drum", st, [x0, 0.0, zd], X, [[0.0, 0.0], [1.6 * rd, 0.0], [1.6 * rd, 12.0], [rd, 16.0], [rd, dl - 16.0], [1.6 * rd, dl - 12.0], [1.6 * rd, dl], [0.0, dl]], 24));
     let p = []; let per = 8; let rr = rd + 7.0; let span = n::lo(wraps.to_float() * 15.0, dl - 60.0);
-    for i in 0..(wraps * per + 1) { let a = 2.0 * PI() * i.to_float() / per.to_float(); p.push([x0 + 30.0 + span * i.to_float() / (wraps * per).to_float(), rr * a.cos(), zd + rr * a.sin()]); }
-    let e = p[p.len() - 1]; p.push([e[0], e[1] + 1.0, e[2] - 0.0]); p.push([e[0], rr, zd - 2.6 * rd]);
+    for i in 0..(wraps * per + 1) { let a = 2.0 * PI() * i.to_float() / per.to_float(); p.push([x0 + 30.0 + span * i.to_float() / (wraps * per).to_float(), rr * a.cos(), zd - rr * a.sin()]); }
+    let e = p[p.len() - 1]; p.push([e[0], rr, zd - 2.6 * rd]);
     m.add(tube("rope", n::galv(), p, 6.5, 5));
     // gear: spur wheel on the drum, pinion on the crank shaft, both with teeth as a toothed rim
     let xg = w / 2.0 - 60.0;

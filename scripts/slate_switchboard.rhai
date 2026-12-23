@@ -15,7 +15,7 @@ fn make(s) {
     let bx = n::opt(s, "box", [650.0, 120.0, 900.0]); let w = num(bx[0]); let d = num(bx[1]); let h = num(bx[2]); let nm_ = n::opt(s, "meters", 3.0).to_int(); let nsw = n::opt(s, "switches", 4.0).to_int(); let open = n::opt(s, "open", [2, 8]);
     let sl = n::slate(); let st = n::steel(); let bs = n::bright(); let br = n::brass(); let bo = n::bone();
     let yf = d / 2.0 - 83.0;                                    // the slate's front: 55 of stays, 28 of slate
-    m.add(n::crate("slate", sl, [0.0, yf + 14.0, h / 2.0], w - 50.0, 28.0, h - 50.0));
+    m.add(n::crate("slate", sl, [0.0, yf + 13.0, h / 2.0], w - 50.0, 26.0, h - 50.0));
     // the rails end inside the uprights and the uprights inside the rails, and the frame stands proud of the slate at the back too: no two faces lie in one plane
     for z in [16.0, h - 16.0] { m.add(n::sq(`frame_h${z}`, st, [-w / 2.0 + 8.0, yf + 13.0, z], [w / 2.0 - 8.0, yf + 13.0, z], 32.0)); }
     for x in [-w / 2.0 + 16.0, w / 2.0 - 16.0] { m.add(n::sq(`frame_v${x}`, st, [x, yf + 12.0, 6.0], [x, yf + 12.0, h - 6.0], 32.0)); }
@@ -35,7 +35,7 @@ fn make(s) {
     m.add(n::crate("main_base", st, [xl, yf - 10.0, zf + 10.0], 80.0, 20.0, 150.0));
     m.add(rod("main_lever", bs, [xl, yf - 20.0, zf - 30.0], [xl, yf - 76.0, zf + 60.0], 8.0, 6));
     m.add(n::orb("main_knob", bo, [xl, yf - 76.0, zf + 60.0], 18.0, 8));
-    m.add(c::bar("nameplate", br, [-0.02 * w, yf - 2.0, zf + 92.0], X, F, 150.0, 36.0, 4.0));
+    m.add(c::bar("nameplate", br, [-0.02 * w, yf - 2.0, zf + 84.0], X, F, 150.0, 36.0, 4.0));
     let k = 0;
     for q in n::opt(s, "top", [[0.0, d / 2.0 - 80.0]]) { k += 1; let px = num(q[0]); let py = num(q[1]);
         m.add(n::crate(`bus_box${k}`, st, [px, py, h + 20.0], 150.0, 60.0, 40.0));

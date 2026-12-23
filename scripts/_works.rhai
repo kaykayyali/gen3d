@@ -82,7 +82,7 @@ fn opt(s, k, d) { if s.contains(k) && s[k] != () { if type_of(s[k]) == "i64" { s
 fn fields(s, allowed) { let bad = []; for k in s.keys() { if !allowed.contains(k) && k != "style" && k != "seed" { bad.push(k); } } if bad.len() > 0 { throw `unknown field(s) ${bad}; the fields are ${allowed}`; } }
 // a flat belt round two pulleys in the plane y = y0: a at [x, z] radius ra, b at [x, z] radius rb
 fn belt(nm, a, ra, b, rb, y0, r) {
-    let pts = []; let dx = b[0] - a[0]; let dz = b[1] - a[1]; let base = dz.atan(dx) + (if dx < 0.0 { PI() } else { 0.0 });
+    let pts = []; let dx = b[0] - a[0]; let dz = b[1] - a[1]; let base = dz.atan(dx);
     for i in 0..9 { let t = base + PI() / 2.0 + PI() * i.to_float() / 8.0; pts.push([a[0] + (ra + r / 2.0) * t.cos(), y0, a[1] + (ra + r / 2.0) * t.sin()]); }
     for i in 0..7 { let t = base - PI() / 2.0 + PI() * i.to_float() / 6.0; pts.push([b[0] + (rb + r / 2.0) * t.cos(), y0, b[1] + (rb + r / 2.0) * t.sin()]); }
     loop_tube(nm, rubber(), pts, r, 4)

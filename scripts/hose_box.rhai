@@ -19,11 +19,11 @@ fn make(s) {
     for sg in [-1.0, 1.0] { m.add(n::crate(`door_stile${sg}`, m0, [sg * (w / 2.0 - 24.0), yf - 3.0, h / 2.0], 26.0, 6.0, h - 30.0)); m.add(n::crate(`door_rail${sg}`, m0, [0.0, yf - 3.0, h / 2.0 + sg * (h / 2.0 - 28.0)], w - 74.0, 6.0, 26.0)); }
     let rg = 0.26 * w; let zc = 0.62 * h;
     m.add(lathe("glass_ring", tr, [0.0, yf - 2.0, zc], F, [[rg - 4.0, 0.0], [rg + 12.0, 0.0], [rg + 12.0, 5.0], [rg + 6.0, 9.0], [rg - 4.0, 9.0]], 20));
-    m.add(lathe("glass", n::glass(), [0.0, yf - 2.0, zc], F, [[0.0, 0.0], [rg - 3.0, 0.0], [rg - 3.0, 4.0], [0.0, 4.0]], 20));
-    m.add(n::ring("glass_screw", n::bright(), [0.0, yf - 7.0, zc], F, rg + 5.0, 6, 9.0, 4.0));
+    m.add(lathe("glass", n::glass(), [0.0, yf - 2.0, zc], F, [[0.0, 2.0], [rg - 3.0, 2.0], [rg - 3.0, 6.0], [0.0, 6.0]], 20));
+    m.add(n::ring("glass_screw", n::bright(), [0.0, yf - 10.0, zc], F, rg + 1.0, 6, 8.0, 4.0));
     for q in [0.2, 0.8] { m.add(rod(`hinge${q}`, n::steel(), [-w / 2.0 + 4.0, yf - 4.0, h * q - 26.0], [-w / 2.0 + 4.0, yf - 4.0, h * q + 26.0], 6.0, 6)); }
     m.add(rod("handle_boss", tr, [w / 2.0 - 24.0, yf - 5.0, 0.42 * h], [w / 2.0 - 24.0, yf - 20.0, 0.42 * h], 9.0, 8)); m.add(n::crate("handle", tr, [w / 2.0 - 24.0, yf - 22.0, 0.42 * h - 22.0], 12.0, 6.0, 60.0));
     m.add(n::crate("plate", tr, [0.0, yf - 1.0, 0.24 * h], 0.5 * w, 3.0, 0.09 * h));
-    for sg in [-1.0, 1.0] { m.add(n::crate(`lug${sg}`, n::steel(), [sg * (w / 2.0 - 30.0), d / 2.0 - 3.0, h + 14.0], 40.0, 6.0, 34.0)); m.add(n::hex(`lug_bolt${sg}`, n::bright(), [sg * (w / 2.0 - 30.0), d / 2.0 - 6.0, h + 18.0], F, 17.0, 7.0)); }
+    for sg in [-1.0, 1.0] { m.add(n::crate(`lug${sg}`, n::steel(), [sg * (w / 2.0 - 30.0), d / 2.0 - 3.5, h + 14.0], 40.0, 6.0, 34.0)); m.add(n::hex(`lug_bolt${sg}`, n::bright(), [sg * (w / 2.0 - 30.0), d / 2.0 - 6.0, h + 18.0], F, 17.0, 7.0)); }
     m
 }

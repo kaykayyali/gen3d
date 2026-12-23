@@ -16,7 +16,7 @@ fn make(s) {
     let su = n::opt(s, "suction", [200.0, -45.0]); let de = n::opt(s, "delivery", [0.0, -245.0]); let dn = n::opt(s, "dn", 100.0);
     let sx = num(su[0]); let sy = num(su[1]); let dx = num(de[0]); let dy = num(de[1]); let e = if sx >= 0.0 { 1.0 } else { -1.0 };   // the motor stands on the other side
     let ox = n::oxblood(); let st = n::steel(); let ir = n::iron(); let br = n::brass(); let bs = n::bright(); let f = c::flange(dn); let rd = f.od / 2.0;
-    m.place("tray", gen("drip_tray", #{ size: [420.0, 380.0] }).moved([sx, sy - 20.0, 0.0]));
+    m.place("tray", gen("drip_tray", #{ size: [260.0, 380.0] }).moved([sx + e * 60.0, sy - 20.0, 0.0]));
     // suction: floor flange, pipe with one bolted joint, into the chest; a draw-off cock over the tray
     let zc0 = 520.0; let ch = 380.0;
     m.add(n::band("suction_floor_flange", ir, [sx, sy, 12.0], Z, 0.0, f.D / 2.0 + 10.0, 0.0, 22.0, 20));
