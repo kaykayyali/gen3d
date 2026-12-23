@@ -5,7 +5,7 @@ use crate::*;
 pub const TOUCH_MM: f64 = 0.6;
 
 /// Nearest point of a triangle to p.
-fn on_tri(p: V3, [a, b, c]: [V3; 3]) -> V3 {
+pub fn on_tri(p: V3, [a, b, c]: [V3; 3]) -> V3 {
     let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
     let (d1, d2) = (dot(ab, ap), dot(ac, ap));
     if d1 <= 0.0 && d2 <= 0.0 { return a; }
@@ -25,7 +25,7 @@ fn on_tri(p: V3, [a, b, c]: [V3; 3]) -> V3 {
     add(a, add(mul(ab, vb * k), mul(ac, vc * k)))
 }
 /// How far along o + t*d the triangle is hit.
-fn hit(o: V3, d: V3, [a, b, c]: [V3; 3]) -> Option<f64> {
+pub fn hit(o: V3, d: V3, [a, b, c]: [V3; 3]) -> Option<f64> {
     let (e1, e2) = (sub(b, a), sub(c, a));
     let h = cross(d, e2);
     let det = dot(e1, h);

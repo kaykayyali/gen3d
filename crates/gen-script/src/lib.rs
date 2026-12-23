@@ -12,23 +12,51 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// Where the scripts are: `GEN3D_SCRIPTS`, else `scripts` next to the program, else the source tree's.
-pub fn dir() -> PathBuf {
-    if let Ok(d) = std::env::var("GEN3D_SCRIPTS") { return d.into(); }
-    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("scripts"))).filter(|d| d.is_dir()) { return d; }
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts"))
+/// Where the scripts are: every folder of `GEN3D_SCRIPTS` (split at `;`, the first that has a name wins), else `scripts`
+/// next to the program, else the source tree's.
+pub fn dirs() -> Vec<PathBuf> {
+    if let Ok(d) = std::env::var("GEN3D_SCRIPTS") { return d.split(';').filter(|x| !x.is_empty()).map(PathBuf::from).collect(); }
+    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("scripts"))).filter(|d| d.is_dir()) { return vec![d]; }
+    vec![PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts"))]
 }
 pub fn names() -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(dir()).into_iter().flatten().flatten()
+    let mut v: Vec<String> = dirs().iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
         .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".rhai")).map(str::to_string)).filter(|n| !n.starts_with('_')).collect();
-    v.sort();
+    v.sort(); v.dedup();
     v
 }
 pub fn is_script(name: &str) -> bool { names().iter().any(|n| n == name) }
 
 /// What a script builds: parts, places that swing (like a lid), sites to put things on, extra report.
 #[derive(Clone, Default)]
-pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>, motions: Vec<csg::Motion>, report: Map }
+pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>, motions: Vec<csg::Motion>, ports: Vec<Port>, report: Map }
+
+/// What another generator made, in a script's hands: it is moved and turned whole, then placed in the model under a name.
+#[derive(Clone)]
+pub struct Child { parts: Vec<Part>, sites: Vec<Site>, ports: Vec<Port>, gen: String }
+impl Child {
+    fn of(m: Made) -> Child { let gen = m.report["gen"].as_str().unwrap_or("").to_string(); Child { parts: m.parts, sites: m.sites, ports: m.ports, gen } }
+    fn apply(&self, x: &Xf) -> Child {
+        let mut c = self.clone();
+        for p in &mut c.parts { for v in &mut p.v { *v = x.p(*v); } }
+        for s in &mut c.sites { s.at = x.after(&s.at); }
+        for q in &mut c.ports { q.pos = x.p(q.pos); q.dir = x.dir(q.dir); }
+        c
+    }
+}
+/// How a script reaches the other generators. The program sets it once (`hooks`), because this crate cannot see them:
+/// `call(name, spec)` makes any generator, `fit(ask)` picks one for a box (see the program's `compose`).
+pub type Call = fn(&str, &Value) -> Result<Made, Vec<String>>;
+pub type Fit = fn(&Value) -> Result<Made, Vec<String>>;
+static HOOKS: std::sync::OnceLock<(Call, Fit)> = std::sync::OnceLock::new();
+pub fn hooks(call: Call, fit: Fit) { let _ = HOOKS.set((call, fit)); }
+/// A generator that calls a generator that calls ... stops here.
+pub const DEEPEST: usize = 5;
+thread_local! { static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+fn nested(what: &str, f: impl FnOnce(&(Call, Fit)) -> Result<Made, Vec<String>>) -> Result<Child, Box<EvalAltResult>> {
+    let h = HOOKS.get().ok_or_else(|| "this program gave the scripts no way to call other generators".to_string())?;
+    f(h).map(Child::of).map_err(|e| Box::new(EvalAltResult::ErrorRuntime(Dynamic::from_array(e.into_iter().map(|x| Dynamic::from(format!("{what}: {x}"))).collect()), rhai::Position::NONE)))
+}
 
 fn f(d: &Dynamic) -> Result<f64, Box<EvalAltResult>> {
     d.as_float().or_else(|_| d.as_int().map(|i| i as f64)).map_err(|t| format!("a number was wanted, not {t}").into())
@@ -108,7 +136,7 @@ fn engine() -> Engine {
         let r = f(&r)?;
         if r <= 0.0 { return Err(format!("ball {n}: radius must be above 0").into()); }
         let sides = round_sides(r);
-        let k = (sides / 2).max(12);
+        let k = quality::steps((sides / 2).max(12), r, std::f64::consts::PI);
         let o: Vec<(f64, f64)> = (0..=k).map(|i| { let a = std::f64::consts::PI * i as f64 / k as f64; ((r * a.sin()).max(0.03 * r), -r * a.cos()) }).collect();
         Ok(Part::ring(n, m, Frame::at(v3(&c)?, [0.0, 0.0, 1.0]), &o, sides))
     });
@@ -139,6 +167,8 @@ fn engine() -> Engine {
     e.register_fn("named", |p: &mut Part, n: &str| { let mut q = p.clone(); q.name = n.into(); q });
     e.register_get("name", |p: &mut Part| p.name.clone());
     e.register_fn("bounds", |p: &mut Part| { let (a, b) = p.bounds(); vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))] });
+    // steps along an arc of radius r through `degrees`, where the script would use n: the global quality decides
+    e.register_fn("arc_steps", |n: i64, r: Dynamic, degrees: Dynamic| -> Result<i64, Box<EvalAltResult>> { Ok(quality::steps(n.max(1) as usize, f(&r)?, f(&degrees)?.to_radians()) as i64) });
     // vectors, for the rules
     e.register_fn("turn_point", |p: Array, o: Array, axis: Array, deg: Dynamic| -> Result<Array, Box<EvalAltResult>> { Ok(arr(Xf::about(v3(&o)?, v3(&axis)?, f(&deg)?).p(v3(&p)?))) });
     e.register_fn("vadd", |a: Array, b: Array| -> Result<Array, Box<EvalAltResult>> { Ok(arr(add(v3(&a)?, v3(&b)?))) });
@@ -170,6 +200,48 @@ fn engine() -> Engine {
     };
     e.register_fn("turns", motion(true));
     e.register_fn("slides", motion(false));
+    // other generators: gen("lever", #{..}) makes one, fit(#{kind, box, style, seed}) lets the program choose one for a box
+    e.register_type_with_name::<Child>("Child");
+    e.register_fn("gen", |name: &str, spec: Map| -> Result<Child, Box<EvalAltResult>> {
+        let v = wholes(&rhai::serde::from_dynamic::<Value>(&Dynamic::from_map(spec)).map_err(|x| x.to_string())?);
+        nested(name, |h| (h.0)(name, &v))
+    });
+    e.register_fn("fit", |ask: Map| -> Result<Child, Box<EvalAltResult>> {
+        let v = wholes(&rhai::serde::from_dynamic::<Value>(&Dynamic::from_map(ask)).map_err(|x| x.to_string())?);
+        nested("fit", |h| (h.1)(&v))
+    });
+    e.register_fn("moved", |c: &mut Child, d: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.apply(&Xf::shift(v3(&d)?))) });
+    e.register_fn("turned", |c: &mut Child, o: Array, axis: Array, deg: Dynamic| -> Result<Child, Box<EvalAltResult>> { Ok(c.apply(&Xf::about(v3(&o)?, v3(&axis)?, f(&deg)?))) });
+    // lays a thing made on the floor (z up) against a face: its z along `normal`, its origin at `middle`; on a wall its y points up
+    e.register_fn("faced", |c: &mut Child, normal: Array, middle: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.apply(&Xf { t: v3(&middle)?, ..Xf::face(v3(&normal)?) })) });
+    e.register_fn("bounds", |c: &mut Child| { let (a, b) = bounds(&c.parts); vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))] });
+    e.register_get("gen", |c: &mut Child| c.gen.clone());
+    e.register_fn("sites", |c: &mut Child| -> Array { c.sites.iter().map(|s| Dynamic::from(s.name.clone())).collect() });
+    e.register_fn("ports", |c: &mut Child| -> Array { c.ports.iter().map(|s| Dynamic::from(s.name.clone())).collect() });
+    // the child's parts, sites and ports join the model as "<name>.<theirs>", so a parent's parent can still address them
+    e.register_fn("place", |m: &mut Model, n: &str, c: Child| {
+        for mut p in c.parts { p.name = format!("{n}.{}", p.name); m.parts.push(p); }
+        for mut s in c.sites { s.name = format!("{n}.{}", s.name); m.sites.push(s); }
+        for mut q in c.ports { q.name = format!("{n}.{}", q.name); m.ports.push(q); }
+    });
+    // a number from 0 to 1 that depends only on the seed and k: the k-th throw of that seed
+    e.register_fn("dice", |seed: Dynamic, k: Dynamic| -> Result<f64, Box<EvalAltResult>> {
+        let mut z = ((f(&seed)? as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ (f(&k)? as u64).wrapping_mul(0xD1B54A32D192ED03)).wrapping_add(0x9E3779B97F4A7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9); z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        Ok(((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64)
+    });
+    // where something plugs in and which way it faces: a radius, or what fits it, #{kind, size, gender?, radius?}
+    e.register_fn("port", |m: &mut Model, n: &str, pos: Array, dir: Array, what: Dynamic| -> Result<(), Box<EvalAltResult>> {
+        let mut p = Port::new(n, v3(&pos)?, unit(v3(&dir)?), 0.0);
+        if let Some(w) = what.read_lock::<Map>() {
+            p.kind = w.get("kind").map(|k| k.to_string()).ok_or_else(|| format!("port {n}: a kind is needed (flange, gland, cable, shaft, ...)"))?;
+            p.size = w.get("size").map(f).transpose()?.ok_or_else(|| format!("port {n}: a nominal size is needed"))?;
+            p.gender = w.get("gender").map(|k| k.to_string()).unwrap_or_else(|| "sym".into());
+            if !["male", "female", "sym"].contains(&p.gender.as_str()) { return Err(format!("port {n}: gender is male, female or sym, not {}", p.gender).into()); }
+            p.radius = w.get("radius").map(f).transpose()?.unwrap_or(p.size / 2.0);
+        } else { p.radius = f(&what)?; }
+        m.ports.push(p); Ok(())
+    });
     e.register_fn("report", |m: &mut Model, k: &str, v: Dynamic| { m.report.insert(k.into(), v); });
     e
 }
@@ -186,10 +258,13 @@ fn refusal(e: Box<EvalAltResult>, name: &str) -> Vec<String> {
     }
 }
 fn load(name: &str) -> Result<(Engine, AST), Vec<String>> {
-    let p = dir().join(format!("{name}.rhai"));
+    let file = format!("{name}.rhai");
+    let p = dirs().into_iter().map(|d| d.join(&file)).find(|p| p.is_file()).ok_or_else(|| vec![format!("there is no script generator {name}")])?;
     let src = std::fs::read_to_string(&p).map_err(|e| vec![format!("there is no script generator {name} ({}: {e})", p.display())])?;
     let mut e = engine();
-    e.set_module_resolver(rhai::module_resolvers::FileModuleResolver::new_with_path(dir()));
+    let mut all = rhai::module_resolvers::ModuleResolversCollection::new();
+    for d in dirs() { all.push(rhai::module_resolvers::FileModuleResolver::new_with_path(d)); }
+    e.set_module_resolver(all);
     let ast = e.compile(&src).map_err(|x| vec![format!("generator fault in {name}.rhai, please report: {x}")])?;
     Ok((e, ast))
 }
@@ -197,6 +272,12 @@ fn load(name: &str) -> Result<(Engine, AST), Vec<String>> {
 fn floats(v: &Value) -> Value {
     match v { Value::Number(n) => json!(n.as_f64().unwrap_or(0.0)), Value::Array(a) => Value::Array(a.iter().map(floats).collect()),
         Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), floats(x))).collect()), x => x.clone() }
+}
+/// The other way, for a spec a script hands to a Rust generator: a script's numbers are all floats, and Rust's counts and
+/// seeds refuse 4.0. A whole number goes as a whole number (a Rust float field takes that too).
+fn wholes(v: &Value) -> Value {
+    match v { Value::Number(n) => match n.as_f64() { Some(x) if x.fract() == 0.0 && x.abs() < 9e15 => json!(x as i64), _ => v.clone() }, Value::Array(a) => Value::Array(a.iter().map(wholes).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), wholes(x))).collect()), x => x.clone() }
 }
 pub fn help(name: &str) -> Value {
     let got = load(name).and_then(|(e, ast)| e.call_fn::<Map>(&mut Scope::new(), &ast, "help", ()).map_err(|x| refusal(x, name)));
@@ -208,17 +289,24 @@ pub fn help(name: &str) -> Value {
 /// Whether this script's parts move on each other: such an item keeps its parts apart.
 pub fn moves(name: &str) -> bool { is_script(name) && !help(name)["moves"].is_null() }
 pub fn make(name: &str, spec: &Value) -> Result<Made, Vec<String>> {
+    let deep = DEPTH.with(|d| d.get());
+    if deep >= DEEPEST { return Err(vec![format!("{name} would be generator {} inside generator: the limit is {DEEPEST} (does one call itself?)", deep + 1)]); }
     let (e, ast) = load(name)?;
     let s = rhai::serde::to_dynamic(floats(spec)).map_err(|x| vec![x.to_string()])?;
     if !s.is_map() { return Err(vec!["the spec must be an object".into()]); }
-    let m: Model = e.call_fn(&mut Scope::new(), &ast, "make", (s,)).map_err(|x| refusal(x, name))?;
+    DEPTH.with(|d| d.set(deep + 1));
+    let got = e.call_fn::<Model>(&mut Scope::new(), &ast, "make", (s,));
+    DEPTH.with(|d| d.set(deep));
+    let m = got.map_err(|x| refusal(x, name))?;
     if m.parts.is_empty() { return Err(vec![format!("generator fault in {name}.rhai, please report: it made nothing")]); }
     for x in &m.motions {
         if let Some((a, b, at, vol)) = csg::strikes(&m.parts, x).map_err(|e| vec![format!("generator fault in {name}.rhai, please report: {e}")])? {
             return Err(vec![format!("generator fault in {name}.rhai, please report: {a} cuts into {b} by {vol:.0} mm3 after {} {at:.0} {}", if x.turn { "turning" } else { "sliding" }, if x.turn { "degrees" } else { "mm" })]);
         }
     }
-    let mut made = finish(m.parts, vec![], m.frames)?.with(m.sites);
+    let typed: Vec<Value> = m.ports.iter().filter(|p| !p.kind.is_empty()).map(|p| json!({"name": p.name, "kind": p.kind, "size": p.size, "gender": p.gender, "pos": p.pos, "dir": p.dir})).collect();
+    let mut made = finish(m.parts, m.ports, m.frames)?.with(m.sites);
+    if !typed.is_empty() { made.report["connectors"] = json!(typed); }
     for (k, v) in m.report { if let Ok(j) = rhai::serde::from_dynamic::<Value>(&v) { made.report[k.as_str()] = j; } }
     Ok(made)
 }
