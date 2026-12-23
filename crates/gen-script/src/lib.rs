@@ -115,6 +115,13 @@ fn engine() -> Engine {
         if w <= 0.0 || d <= 0.0 || h <= 0.0 { return Err(format!("slab {n}: size must be above 0, not {w} x {d} x {h}").into()); }
         Ok(slab(n, m, w, d, h, f(&corner)?, f(&bevel)?))
     });
+    // a plain box between two corners, sharp edges, 12 triangles: pressed steel, plates, bars (a slab's rounded ends cost 200)
+    e.register_fn("block", |n: &str, m: Material, lo: Array, hi: Array| -> Result<Part, Box<EvalAltResult>> {
+        let (a, b) = (v3(&lo)?, v3(&hi)?);
+        if (0..3).any(|k| b[k] - a[k] <= 1e-6) { return Err(format!("block {n}: the second corner must be above the first on every axis, not {a:?} to {b:?}").into()); }
+        let v: Vec<V3> = (0..8).map(|i| [if i & 1 == 0 { a[0] } else { b[0] }, if i & 2 == 0 { a[1] } else { b[1] }, if i & 4 == 0 { a[2] } else { b[2] }]).collect();
+        Ok(Part::from_tris(n, m, v, vec![[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]]))
+    });
     e.register_fn("loft", |n: &str, m: Material, rings: Array| -> Result<Part, Box<EvalAltResult>> {
         let mut r = vec![];
         for q in rings { let q = q.into_array().map_err(|t| format!("loft {n}: a ring is [outline, z], not {t}"))?; if q.len() != 2 { return Err(format!("loft {n}: a ring is [outline, z]").into()); }

@@ -21,7 +21,7 @@ impl Dice {
 // ---------------------------------------------------------------- what fits a box
 
 #[derive(Clone, Debug)]
-struct Decl { name: String, kind: String, min: V3, max: V3, clear: f64, styles: Vec<String>, ports: Vec<String>, /** moving parts may reach into the clear space in front */ swings: bool, kit: bool }
+struct Decl { name: String, kind: String, min: V3, max: V3, clear: f64, styles: Vec<String>, ports: Vec<String>, /** moving parts may reach into the clear space in front */ swings: bool, /** how far a face trim may lap onto the wall round the box: left, right and top */ trim: f64, kit: bool }
 
 /// Every generator that says what box it fits. Scripts say it in their help; the Rust panels of `library` are listed here.
 fn catalog() -> Vec<Decl> {
@@ -30,10 +30,10 @@ fn catalog() -> Vec<Decl> {
     let mut all: Vec<Decl> = gen_script::names().into_iter().filter_map(|n| {
         let h = gen_script::help(&n);
         let f = h.get("fits")?;
-        Some(Decl { kind: f["kind"].as_str()?.into(), min: v3(&f["min"])?, max: v3(&f["max"])?, clear: f["clear"].as_f64().unwrap_or(0.0), styles: strs(&f["styles"]), ports: strs(&f["ports"]), swings: f["swings"].as_bool().unwrap_or(false), kit: false, name: n })
+        Some(Decl { kind: f["kind"].as_str()?.into(), min: v3(&f["min"])?, max: v3(&f["max"])?, clear: f["clear"].as_f64().unwrap_or(0.0), styles: strs(&f["styles"]), ports: strs(&f["ports"]), swings: f["swings"].as_bool().unwrap_or(false), trim: f["trim"].as_f64().unwrap_or(0.0).clamp(0.0, 60.0), kit: false, name: n })
     }).collect();
     for n in ["controls", "gauges", "display", "sockets", "hatch"] {
-        all.push(Decl { name: n.into(), kind: "panel".into(), min: [250.0, 30.0, 250.0], max: [1600.0, 400.0, 1600.0], clear: 600.0, styles: vec![], ports: vec![], swings: false, kit: true });
+        all.push(Decl { name: n.into(), kind: "panel".into(), min: [250.0, 30.0, 250.0], max: [1600.0, 400.0, 1600.0], clear: 600.0, styles: vec![], ports: vec![], swings: false, trim: 0.0, kit: true });
     }
     all.sort_by(|a, b| a.name.cmp(&b.name));
     all
@@ -72,7 +72,7 @@ pub fn fit(ask: &Value) -> Result<Made, Vec<String>> {
         // the parent knows nothing of the child, so it measures it: nothing may leave the box (but what swings, to the front)
         let (lo, hi) = bounds(&m.parts);
         let front = if d.swings { d.clear } else { 0.0 };
-        let out = [-inner[0] / 2.0 - lo[0], hi[0] - inner[0] / 2.0, -inner[1] / 2.0 - front - lo[1], hi[1] - inner[1] / 2.0, -lo[2], hi[2] - inner[2]];
+        let out = [-inner[0] / 2.0 - d.trim - lo[0], hi[0] - inner[0] / 2.0 - d.trim, -inner[1] / 2.0 - front - lo[1], hi[1] - inner[1] / 2.0, -lo[2], hi[2] - inner[2] - d.trim];
         if let Some(i) = (0..6).find(|&i| out[i] > 1.0) { why.push(format!("{}: generator fault, please report: it leaves its box by {:.0} mm to the {}", d.name, out[i], ["left", "right", "front", "back", "bottom", "top"][i])); continue; }
         m.apply(&Xf::shift([0.0, (bx[1] - inner[1]) / 2.0, 0.0]));
         m.report["gen"] = json!(d.name);
@@ -381,7 +381,8 @@ mod tests {
             let bx = match kind { "machine" => [1400.0, 800.0, 1500.0], "cabinet" => [900.0, 500.0, 1900.0], "panel" => [800.0, 150.0, 600.0], _ => [1000.0, 150.0, 2100.0] };
             let m = fit(&json!({"kind": kind, "box": bx, "style": "industrial", "seed": seed})).unwrap_or_else(|e| panic!("{kind} {seed}: {e:?}"));
             let (lo, hi) = bounds(&m.parts);
-            assert!(lo[0] > -bx[0] / 2.0 - 1.0 && hi[0] < bx[0] / 2.0 + 1.0 && hi[1] < bx[1] / 2.0 + 1.0 && lo[2] > -1.0 && hi[2] < bx[2] + 1.0, "{kind} {seed}: {lo:?} {hi:?}");
+            let t = if kind == "door" { 60.0 } else { 0.0 };            // a door's face trim laps onto the wall
+            assert!(lo[0] > -bx[0] / 2.0 - t - 1.0 && hi[0] < bx[0] / 2.0 + t + 1.0 && hi[1] < bx[1] / 2.0 + 1.0 && lo[2] > -1.0 && hi[2] < bx[2] + t + 1.0, "{kind} {seed}: {lo:?} {hi:?}");
         } }
         let no = fit(&json!({"kind": "machine", "box": [500, 300, 600]})).err().unwrap();
         assert!(no.len() == 3 && no[0].contains("it needs"), "{no:?}");
