@@ -173,6 +173,23 @@ fn engine() -> Engine {
         let cs: Vec<Part> = cs.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| "cut takes a list of parts".to_string())).collect::<Result<_, _>>()?;
         csg::cut(&p, &cs).map_err(|e| e.into())
     });
+    // broken lips and worn dips on one flat face: relief(part, seed, #{at: [x, y, z], limit: n, lips: [#{mm, size, within?, amount?, edges?: [[x0, y0, z0], [x1, y1, z1]]}]})
+    e.register_fn("relief", |p: Part, seed: Dynamic, how: Map| -> Result<Part, Box<EvalAltResult>> {
+        let need = |m: &Map, k: &str| m.get(k).cloned().ok_or_else(|| format!("relief {}: it needs {k}", p.name));
+        for k in how.keys() { if !["at", "limit", "lips"].contains(&k.as_str()) { return Err(format!("relief {}: no setting named {k}; it takes at, limit and lips", p.name).into()); } }
+        let list = |d: Dynamic, what: &str| d.try_cast::<Array>().ok_or_else(|| format!("relief {}: {what} is a list", p.name));
+        let at = v3(&list(need(&how, "at")?, "at")?)?;
+        let limit = f(&need(&how, "limit")?)?;
+        let mut lips = vec![];
+        for l in list(need(&how, "lips")?, "lips")? {
+            let l = l.try_cast::<Map>().ok_or_else(|| format!("relief {}: each entry of lips is #{{mm, size, ...}}", p.name))?;
+            for k in l.keys() { if !["mm", "size", "within", "amount", "edges"].contains(&k.as_str()) { return Err(format!("relief {}: a lip has no setting named {k}; it takes mm, size, within, amount and edges", p.name).into()); } }
+            let edges = match l.get("edges") { None => None, Some(b) => { let b = list(b.clone(), "edges")?; if b.len() != 2 { return Err(format!("relief {}: edges is a box, [[x0, y0, z0], [x1, y1, z1]]", p.name).into()); }
+                Some((v3(&list(b[0].clone(), "a corner of edges")?)?, v3(&list(b[1].clone(), "a corner of edges")?)?)) } };
+            lips.push(relief::Lip { mm: f(&need(&l, "mm")?)?, size: f(&need(&l, "size")?)?, within: l.get("within").map(f).transpose()?, amount: l.get("amount").map(f).transpose()?.unwrap_or(1.0), edges });
+        }
+        relief::relief(&p, f(&seed)? as u64, at, limit.max(0.0) as usize, &lips).map_err(|e| e.into())
+    });
     // moving parts
     e.register_fn("moved", |p: &mut Part, d: Array| -> Result<Part, Box<EvalAltResult>> { Ok(moved(p, &Xf::shift(v3(&d)?))) });
     e.register_fn("turned", |p: &mut Part, o: Array, axis: Array, deg: Dynamic| -> Result<Part, Box<EvalAltResult>> { Ok(moved(p, &Xf::about(v3(&o)?, v3(&axis)?, f(&deg)?))) });
