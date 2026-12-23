@@ -335,7 +335,9 @@ pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
 mod tests {
     use super::*;
     /// the prototype's scripts and topics are not in `scripts/` (no briefs): the tests name both folders
-    fn proto() { let r = concat!(env!("CARGO_MANIFEST_DIR"), "/../.."); std::env::set_var("GEN3D_SCRIPTS", format!("{r}/scripts-proto;{r}/scripts")); gen_script::hooks(crate::scene::call, fit); }
+    /// One value for every test here: they run side by side and share the variable, so a test that set its own folders lost them to the next one.
+    fn loop_dir() -> std::path::PathBuf { std::env::temp_dir().join("gen3d_compose_loop") }
+    fn proto() { let r = concat!(env!("CARGO_MANIFEST_DIR"), "/../.."); std::env::set_var("GEN3D_SCRIPTS", format!("{r}/crates/gen3d/tests/proto;{r}/scripts;{}", loop_dir().display())); gen_script::hooks(crate::scene::call, fit); }
     fn ask(seed: u64) -> Ask { Ask { room: [7000.0, 5000.0, 2800.0], topic: "maintenance".into(), seed } }
     #[test]
     fn a_seed_gives_the_same_room_again_and_another_seed_another() {
@@ -388,11 +390,9 @@ mod tests {
     }
     #[test]
     fn a_generator_that_calls_itself_is_stopped_with_the_reason() {
-        let d = std::env::temp_dir().join("gen3d_compose_loop"); std::fs::create_dir_all(&d).unwrap();
+        let d = loop_dir(); std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("ouroboros.rhai"), "fn help() { #{ makes: \"itself\" } }\nfn make(s) { let m = model(); m.place(\"again\", gen(\"ouroboros\", #{})); m }\n").unwrap();
-        // its own folder first: the other tests' folders stay findable
-        let r = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-        std::env::set_var("GEN3D_SCRIPTS", format!("{r}/scripts-proto;{r}/scripts;{}", d.display())); gen_script::hooks(crate::scene::call, fit);
+        proto();
         let e = crate::scene::call("ouroboros", &json!({})).err().unwrap();
         assert!(e[0].contains("the limit is 5"), "{e:?}");
         std::fs::remove_dir_all(&d).ok();

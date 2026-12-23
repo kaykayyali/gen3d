@@ -30,5 +30,6 @@ gen3d measure thing.glb --against fine.glb    # triangles, size, walls, sharp ed
 | `crates/gen-*` | the generators in Rust; `gen-script` runs the Rhai ones |
 | `crates/gen3d` | the program, scenes, slots and cuts |
 | `scripts/` | the generators in Rhai |
+| `crates/gen3d/tests/proto/` | stand-in machines and room topics that only the compose tests use (no briefs, not generators of the program) |
 | `review/` | bake a model and take its review pictures |
 | `docs/slots.md` | design of slots, joins, runs and struts |
