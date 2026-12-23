@@ -17,14 +17,14 @@ fn prism_y(n, m, pts, y0, y1) { loft(n, m, [[pts, 0.0], [pts, y1 - y0]]).turned(
 fn screw(n, x, y, z, r) { rod(n, screw_steel(), [x, y - 0.5 * r, z], [x, y + 1.0, z], r) }
 fn pick(seed, k, list) { list[(dice(seed, k) * list.len()).to_int() % list.len()] }
 fn which(seed, k, n) { (dice(seed, k) * n).to_int() % n }
-fn rubber() { mat("M_Dress_Rubber", [0.025, 0.025, 0.028], 0.0, 0.75) }
+fn rubber() { mat("M_Dress_Rubber", [0.025, 0.025, 0.028], 0.0, 0.75, "rubber") }
 fn dark() { mat("M_Dress_Shadow", [0.008, 0.008, 0.009], 0.0, 0.9) }
-fn zinc() { mat("M_Dress_Zinc", [0.6, 0.62, 0.62], 0.85, 0.38) }
-fn chrome() { mat("M_Dress_Chrome", [0.75, 0.76, 0.78], 1.0, 0.2) }
-fn white() { mat("M_Dress_White", [0.78, 0.78, 0.74], 0.0, 0.5) }
-fn yellow() { mat("M_Dress_SignYellow", [0.85, 0.55, 0.01], 0.0, 0.45) }
-fn black() { mat("M_Dress_SignBlack", [0.012, 0.012, 0.012], 0.0, 0.5) }
-fn red() { mat("M_Dress_Red", [0.5, 0.022, 0.015], 0.1, 0.32) }
+fn zinc() { mat("M_Dress_Zinc", [0.6, 0.62, 0.62], 0.85, 0.38, "galvanized") }
+fn chrome() { mat("M_Dress_Chrome", [0.75, 0.76, 0.78], 1.0, 0.2, "chrome") }
+fn white() { mat("M_Dress_White", [0.78, 0.78, 0.74], 0.0, 0.5, "print") }
+fn yellow() { mat("M_Dress_SignYellow", [0.85, 0.55, 0.01], 0.0, 0.45, "print") }
+fn black() { mat("M_Dress_SignBlack", [0.012, 0.012, 0.012], 0.0, 0.5, "print") }
+fn red() { mat("M_Dress_Red", [0.5, 0.022, 0.015], 0.1, 0.32, "powder_coat") }
 // the yellow warning triangle with a flash, on a face that looks to -y; y is that face, (x, z) its middle, s its side
 fn warning(tag, x, y, z, s) {
     let m = [];
@@ -38,7 +38,7 @@ fn warning(tag, x, y, z, s) {
 // a padlock hanging from a staple at (x, y, z), y the face it hangs on
 fn padlock(tag, x, y, z) {
     let m = [];
-    let brass = mat("M_Dress_Brass", [0.72, 0.5, 0.16], 1.0, 0.35);
+    let brass = mat("M_Dress_Brass", [0.72, 0.5, 0.16], 1.0, 0.35, "brass");
     m.push(tube(`${tag}_shackle`, chrome(), [[x - 9.0, y - 11.0, z - 26.0], [x - 9.0, y - 11.0, z - 9.0], [x - 6.0, y - 11.0, z - 3.0], [x, y - 11.0, z], [x + 6.0, y - 11.0, z - 3.0], [x + 9.0, y - 11.0, z - 9.0], [x + 9.0, y - 11.0, z - 26.0]], 3.0));
     m.push(bx(`${tag}_body`, brass, [x - 16.0, y - 19.0, z - 52.0], [x + 16.0, y - 3.0, z - 23.0], 3.0));
     m

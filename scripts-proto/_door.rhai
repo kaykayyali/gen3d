@@ -46,7 +46,7 @@ fn frame(c, xl, xr, yw, H) {
 }
 // the seal the leaf shuts against: a rubber strip on the face of the stop, up both jambs and across the head
 fn seal(c, xl, xr, H) {
-    let m = mat("M_Door_Seal", [0.025, 0.025, 0.03], 0.0, 0.85); let y0 = c.yf + c.tl + 0.6; let y1 = c.yf + c.R + 0.5;
+    let m = mat("M_Door_Seal", [0.025, 0.025, 0.03], 0.0, 0.85, "rubber"); let y0 = c.yf + c.tl + 0.6; let y1 = c.yf + c.R + 0.5;
     let p = [blk("seal", m, xl + c.J + 2.0, xr - c.J - 2.0, y0, y1, H - c.J - c.S + 2.0, H - c.J - 2.0)];
     for sg in [-1.0, 1.0] { let x0 = if sg < 0.0 { xl } else { xr }; p.push(blk("s", m, x0 - sg * (c.J + 2.0), x0 - sg * (c.J + c.S - 2.0), y0, y1, c.th, H - c.J - 2.0)); }
     join(p).named("seal")

@@ -4,6 +4,8 @@
 //! gen3d refine <part.glb> --out finer.glb --quality hero           the same item again from the recipe in the file
 //! gen3d lod <part.glb> --out base [--levels hero,game,draft]       base_hero.glb, base_game.glb ... one report
 //! gen3d measure <part.glb> [--against fine.glb]
+//! gen3d materials                                               what things can be made of, and the states they can be in
+//! make and room take --condition <name, or {"dirt": 0.6, "rust": 0.4}>
 //! Prints one JSON report. Exit 0: made. 1: the spec cannot work, with what would. 2: wrong use.
 mod scene;
 mod slots;
@@ -80,6 +82,7 @@ fn main() {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
     let mut opt = |name: &str| a.iter().position(|x| x == name).map(|i| { if i + 1 >= a.len() { no(2, vec![format!("{name} needs a value")]) } let v = a.remove(i + 1); a.remove(i); v });
     let (out, qual, tris, soft, ref_, levels) = (opt("--out"), opt("--quality"), opt("--triangles"), opt("--soften"), opt("--against"), opt("--levels"));
+    let state = opt("--condition");
     let soften = soft.map(|x| x.parse::<f64>().unwrap_or_else(|_| no(2, vec!["--soften takes a radius in mm".into()])));
     let tris = tris.map(|x| x.parse::<usize>().unwrap_or_else(|_| no(2, vec!["--triangles takes a number".into()])));
     if qual.is_some() && tris.is_some() { no(2, vec!["give --quality or --triangles, not both".into()]) }
@@ -88,6 +91,15 @@ fn main() {
     quality::set(qual.as_deref().and_then(level));
     let w: Vec<&str> = a.iter().map(String::as_str).collect();
     gen_script::hooks(scene::call, compose::fit);
+    // materials and conditions of the user's own, next to their scripts
+    for d in gen_script::dirs().into_iter().rev() { for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if n.ends_with(".materials.yaml") || n.ends_with(".conditions.yaml") {
+            let r = std::fs::read_to_string(e.path()).map_err(|x| vec![format!("{n}: {x}")]).and_then(|t| shape::materials::learn(&t, &n, n.ends_with(".conditions.yaml")));
+            if let Err(x) = r { no(1, x) }
+        }
+    } }
+    if let Some(c) = &state { if let Err(e) = shape::materials::condition(&serde_json::from_str(c).unwrap_or_else(|_| json!(c))) { no(1, e) } }
     let help = || {
         let mut all = vec![gen_run::help(), gen_plate::help(), gen_turned::help(), gen_case::help(), gen_body::help(), gen_lamp::help(), cuts::help(), gen_kit::help(), scene::help()];
         // generators written in Rhai (scripts), read fresh on every call
@@ -109,6 +121,7 @@ fn main() {
     };
     let glb = |f: &str| measure::read(f).unwrap_or_else(|e| no(2, vec![e]));
     match w[..] {
+        ["materials"] => stop(0, shape::materials::list()),
         ["list"] => stop(0, help().iter().map(|h| json!({"name": h["name"], "makes": h["makes"]})).collect()),
         ["params", g] => match help().into_iter().find(|h| h["name"] == g) { Some(h) => stop(0, h), None => no(2, vec![format!("there is no generator {g}; see gen3d list")]) },
         ["make", g, file] if out.is_some() => {

@@ -55,9 +55,9 @@ fn make(s) {
         }
     }
     let c = #{ seed: a.seed, cons: cons, hw: hw, D: D,
-        paint: mat(`M_Door_Leaf_${k::hex(col.leaf)}`, col.leaf, 0.1, 0.5),
-        frame: mat(`M_Door_Frame_${k::hex(col.frame)}`, col.frame, 0.2, 0.5),
-        steel: mat(`M_Door_Hardware_${k::hex(col.hardware)}`, col.hardware, 1.0, 0.36),
+        paint: mat(`M_Door_Leaf_${k::hex(col.leaf)}`, col.leaf, 0.1, 0.5, "powder_coat"),
+        frame: mat(`M_Door_Frame_${k::hex(col.frame)}`, col.frame, 0.2, 0.5, "powder_coat"),
+        steel: mat(`M_Door_Hardware_${k::hex(col.hardware)}`, col.hardware, 1.0, 0.36, "steel"),
         glass: mat("M_Door_Glass", [0.04, 0.08, 0.09], 0.0, 0.06),
         // the fixed sizes of a steel doorset
         J: 34.0, S: 16.0, P: 12.0, T: 40.0, tl: 45.0, g: 3.0, R: 48.0, rb: 8.5, th: 12.0 };

@@ -11,7 +11,7 @@ fn make(s) {
     let w = num(s.box[0]); let dp = num(s.box[1]); let h = num(s.box[2]);
     let seed = if s.contains("seed") && s.seed != () { num(s.seed) } else { 1.0 };
     let pi = d::which(seed, 1, 4);
-    let paint = mat(`M_Cabinet_Paint_${pi}`, [[0.52, 0.53, 0.5], [0.33, 0.36, 0.37], [0.55, 0.5, 0.38], [0.09, 0.17, 0.27]][pi], 0.2, 0.42);
+    let paint = mat(`M_Cabinet_Paint_${pi}`, [[0.52, 0.53, 0.5], [0.33, 0.36, 0.37], [0.55, 0.5, 0.38], [0.09, 0.17, 0.27]][pi], 0.2, 0.42, "powder_coat");
     let steel = d::zinc();
     let cw = (if w < 1200.0 { w } else { 1200.0 }) - 16.0;
     let reach = 66.0;                                        // what stands out of the door
@@ -67,7 +67,7 @@ fn make(s) {
     let pz = cz - ch / 2.0; let ow = if pw > 340.0 { 340.0 } else { pw };
     m.add(d::bx("op_plate", steel, [px - ow / 2.0, f - 4.0, pz], [px + ow / 2.0, f + 2.0, pz + ch], 1.5));
     let lamps = [glow("M_Cabinet_Lamp_Green", [0.05, 1.0, 0.2], 3.0), glow("M_Cabinet_Lamp_Amber", [1.0, 0.55, 0.02], 3.0), glow("M_Cabinet_Lamp_Red", [1.0, 0.05, 0.02], 3.0)];
-    let push = [mat("M_Cabinet_Button_Green", [0.02, 0.35, 0.07], 0.0, 0.35), d::red(), d::black()];
+    let push = [mat("M_Cabinet_Button_Green", [0.02, 0.35, 0.07], 0.0, 0.35, "plastic"), d::red(), d::black()];
     for k in 0..3 {
         let x = px + (k - 1) * 0.3 * ow;
         for row in [[pz + 148.0, 0], [pz + 62.0, 1]] {

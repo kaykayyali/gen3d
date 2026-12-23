@@ -8,7 +8,7 @@ fn help() {
 }
 // the tools hang on the panel face at y, their top at (x, z)
 fn hammer(t, x, y, z) {
-    let wood = mat("M_Bench_Handle_Ash", [0.42, 0.23, 0.08], 0.0, 0.55);
+    let wood = mat("M_Bench_Handle_Ash", [0.42, 0.23, 0.08], 0.0, 0.55, "wood");
     this.add(rod(`${t}_shaft`, wood, [x, y - 18.0, z - 30.0], [x, y - 18.0, z - 310.0], 13.0));
     this.add(rod(`${t}_grip`, d::rubber(), [x, y - 18.0, z - 215.0], [x, y - 18.0, z - 315.0], 17.0));
     this.add(d::bx(`${t}_head`, fitting(), [x - 40.0, y - 33.0, z - 38.0], [x + 35.0, y - 5.0, z - 6.0], 4.0));
@@ -29,7 +29,7 @@ fn driver(t, x, y, z, l, grip) {
     this.add(d::bx(`${t}_clip`, d::black(), [x - 13.0, y - 24.0, z - 0.52 * l], [x + 13.0, y + 1.0, z - 0.47 * l], 0.0));
 }
 fn saw(t, x, y, z) {
-    let wood = mat("M_Bench_Handle_Ash", [0.42, 0.23, 0.08], 0.0, 0.55);
+    let wood = mat("M_Bench_Handle_Ash", [0.42, 0.23, 0.08], 0.0, 0.55, "wood");
     this.add(d::prism_y(`${t}_blade`, fitting(), [[x - 45.0, z - 110.0], [x - 22.0, z - 500.0], [x + 30.0, z - 500.0], [x + 75.0, z - 110.0]], y - 6.0, y - 3.0));
     let g = cut(d::prism_y(`${t}_handle`, wood, [[x - 60.0, z - 120.0], [x + 85.0, z - 120.0], [x + 60.0, z - 15.0], [x - 35.0, z - 15.0]], y - 26.0, y - 3.0),
         [d::bx("hole", wood, [x - 22.0, y - 60.0, z - 85.0], [x + 45.0, y + 10.0, z - 45.0], 8.0)]);
@@ -61,12 +61,12 @@ fn make(s) {
     let w = num(s.box[0]); let dp = num(s.box[1]); let h = num(s.box[2]);
     let seed = if s.contains("seed") && s.seed != () { num(s.seed) } else { 1.0 };
     let pi = d::which(seed, 1, 4);
-    let frame = mat(`M_Bench_Frame_${pi}`, [[0.035, 0.11, 0.22], [0.1, 0.11, 0.12], [0.05, 0.14, 0.09], [0.3, 0.32, 0.33]][pi], 0.3, 0.45);
-    let fronts = mat(`M_Bench_Front_${pi}`, [[0.3, 0.33, 0.35], [0.45, 0.06, 0.03], [0.4, 0.43, 0.38], [0.07, 0.17, 0.33]][pi], 0.25, 0.42);
-    let vpaint = mat(`M_Bench_Vise_${pi}`, [[0.45, 0.07, 0.03], [0.04, 0.14, 0.3], [0.45, 0.07, 0.03], [0.04, 0.14, 0.3]][pi], 0.3, 0.4);
+    let frame = mat(`M_Bench_Frame_${pi}`, [[0.035, 0.11, 0.22], [0.1, 0.11, 0.12], [0.05, 0.14, 0.09], [0.3, 0.32, 0.33]][pi], 0.3, 0.45, "powder_coat");
+    let fronts = mat(`M_Bench_Front_${pi}`, [[0.3, 0.33, 0.35], [0.45, 0.06, 0.03], [0.4, 0.43, 0.38], [0.07, 0.17, 0.33]][pi], 0.25, 0.42, "powder_coat");
+    let vpaint = mat(`M_Bench_Vise_${pi}`, [[0.45, 0.07, 0.03], [0.04, 0.14, 0.3], [0.45, 0.07, 0.03], [0.04, 0.14, 0.3]][pi], 0.3, 0.4, "enamel");
     let wood_top = dice(seed, 2) < 0.65;
     let wi = d::which(seed, 3, 2);
-    let topm = if wood_top { mat(`M_Bench_Top_Wood${wi}`, [[0.33, 0.17, 0.055], [0.2, 0.095, 0.035]][wi], 0.0, 0.55) } else { mat("M_Bench_Top_Steel", [0.36, 0.38, 0.4], 0.85, 0.42) };
+    let topm = if wood_top { mat(`M_Bench_Top_Wood${wi}`, [[0.33, 0.17, 0.055], [0.2, 0.095, 0.035]][wi], 0.0, 0.55, "wood") } else { mat("M_Bench_Top_Steel", [0.36, 0.38, 0.4], 0.85, 0.42, "brushed_steel") };
     let steel = d::zinc();
     let tw = (if w < 2100.0 { w } else { 2100.0 }) - 12.0;
     let td = if dp - 110.0 < 750.0 { dp - 110.0 } else { 750.0 };
@@ -116,7 +116,7 @@ fn make(s) {
     let ox1 = if side < 0.0 { xr - 68.0 } else { ux0 - 6.0 };
     if dice(seed, 8) < 0.75 {
         m.add(d::bx("low_shelf", if wood_top { topm } else { frame }, [ox0 - 10.0, front + 70.0, 198.0], [ox1 + 10.0, back - 30.0, 222.0], 3.0));
-        let cm = mat(`M_Bench_Crate_${d::which(seed, 9, 3)}`, [[0.5, 0.05, 0.03], [0.04, 0.18, 0.38], [0.14, 0.15, 0.16]][d::which(seed, 9, 3)], 0.0, 0.5);
+        let cm = mat(`M_Bench_Crate_${d::which(seed, 9, 3)}`, [[0.5, 0.05, 0.03], [0.04, 0.18, 0.38], [0.14, 0.15, 0.16]][d::which(seed, 9, 3)], 0.0, 0.5, "plastic");
         let x = ox0 + 40.0;
         for k in 0..2 {
             let cw = 260.0 + 110.0 * dice(seed, 30 + k);
@@ -148,7 +148,7 @@ fn make(s) {
     let pz0 = th + 130.0; let pz1 = if h - 6.0 < th + 920.0 { h - 6.0 } else { th + 920.0 };
     let py = back - 34.0;
     for x in [xl + 30.0, xr - 30.0] { m.add(d::bx(`upright${x}`, frame, [x - 20.0, back - 30.0, th - tt - 40.0], [x + 20.0, back, pz1], 4.0)); }
-    let board = mat(`M_Bench_Board_${pi}`, [[0.5, 0.52, 0.53], [0.33, 0.2, 0.08], [0.55, 0.53, 0.44], [0.09, 0.1, 0.11]][pi], 0.1, 0.55);
+    let board = mat(`M_Bench_Board_${pi}`, [[0.5, 0.52, 0.53], [0.33, 0.2, 0.08], [0.55, 0.53, 0.44], [0.09, 0.1, 0.11]][pi], 0.1, 0.55, "print");
     let nx = ((tw - 120.0) / 200.0).to_int(); let nz = ((pz1 - pz0 - 90.0) / 200.0).to_int();
     let holes = [];
     for i in 0..(nx + 1) { for k in 1..(nz + 1) {
@@ -159,7 +159,7 @@ fn make(s) {
     m.add(d::bx("panel_back", d::dark(), [xl + 20.0, py + 6.0, pz0 + 4.0], [xr - 20.0, py + 10.0, pz1 - 20.0], 0.0));
     m.add(d::bx("panel_cap", frame, [xl + 8.0, py - 6.0, pz1 - 22.0], [xr - 8.0, back, pz1], 5.0));
     // tools hang in a row from one line, each with its own width, in an order the seed chooses
-    let grips = [d::red(), d::yellow(), mat("M_Bench_Grip_Blue", [0.02, 0.1, 0.4], 0.0, 0.4)];
+    let grips = [d::red(), d::yellow(), mat("M_Bench_Grip_Blue", [0.02, 0.1, 0.4], 0.0, 0.4, "plastic")];
     let tz = pz1 - 70.0; let drop = tz - pz0 - 10.0;
     let kinds = [["hammer", 160.0], ["spanners", 300.0], ["drivers", 210.0], ["saw", 180.0], ["pliers", 100.0]];
     let order = [];

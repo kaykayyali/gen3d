@@ -94,11 +94,11 @@ fn kit_panel(name: &str, b: V3, seed: u64) -> Result<Made, Vec<String>> {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Ask { /** inside width (x), depth (y) and height, mm */ pub room: V3, pub topic: String, #[serde(default = "one")] pub seed: u64 }
+pub struct Ask { /** inside width (x), depth (y) and height, mm */ pub room: V3, pub topic: String, #[serde(default = "one")] pub seed: u64, /** the state it is in: a name in conditions.yaml, or the wear itself */ #[serde(default)] pub condition: Value }
 fn one() -> u64 { 1 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Block { pub room: V3, pub topic: String, pub seed: u64, pub style: String, /** wall thickness */ pub wall: f64, pub boxes: Vec<Slot>, #[serde(default)] pub notes: Vec<String> }
+pub struct Block { pub room: V3, pub topic: String, pub seed: u64, pub style: String, /** wall thickness */ pub wall: f64, pub boxes: Vec<Slot>, #[serde(default)] pub condition: Value, #[serde(default)] pub notes: Vec<String> }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Slot {
     pub id: String, pub kind: String,
@@ -159,7 +159,7 @@ pub fn block(a: &Ask) -> Result<Block, Vec<String>> {
     if w < 2500.0 || d < 2500.0 || !(2200.0..=8000.0).contains(&h) || w > 40000.0 || d > 40000.0 { return Err(vec!["room is [width, depth, height] in mm: 2500 to 40000 wide and deep, 2200 to 8000 high".into()]); }
     let wall = 150.0;
     let mut dice = Dice::of(a.seed, 1);
-    let mut out = Block { room: a.room, topic: a.topic.clone(), seed: a.seed, style: t.style.clone(), wall, boxes: vec![], notes: vec![] };
+    let mut out = Block { room: a.room, topic: a.topic.clone(), seed: a.seed, style: t.style.clone(), wall, condition: a.condition.clone(), boxes: vec![], notes: vec![] };
     let len = |i: usize| if i % 2 == 0 { w } else { d };
     // a slot with its back on wall i, its middle u along the wall (seen from inside, left to right is -u to +u in its own frame)
     let on_wall = |i: usize, u: f64, size: V3, z: f64, sink: f64| -> (V3, f64) {
@@ -310,6 +310,7 @@ fn digest(parts: &[Part]) -> String {
 pub struct How { pub gray: bool, pub only: Option<String>, pub walls: Option<f64>, pub merge: bool }
 
 pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
+    if !b.condition.is_null() { shape::materials::condition(&b.condition)?; }
     if let Some(o) = &how.only { if !b.boxes.iter().any(|s| &s.id == o) { return Err(vec![format!("there is no box {o}; there are {}", b.boxes.iter().map(|s| s.id.clone()).collect::<Vec<_>>().join(", "))]); } }
     let (mut parts, mut sites, mut ports, mut rows) = (vec![], vec![], vec![], vec![]);
     if how.only.is_none() {
@@ -353,7 +354,7 @@ mod tests {
     use super::*;
     /// the prototype's scripts and topics are not in `scripts/` (no briefs): the tests name both folders
     fn proto() { let r = concat!(env!("CARGO_MANIFEST_DIR"), "/../.."); std::env::set_var("GEN3D_SCRIPTS", format!("{r}/scripts-proto;{r}/scripts")); gen_script::hooks(crate::scene::call, fit); }
-    fn ask(seed: u64) -> Ask { Ask { room: [7000.0, 5000.0, 2800.0], topic: "maintenance".into(), seed } }
+    fn ask(seed: u64) -> Ask { Ask { room: [7000.0, 5000.0, 2800.0], topic: "maintenance".into(), seed, condition: Value::Null } }
     #[test]
     fn a_seed_gives_the_same_room_again_and_another_seed_another() {
         proto();

@@ -10,7 +10,7 @@ fn help() {
 fn make(s) {
     let a = pr::ask(s);
     let pi = (dice(a.seed, 1) * 5.0).to_int() % 5;
-    let paint = mat(`M_Tank_Paint_${pi}`, pr::paints()[pi], 0.2, 0.5);
+    let paint = mat(`M_Tank_Paint_${pi}`, pr::paints()[pi], 0.2, 0.5, "enamel");
     let steel = fitting();
     let r = 0.42 * pr::lo(a.w, a.d);
     let leg = 0.14 * a.h; let top = a.h - 0.06 * a.h; let body = top - leg;

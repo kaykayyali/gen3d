@@ -10,9 +10,9 @@ fn help() {
 fn make(s) {
     let a = pr::ask(s);
     let pi = (dice(a.seed, 1) * 5.0).to_int() % 5;
-    let paint = mat(`M_Pump_Paint_${pi}`, pr::paints()[pi], 0.1, 0.55);
+    let paint = mat(`M_Pump_Paint_${pi}`, pr::paints()[pi], 0.1, 0.55, "enamel");
     let steel = fitting();
-    let dark = mat("M_Pump_Dark", [0.07, 0.07, 0.08], 0.3, 0.6);
+    let dark = mat("M_Pump_Dark", [0.07, 0.07, 0.08], 0.3, 0.6, "enamel");
     let flip = if dice(a.seed, 2) < 0.5 { 1.0 } else { -1.0 };
     let base_h = 90.0;
     let r = pr::lo(0.36 * a.d, pr::lo(0.3 * (a.h - base_h), 0.16 * a.w));

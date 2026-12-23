@@ -17,7 +17,7 @@ fn make(s) {
     let warm = dice(seed, 3) < 0.3;
     let lit = if warm { glow("M_Batten_Light_Warm", [1.0, 0.82, 0.56], 4.0) } else { glow("M_Batten_Light_Cool", [0.86, 0.93, 1.0], 4.0) };
     let pi = d::which(seed, 4, 2);
-    let body = mat(`M_Batten_Body_${pi}`, [[0.5, 0.52, 0.53], [0.72, 0.72, 0.7]][pi], 0.1, 0.45);
+    let body = mat(`M_Batten_Body_${pi}`, [[0.5, 0.52, 0.53], [0.72, 0.72, 0.7]][pi], 0.1, 0.45, "powder_coat");
     let drop = h - 90.0;                                      // what is left under the ceiling for hanging
     let hang = drop >= 75.0 && dice(seed, 5) < 0.75;
     let len = d::pick(seed, 6, [200.0, 350.0, 500.0]); if len > drop - 10.0 { len = drop - 10.0; }
@@ -69,7 +69,12 @@ fn make(s) {
                 m.add(rod(`hanger${x}`, d::zinc(), [x, 0.0, top + 8.0], [x, 0.0, h - 10.0], 7.0));
             }
         }
-        m.add(tube("feed", d::black(), [[xr - 20.0, 0.0, top - 30.0], [xr - 4.0, 0.0, top - 20.0], [xr - 8.0, 0.0, top + 14.0], [xr - 0.14 * l, 0.0, top + 0.6 * len], [xr - 0.14 * l + 12.0, 0.0, h - 4.0]], 4.0));
+        // the feed hangs in a loose bow from the lamp's back to the ceiling, longer than the gap it crosses
+        let a = [xr - 40.0, 0.0, top + 2.0]; let b = [xr - 0.14 * l + 24.0, 0.0, h - 4.0]; let path = [[a[0], 0.0, top - 8.0]];
+        let gap = b[2] - a[2]; let bow = if gap < 260.0 { 0.16 * gap } else { 42.0 };
+        for i in 0..11 { let t = i / 10.0; let s = 4.0 * t * (1.0 - t);
+            path.push([a[0] + (b[0] - a[0]) * t * t * (3.0 - 2.0 * t) + 0.12 * gap * s, bow * (2.0 * PI() * t * 0.5).sin(), a[2] + gap * t - 0.2 * gap * s]); }
+        m.add(tube("feed", d::black(), path, 4.0));
     }
     m
 }

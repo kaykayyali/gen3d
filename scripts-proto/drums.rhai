@@ -59,8 +59,8 @@ fn make(s) {
     let pw = cols * cell + 2.0 * rim; let pd = rows * cell + 2.0 * rim;
     let back = dp / 2.0; let front = back - pd;
     let steel_pal = dice(seed, 4) < 0.4;
-    let pal = if steel_pal { d::zinc() } else { mat("M_Drums_Pallet_Yellow", [0.75, 0.46, 0.01], 0.0, 0.6) };
-    let grate = if steel_pal { mat("M_Drums_Grating", [0.2, 0.21, 0.22], 0.8, 0.45) } else { mat("M_Drums_Grating_Black", [0.035, 0.035, 0.04], 0.0, 0.6) };
+    let pal = if steel_pal { d::zinc() } else { mat("M_Drums_Pallet_Yellow", [0.75, 0.46, 0.01], 0.0, 0.6, "safety_paint") };
+    let grate = if steel_pal { mat("M_Drums_Grating", [0.2, 0.21, 0.22], 0.8, 0.45, "steel") } else { mat("M_Drums_Grating_Black", [0.035, 0.035, 0.04], 0.0, 0.6, "plastic") };
     let ph = 180.0;
     let m = model();
     let xl = -pw / 2.0; let xr = pw / 2.0;
@@ -83,7 +83,7 @@ fn make(s) {
         let y = front + rim + cell / 2.0 + p[1] * cell;
         if n == empty { n += 1; continue; }
         let c = if dice(seed, 20 + n) < 0.6 { base } else { d::which(seed, 30 + n, 6) };
-        m.drum(`drum${n}`, p[0], y, ph - 1.0, seed, 40 + 10 * n, mat(`M_Drums_Paint_${c}`, tones[c], 0.35, 0.38), bands[d::which(seed, 6, 3)]);
+        m.drum(`drum${n}`, p[0], y, ph - 1.0, seed, 40 + 10 * n, mat(`M_Drums_Paint_${c}`, tones[c], 0.35, 0.38, "safety_paint"), bands[d::which(seed, 6, 3)]);
         tops.push([p[0], y]); n += 1;
     }
     // on some, a hand pump or a funnel in a bung

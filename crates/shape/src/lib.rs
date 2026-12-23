@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 
 pub mod touch;
 pub mod csg;
+pub mod materials;
 pub mod quality;
 pub type V3 = [f64; 3];
 /// One UV unit is this many millimetres on the surface, on every part (NAGER's panel tile is 150 cm).
@@ -24,10 +25,8 @@ pub fn side(t: V3) -> V3 { unit(cross(t, if t[2].abs() < 0.9 { [0.0, 0.0, 1.0] }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Material { pub name: &'static str, pub color: [f64; 3], pub metallic: f64, pub roughness: f64, pub emissive: [f64; 3], pub strength: f64,
-    /// what it is made of, a name in SUBSTANCES: its grain, its wear and what shows where it is worn; empty when nobody said
+    /// what it is made of, a name in materials.yaml: its grain, its wear and what shows where it is worn; empty when nobody said
     pub of: &'static str }
-/// What things are made of, read by the bake (review/bake.py) and the room pictures (review/room.py): one list for all.
-pub const SUBSTANCES: &str = include_str!("substances.json");
 impl Material {
     pub const fn new(name: &'static str, color: [f64; 3], metallic: f64, roughness: f64) -> Material { Material { name, color, metallic, roughness, emissive: [0.0; 3], strength: 0.0, of: "" } }
     pub const fn of(self, substance: &'static str) -> Material { Material { of: substance, ..self } }
@@ -610,7 +609,7 @@ pub fn glb_with(parts: &[Part], ports: &[Port], joins: &[V3], recipe: Value) -> 
             let tile = json!({"KHR_texture_transform": {"scale": [UV_TILE_MM / WEAR_MM, UV_TILE_MM / WEAR_MM]}});
             // no surface is one flat colour: a faint wear in colour and a stronger one in roughness, the same tile for every material
             if p.material.strength == 0.0 { v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": 0, "extensions": tile}); v["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index": 1, "extensions": tile}); }
-            if !p.material.of.is_empty() { v["extras"] = json!({"made_of": p.material.of}); }
+            if p.material.strength == 0.0 { v["extras"] = json!({"finish": materials::finished(p.material.of, p.material.metallic, p.material.roughness)}); }
             if p.material.strength > 0.0 { v["emissiveFactor"] = json!(p.material.emissive); v["extensions"] = json!({"KHR_materials_emissive_strength": {"emissiveStrength": p.material.strength}}); }
             mats.push(v);
             mats.len() - 1

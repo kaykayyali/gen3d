@@ -102,8 +102,7 @@ fn engine() -> Engine {
     e.register_fn("mat", |n: &str, c: Array, metal: Dynamic, rough: Dynamic| -> Result<Material, Box<EvalAltResult>> { Ok(Material::new(leak(n), v3(&c)?, f(&metal)?, f(&rough)?)) });
     // the same, and what it is made of: that decides its grain, its wear and what shows where the wear goes through
     e.register_fn("mat", |n: &str, c: Array, metal: Dynamic, rough: Dynamic, of: &str| -> Result<Material, Box<EvalAltResult>> {
-        let all: Value = serde_json::from_str(SUBSTANCES).unwrap();
-        if all.get(of).is_none() { return Err(format!("mat {n}: there is no {of}; it can be made of {}", all.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(", ")).into()); }
+        shape::materials::recipe(of).map_err(|e| format!("mat {n}: {e}"))?;
         Ok(Material::new(leak(n), v3(&c)?, f(&metal)?, f(&rough)?).of(leak(of)))
     });
     e.register_fn("glow", |n: &str, c: Array, k: Dynamic| -> Result<Material, Box<EvalAltResult>> { Ok(Material::glow(leak(n), v3(&c)?, f(&k)?)) });

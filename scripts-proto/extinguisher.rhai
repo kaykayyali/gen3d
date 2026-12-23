@@ -24,9 +24,9 @@ fn make(s) {
     // the label: a white field with a red rule and pictograms
     let lz = z0 + 0.18 * body_h; let lh = 0.5 * body_h;
     m.add(lathe("label", d::white(), [0.0, cy, lz], [0.0, 0.0, 1.0], [[r - 3.0, 0.0], [r + 0.8, 0.0], [r + 0.8, lh], [r - 3.0, lh]]));
-    m.add(lathe("label_band", [mat("M_Ext_Band_Powder", [0.02, 0.1, 0.45], 0.0, 0.4), black, mat("M_Ext_Band_Foam", [0.75, 0.55, 0.25], 0.0, 0.4), mat("M_Ext_Band_Powder", [0.02, 0.1, 0.45], 0.0, 0.4)][kind], [0.0, cy, lz + 0.68 * lh], [0.0, 0.0, 1.0], [[r - 2.0, 0.0], [r + 1.6, 0.0], [r + 1.6, 0.2 * lh], [r - 2.0, 0.2 * lh]]));
+    m.add(lathe("label_band", [mat("M_Ext_Band_Powder", [0.02, 0.1, 0.45], 0.0, 0.4, "print"), black, mat("M_Ext_Band_Foam", [0.75, 0.55, 0.25], 0.0, 0.4, "print"), mat("M_Ext_Band_Powder", [0.02, 0.1, 0.45], 0.0, 0.4, "print")][kind], [0.0, cy, lz + 0.68 * lh], [0.0, 0.0, 1.0], [[r - 2.0, 0.0], [r + 1.6, 0.0], [r + 1.6, 0.2 * lh], [r - 2.0, 0.2 * lh]]));
     // the fire classes: three pictograms on the curve of the label, each a coloured tile with a white mark
-    let tiles = [mat("M_Ext_Class_A", [0.02, 0.3, 0.06], 0.0, 0.4), black, mat("M_Ext_Class_C", [0.02, 0.08, 0.4], 0.0, 0.4)];
+    let tiles = [mat("M_Ext_Class_A", [0.02, 0.3, 0.06], 0.0, 0.4, "print"), black, mat("M_Ext_Class_C", [0.02, 0.08, 0.4], 0.0, 0.4, "print")];
     for k in 0..3 {
         let q = 0.34 * r; let a = 27.0 * (k - 1);
         let tile = d::bx(`picto${k}`, tiles[k], [-q / 2.0, cy - r - 2.2, lz + 0.1 * lh], [q / 2.0, cy - r + 9.0, lz + 0.1 * lh + q], 0.0);
@@ -54,7 +54,7 @@ fn make(s) {
         // the gauge looks to the front
         m.add(rod("gauge_case", d::chrome(), [-20.0, cy - 30.0, zs + 36.0], [-20.0, cy - 14.0, zs + 36.0], 17.0));
         m.add(rod("gauge_face", d::white(), [-20.0, cy - 31.5, zs + 36.0], [-20.0, cy - 28.0, zs + 36.0], 14.0));
-        m.add(d::prism_y("gauge_green", mat("M_Ext_Gauge_Green", [0.02, 0.4, 0.05], 0.0, 0.4), [[-20.0, zs + 36.0], [-27.0, zs + 46.0], [-13.0, zs + 46.0]], cy - 32.5, cy - 30.0));
+        m.add(d::prism_y("gauge_green", mat("M_Ext_Gauge_Green", [0.02, 0.4, 0.05], 0.0, 0.4, "print"), [[-20.0, zs + 36.0], [-27.0, zs + 46.0], [-13.0, zs + 46.0]], cy - 32.5, cy - 30.0));
         m.add(d::bx("needle", black, [-21.0, cy - 33.4, zs + 35.0], [-19.0, cy - 31.0, zs + 47.0], 0.0));
     }
     // hose from the valve down the side; a nozzle, or the CO2 horn

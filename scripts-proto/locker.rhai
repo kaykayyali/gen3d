@@ -10,8 +10,8 @@ fn make(s) {
     let w = num(s.box[0]); let dp = num(s.box[1]); let h = num(s.box[2]);
     let seed = if s.contains("seed") && s.seed != () { num(s.seed) } else { 1.0 };
     let pi = d::which(seed, 1, 5);
-    let body = mat(`M_Locker_Body_${pi}`, [[0.33, 0.35, 0.36], [0.33, 0.35, 0.36], [0.05, 0.09, 0.15], [0.52, 0.5, 0.42], [0.05, 0.13, 0.09]][pi], 0.25, 0.45);
-    let door = mat(`M_Locker_Door_${pi}`, [[0.07, 0.17, 0.33], [0.42, 0.44, 0.45], [0.1, 0.2, 0.34], [0.6, 0.57, 0.47], [0.11, 0.25, 0.17]][pi], 0.25, 0.4);
+    let body = mat(`M_Locker_Body_${pi}`, [[0.33, 0.35, 0.36], [0.33, 0.35, 0.36], [0.05, 0.09, 0.15], [0.52, 0.5, 0.42], [0.05, 0.13, 0.09]][pi], 0.25, 0.45, "powder_coat");
+    let door = mat(`M_Locker_Door_${pi}`, [[0.07, 0.17, 0.33], [0.42, 0.44, 0.45], [0.1, 0.2, 0.34], [0.6, 0.57, 0.47], [0.11, 0.25, 0.17]][pi], 0.25, 0.4, "powder_coat");
     let steel = d::zinc();
     // compartments are sold 300 and 400 wide
     let fit = [];

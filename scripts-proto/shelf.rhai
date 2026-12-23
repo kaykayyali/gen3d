@@ -24,9 +24,9 @@ fn round_rect_pts(w, h) {
     out
 }
 fn carton(t, x, y, z, w, dp, h) {
-    let card = mat("M_Shelf_Cardboard", [0.36, 0.22, 0.1], 0.0, 0.85);
+    let card = mat("M_Shelf_Cardboard", [0.36, 0.22, 0.1], 0.0, 0.85, "cardboard");
     this.add(d::bx(`${t}_box`, card, [x, y, z], [x + w, y + dp, z + h], 4.0));
-    this.add(d::bx(`${t}_tape`, mat("M_Shelf_Tape", [0.2, 0.11, 0.04], 0.0, 0.3), [x + w / 2.0 - 25.0, y - 1.0, z + h - 70.0], [x + w / 2.0 + 25.0, y + dp + 1.0, z + h + 1.0], 0.0));
+    this.add(d::bx(`${t}_tape`, mat("M_Shelf_Tape", [0.2, 0.11, 0.04], 0.0, 0.3, "print"), [x + w / 2.0 - 25.0, y - 1.0, z + h - 70.0], [x + w / 2.0 + 25.0, y + dp + 1.0, z + h + 1.0], 0.0));
     this.add(d::bx(`${t}_label`, d::white(), [x + 25.0, y - 2.0, z + 0.2 * h], [x + 25.0 + 0.4 * w, y + 3.0, z + 0.2 * h + 0.28 * h], 0.0));
 }
 fn can(t, cx, cy, z, r, h, label) {
@@ -34,7 +34,7 @@ fn can(t, cx, cy, z, r, h, label) {
     this.add(lathe(`${t}_label`, label, [cx, cy, z + 0.16 * h], [0.0, 0.0, 1.0], [[r - 4.0, 0.0], [r - 1.0, 0.0], [r - 1.0, 0.64 * h], [r - 4.0, 0.64 * h]]));
 }
 fn cloths(t, x, y, z, w, dp, seed, k) {
-    let cols = [mat("M_Shelf_Cloth_Blue", [0.05, 0.13, 0.3], 0.0, 0.95), mat("M_Shelf_Cloth_Grey", [0.3, 0.3, 0.28], 0.0, 0.95), mat("M_Shelf_Cloth_Rag", [0.55, 0.36, 0.2], 0.0, 0.95)];
+    let cols = [mat("M_Shelf_Cloth_Blue", [0.05, 0.13, 0.3], 0.0, 0.95, "cloth"), mat("M_Shelf_Cloth_Grey", [0.3, 0.3, 0.28], 0.0, 0.95, "cloth"), mat("M_Shelf_Cloth_Rag", [0.55, 0.36, 0.2], 0.0, 0.95, "cloth")];
     let n = 3 + d::which(seed, k, 3); let at = z;
     for i in 0..n {
         let jx = 16.0 * dice(seed, k + 10 + i); let jy = 14.0 * dice(seed, k + 20 + i);
@@ -50,7 +50,7 @@ fn toolbox(t, x, y, z, paint) {
     for sx in [-120.0, 120.0] { this.add(d::bx(`${t}_latch${sx}`, d::chrome(), [mx + sx - 18.0, y - 9.0, z + 100.0], [mx + sx + 18.0, y + 3.0, z + 150.0], 3.0)); }
 }
 fn coil(t, cx, cy, z, r) {
-    let orange = mat("M_Shelf_Cable_Orange", [0.75, 0.2, 0.01], 0.0, 0.45);
+    let orange = mat("M_Shelf_Cable_Orange", [0.75, 0.2, 0.01], 0.0, 0.45, "rubber");
     for i in 0..3 {
         let pts = []; let rr = r - 4.0 * (i % 2);
         for k in 0..12 { let a = 2.0 * PI() * k / 12.0; pts.push([cx + rr * a.cos() + 4.0 * i - 4.0, cy + rr * a.sin(), z + 12.0 + 20.0 * i]); }
@@ -61,8 +61,8 @@ fn make(s) {
     let w = num(s.box[0]); let dp = num(s.box[1]); let h = num(s.box[2]);
     let seed = if s.contains("seed") && s.seed != () { num(s.seed) } else { 1.0 };
     let pi = d::which(seed, 1, 3);
-    let post = mat(`M_Shelf_Post_${pi}`, [[0.035, 0.1, 0.27], [0.2, 0.22, 0.23], [0.035, 0.1, 0.27]][pi], 0.35, 0.42);
-    let deck = mat(`M_Shelf_Deck_${pi}`, [[0.75, 0.22, 0.01], [0.36, 0.38, 0.4], [0.4, 0.42, 0.43]][pi], 0.4, 0.45);
+    let post = mat(`M_Shelf_Post_${pi}`, [[0.035, 0.1, 0.27], [0.2, 0.22, 0.23], [0.035, 0.1, 0.27]][pi], 0.35, 0.42, "galvanized");
+    let deck = mat(`M_Shelf_Deck_${pi}`, [[0.75, 0.22, 0.01], [0.36, 0.38, 0.4], [0.4, 0.42, 0.43]][pi], 0.4, 0.45, "galvanized");
     let tw = (if w < 1900.0 { w } else { 1900.0 }) - 8.0;
     let sd = if dp - 14.0 < 600.0 { dp - 14.0 } else { 600.0 };
     let back = dp / 2.0 - 5.0; let front = back - sd;
@@ -97,10 +97,10 @@ fn make(s) {
     }
     // the load
     let tpi = d::which(seed, 4, 3);
-    let totes = mat(`M_Shelf_Tote_${tpi}`, [[0.025, 0.14, 0.36], [0.45, 0.45, 0.42], [0.04, 0.2, 0.1]][tpi], 0.0, 0.45);
-    let totes2 = mat("M_Shelf_Tote_Red", [0.45, 0.035, 0.02], 0.0, 0.42);
+    let totes = mat(`M_Shelf_Tote_${tpi}`, [[0.025, 0.14, 0.36], [0.45, 0.45, 0.42], [0.04, 0.2, 0.1]][tpi], 0.0, 0.45, "plastic");
+    let totes2 = mat("M_Shelf_Tote_Red", [0.45, 0.035, 0.02], 0.0, 0.42, "plastic");
     let boxpaint = d::red();
-    let labels = [mat("M_Shelf_Label_Blue", [0.02, 0.09, 0.35], 0.0, 0.5), d::yellow(), d::white(), mat("M_Shelf_Label_Green", [0.03, 0.22, 0.07], 0.0, 0.5)];
+    let labels = [mat("M_Shelf_Label_Blue", [0.02, 0.09, 0.35], 0.0, 0.5, "print"), d::yellow(), d::white(), mat("M_Shelf_Label_Green", [0.03, 0.22, 0.07], 0.0, 0.5, "print")];
     let tool_at = d::which(seed, 5, n - 1);
     let fy = front + 34.0; let room = back - 36.0 - fy;
     for i in 0..n {
