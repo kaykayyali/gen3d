@@ -43,6 +43,9 @@ fn make(s) {
             let fk = if r < 40.0 { 4 } else { 8 };
             if sta == "flange" { m.add(n::flange("start_flange", m0, pts[0], vmul(d0, -1.0), r, fk)); } else if sta == "cap" { m.add(c::end_cap("start", m0, pts[0], vmul(d0, -1.0), r)); }
             if en == "flange" { m.add(n::flange("end_flange", m0, pts[nlast], d1, r, fk)); } else if en == "cap" { m.add(c::end_cap("end", m0, pts[nlast], d1, r)); }
+            // a union: a hexagon nut on a collar, where a pipe screws into a vessel and a flange would not clear what is beside it
+            if sta == "union" { m.add(lathe("start_union", bs, pts[0], d0, [[0.0, 0.0], [1.45 * r, 0.0], [1.45 * r, 0.5 * r + 6.0], [1.18 * r, 0.5 * r + 6.0], [1.18 * r, r + 14.0], [0.0, r + 14.0]], 6)); }
+            if en == "union" { m.add(lathe("end_union", bs, pts[nlast], vmul(d1, -1.0), [[0.0, 0.0], [1.45 * r, 0.0], [1.45 * r, 0.5 * r + 6.0], [1.18 * r, 0.5 * r + 6.0], [1.18 * r, r + 14.0], [0.0, r + 14.0]], 6)); }
             k = 0; for v in n::opt(s, "valves", []) { k += 1; m.add(n::valve_x(`valve${k}`, v[0].map(|x| num(x)), v[1].map(|x| num(x)), v[2].map(|x| num(x)), r, m0, tr, if v.len() > 3 { num(v[3]) } else { () })); }
             k = 0; for t in n::opt(s, "tags", []) { k += 1; m.add(c::flow_tag(`tag${k}`, t[0].map(|x| num(x)), t[1].map(|x| num(x)), t[2].map(|x| num(x)), r, tr, tr, st)); }
         } else {
