@@ -198,7 +198,6 @@ fn engine() -> Engine {
     };
     e.register_fn("turns", motion(true));
     e.register_fn("slides", motion(false));
-    e.register_fn("port", |m: &mut Model, n: &str, pos: Array, dir: Array, r: Dynamic| -> Result<(), Box<EvalAltResult>> { m.ports.push(Port { name: n.into(), pos: v3(&pos)?, dir: unit(v3(&dir)?), radius: f(&r)? }); Ok(()) });
     // other generators: gen("lever", #{..}) makes one, fit(#{kind, box, style, seed}) lets the program choose one for a box
     e.register_type_with_name::<Child>("Child");
     e.register_fn("gen", |name: &str, spec: Map| -> Result<Child, Box<EvalAltResult>> {
@@ -228,6 +227,18 @@ fn engine() -> Engine {
         let mut z = ((f(&seed)? as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ (f(&k)? as u64).wrapping_mul(0xD1B54A32D192ED03)).wrapping_add(0x9E3779B97F4A7C15);
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9); z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
         Ok(((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64)
+    });
+    // where something plugs in and which way it faces: a radius, or what fits it, #{kind, size, gender?, radius?}
+    e.register_fn("port", |m: &mut Model, n: &str, pos: Array, dir: Array, what: Dynamic| -> Result<(), Box<EvalAltResult>> {
+        let mut p = Port::new(n, v3(&pos)?, unit(v3(&dir)?), 0.0);
+        if let Some(w) = what.read_lock::<Map>() {
+            p.kind = w.get("kind").map(|k| k.to_string()).ok_or_else(|| format!("port {n}: a kind is needed (flange, gland, cable, shaft, ...)"))?;
+            p.size = w.get("size").map(f).transpose()?.ok_or_else(|| format!("port {n}: a nominal size is needed"))?;
+            p.gender = w.get("gender").map(|k| k.to_string()).unwrap_or_else(|| "sym".into());
+            if !["male", "female", "sym"].contains(&p.gender.as_str()) { return Err(format!("port {n}: gender is male, female or sym, not {}", p.gender).into()); }
+            p.radius = w.get("radius").map(f).transpose()?.unwrap_or(p.size / 2.0);
+        } else { p.radius = f(&what)?; }
+        m.ports.push(p); Ok(())
     });
     e.register_fn("report", |m: &mut Model, k: &str, v: Dynamic| { m.report.insert(k.into(), v); });
     e
@@ -291,7 +302,9 @@ pub fn make(name: &str, spec: &Value) -> Result<Made, Vec<String>> {
             return Err(vec![format!("generator fault in {name}.rhai, please report: {a} cuts into {b} by {vol:.0} mm3 after {} {at:.0} {}", if x.turn { "turning" } else { "sliding" }, if x.turn { "degrees" } else { "mm" })]);
         }
     }
+    let typed: Vec<Value> = m.ports.iter().filter(|p| !p.kind.is_empty()).map(|p| json!({"name": p.name, "kind": p.kind, "size": p.size, "gender": p.gender, "pos": p.pos, "dir": p.dir})).collect();
     let mut made = finish(m.parts, m.ports, m.frames)?.with(m.sites);
+    if !typed.is_empty() { made.report["connectors"] = json!(typed); }
     for (k, v) in m.report { if let Ok(j) = rhai::serde::from_dynamic::<Value>(&v) { made.report[k.as_str()] = j; } }
     Ok(made)
 }

@@ -142,7 +142,8 @@ pub fn round_rect(x: f64, y: f64, r: f64) -> Vec<[f64; 2]> {
 pub struct Part { pub name: String, pub material: Material, pub v: Vec<V3>, pub t: Vec<[u32; 3]>, pub uv: Vec<[[f64; 2]; 3]> }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct Port { pub name: String, pub pos: V3, pub dir: V3, pub radius: f64 }
+pub struct Port { pub name: String, pub pos: V3, pub dir: V3, pub radius: f64, /** what plugs in: flange, gland, cable, shaft ...; empty when nobody said */ pub kind: String, /** its nominal size: DN of a flange, diameter of a cable */ pub size: f64, /** male, female or sym */ pub gender: String }
+impl Port { pub fn new(name: &str, pos: V3, dir: V3, radius: f64) -> Port { Port { name: name.into(), pos, dir, radius, kind: String::new(), size: 0.0, gender: String::new() } } }
 
 #[derive(Clone, Copy)]
 pub struct Frame { pub o: V3, pub x: V3, pub y: V3, pub z: V3 }
@@ -587,7 +588,7 @@ pub fn glb(parts: &[Part], ports: &[Port], joins: &[V3]) -> Vec<u8> {
         meshes.push(json!({"name": p.name, "primitives": [{"attributes": {"POSITION": a0, "NORMAL": a0 + 1, "TEXCOORD_0": a0 + 2}, "indices": a0 + 3, "material": m}]}));
         nodes.push(json!({"name": p.name, "mesh": meshes.len() - 1}));
     }
-    for q in ports { nodes.push(json!({"name": format!("PORT_{}", q.name), "translation": yup(q.pos, 0.001), "extras": {"dir": yup(q.dir, 1.0), "radius_m": q.radius / 1000.0}})); }
+    for q in ports { nodes.push(json!({"name": format!("PORT_{}", q.name), "translation": yup(q.pos, 0.001), "extras": {"dir": yup(q.dir, 1.0), "radius_m": q.radius / 1000.0, "kind": q.kind, "size": q.size}})); }
     let all: Vec<usize> = (0..nodes.len()).collect();
     let mut images = vec![];
     for img in wear() { let at = bin.len(); let l = img.len(); bin.extend(img); while bin.len() % 4 != 0 { bin.push(0); } views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": l})); images.push(json!({"bufferView": views.len() - 1, "mimeType": "image/png"})); }

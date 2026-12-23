@@ -193,7 +193,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     let i = parts.iter().position(|q| q.name == "body_housing").unwrap();
     let hsg = parts.remove(i);
     parts.insert(0, hsg);
-    let ports = glands.into_iter().map(|(name, at, dir)| Port { name, pos: head_xf.p(at), dir: head_xf.dir(dir), radius: 0.4 * gl }).collect();
+    let ports = glands.into_iter().map(|(name, at, dir)| Port::new(&name, head_xf.p(at), head_xf.dir(dir), 0.4 * gl)).collect();
     let mut made = finish(parts, ports, vec![])?;
     made.report["shines"] = json!(head_xf.dir([0.0, 0.0, 1.0]).map(|v| (v * 1000.0).round() / 1000.0));
     Ok(made)
