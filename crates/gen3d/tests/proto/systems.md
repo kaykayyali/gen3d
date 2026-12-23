@@ -47,6 +47,14 @@ draws every pipe, joint, support and cable from the plan, so a look changes with
 - **Nothing left open**: a flange port nobody joins gets a blind flange and a line in the report saying why and what
   change would let it be joined.
 
+## Open points
+- **`beside` thins the rooms.** The free wall at a pump's and a vessel's ends costs wall: over the sweep's 80 rooms, 20
+  have fewer machines than the topic's least (3 without it) and a room has 1 to 5 machines instead of 3 to 7. The room's
+  note says so each time. Not solved. Likely ways out, in this order: tell the generator which of its ends has free wall
+  and let it turn its nozzle that way, so that one end needs the space and not both; let two machines share one gap when
+  their nozzles do not face each other; put the second machine of a pair on the opposite wall. Each needs the block-out
+  to know a machine's nozzle side before it is made, which it does not today.
+
 ## Order of work
 ports -> lines and lanes -> branches (nearest first, each an obstacle for the next) -> header extents and exits ->
 drains -> blinds -> arms, hangers, tags -> tray, boxes, cables -> audit (every capsule against boxes, doors, walls and
