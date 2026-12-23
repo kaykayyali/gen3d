@@ -1,9 +1,14 @@
 """Bake a gen3d model: the shared texture-bake skill (Blender UVs, TextureCraft bake and wear), then the textures go
 back on the model the engine made (its parts, names, ports and places are kept).
 
-  python bake.py scene.json model.glb out.glb [--size N] [--exact-uv] [--keep work_dir]
+  python bake.py scene.json model.glb out.glb [--size N] [--exact-uv] [--full-check] [--keep work_dir]
 
 UVs are packed the fast way, with a warning; --exact-uv packs them the original way, for a picture-perfect model.
+
+Before the bake one quick check runs, on the packed UVs: packing happens after the generator, so the generator cannot vouch
+for it. What the generator does vouch for (closed, right way out, no empty triangles, nothing moving cuts in) it checks on every
+build. --full-check adds the slow proof of the mesh (surfaces crossing themselves, faces in one plane, folded or
+overlapping UVs): run it when a generator is new or has changed, not for every model it makes (Kay, 2026-12-22).
 
 The finish of each material comes from the scene ("finish" on a material) or, for the engine's own materials
 (screws, bolts, lamp trim, lens ...), from DEFAULTS below. The skill is found at TEXTURE_BAKE, else in the installed
@@ -174,6 +179,7 @@ def main():
     ap.add_argument("scene"); ap.add_argument("glb"); ap.add_argument("out")
     ap.add_argument("--size", type=int, default=0, help="texels a side; by default as many as give every material DENSITY, 1024 to 4096"); ap.add_argument("--keep")
     ap.add_argument("--exact-uv", action="store_true", help="the original, slower UV packing, for a picture-perfect model")
+    ap.add_argument("--full-check", action="store_true", help="also prove the mesh, slowly: for a new or changed generator")
     A = ap.parse_args()
     t0 = time.time()
     scene = json.loads(Path(A.scene).read_text(encoding="utf-8")) if A.scene != "-" else {}
@@ -193,16 +199,19 @@ def main():
     uvr = json.loads(gate.stdout)
     # HaBB's mesh and UV proof (texture-bake mesh_check.py): surfaces crossing themselves (an inside-out cap), same-facing
     # coplanar faces, degenerate or zero-UV triangles, UV overlaps over a quarter texel, folded UV triangles, stretch.
-    # Nothing is baked or shown until both gates pass.
-    mc = subprocess.run([sys.executable, str(SKILL / "mesh_check.py"), "--glb", str(uv), "--self-intersections", "--strict",
-                         "--texture-size", str(A.size)], capture_output=True, text=True)
-    line = next((l for l in mc.stdout.splitlines() if l.startswith("GEOMETRY_REPORT ")), "")
-    mesh = json.JSONDecoder().raw_decode(line[len("GEOMETRY_REPORT "):])[0] if line else {"error": (mc.stdout + mc.stderr)[-1500:]}
-    if gate.returncode or mc.returncode:
+    # Only with --full-check.
+    mesh, proven = {}, True
+    if A.full_check:
+        mc = subprocess.run([sys.executable, str(SKILL / "mesh_check.py"), "--glb", str(uv), "--self-intersections", "--strict",
+                             "--texture-size", str(A.size)], capture_output=True, text=True)
+        line = next((l for l in mc.stdout.splitlines() if l.startswith("GEOMETRY_REPORT ")), "")
+        mesh = json.JSONDecoder().raw_decode(line[len("GEOMETRY_REPORT "):])[0] if line else {"error": (mc.stdout + mc.stderr)[-1500:]}
+        proven = mc.returncode == 0
+    if gate.returncode or not proven:
         keys = ("same_mesh_crossings", "coplanar_pairs", "degenerate_triangles", "zero_area_uv", "uv_overlap_pairs", "uv_folded_triangles", "truncated", "error")
         print(json.dumps({"ok": False, "out": None, "refused": "the UV or mesh gate failed; nothing was baked",
                           "uv_gate": "pass" if gate.returncode == 0 else {m: x for m, x in uvr.items() if not x["pass"]},
-                          "mesh_gate": "pass" if mc.returncode == 0 else {k: (mesh.get(k) if not isinstance(mesh.get(k), list) else mesh[k][:8]) for k in keys if mesh.get(k)},
+                          "mesh_gate": ("pass" if A.full_check else "not run") if proven else {k: (mesh.get(k) if not isinstance(mesh.get(k), list) else mesh[k][:8]) for k in keys if mesh.get(k)},
                           "uv_glb": str(uv)}, indent=1))
         sys.exit(1)
     rep = tc.bake(uv, finishes([m["name"] for m in ji["materials"]], scene.get("materials", {})), work / "tc", A.size,
@@ -212,7 +221,7 @@ def main():
     have = {m: round(A.size * d, 2) for m, d in per_mm.items()}
     ok = rep["ok"] and missing == 0
     print(json.dumps({"ok": ok, "out": A.out, "texture_sets": rep["texture_sets"], "triangles_without_uv": missing,
-                      "uv_gate": "pass", "mesh_gate": "pass", "size": A.size, "texels_per_mm": have, "too_coarse": {m: d for m, d in have.items() if d < DENSITY},
+                      "uv_gate": "pass", "mesh_gate": "pass" if A.full_check else "not run: --full-check", "size": A.size, "texels_per_mm": have, "too_coarse": {m: d for m, d in have.items() if d < DENSITY},
                       "uv_packing": packed.get("packing"), **({"warning": warning} if warning else {}), "stalls": rep["stalls"],
                       "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},
                       "project": rep["project"]}, indent=1))
