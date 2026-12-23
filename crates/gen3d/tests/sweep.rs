@@ -77,6 +77,9 @@ swept! {
 
 // The old-works family (NAGER): parts of machines, the machines made of them, service runs, and a room put together from a plan.
 swept! {
+    poured_floor "poured_floor" |d| { let (l, w) = (d.f(2400.0, 14000.0), d.f(2400.0, 12000.0)); let t = d.f(150.0, 300.0); let a = d.f(-0.4, 0.1) * l;
+        let bridges = if d.n(0, 1) == 1 { json!([[d.of(&["front", "back"]), a.round(), (a + d.f(700.0, 1600.0)).round()]]) } else { json!([]) };
+        json!({"size": [l, w], "bay": d.f(2000.0, 3000.0), "skirt": d.of(&[0.0, 200.0, 400.0]), "thick": t, "joint": d.f(6.0, 25.0), "bevel": d.of(&[0.0, 4.0, 8.0]), "gutter": if d.n(0, 3) == 0 { json!(false) } else { json!({"from": d.f(80.0, 300.0), "width": d.f(150.0, 300.0), "depth": d.f(80.0, t - 40.0), "ledge": d.f(15.0, 35.0), "rebate": d.f(20.0, 40.0)}) }, "bridges": bridges}) };
     foundation_block "foundation_block" |d| { let pit = json!([0, 0, d.f(100.0, 300.0), d.f(100.0, 350.0), d.f(50.0, 140.0)]); json!({"size": [d.f(600.0, 3000.0), d.f(400.0, 1400.0), d.f(150.0, 600.0)], "pits": if d.n(0, 1) == 1 { json!([pit]) } else { json!([]) }}) };
     spring_mount "spring_mount" |d| json!({"height": d.f(70.0, 200.0), "radius": d.f(25.0, 60.0), "turns": d.n(3, 6), "carries": d.f(40.0, 140.0)});
     bed_frame "bed_frame" |d| json!({"length": d.f(1200.0, 3200.0), "gauge": d.f(400.0, 800.0), "plates": [[0, d.f(200.0, 900.0)]], "mounts": if d.n(1, 2) == 1 { json!([-500]) } else { json!([-500, 500]) }});
