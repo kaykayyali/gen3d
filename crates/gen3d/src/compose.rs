@@ -369,7 +369,8 @@ mod tests {
             assert!(lo[0] > -bx[0] / 2.0 - 1.0 && hi[0] < bx[0] / 2.0 + 1.0 && hi[1] < bx[1] / 2.0 + 1.0 && lo[2] > -1.0 && hi[2] < bx[2] + 1.0, "{kind} {seed}: {lo:?} {hi:?}");
         } }
         let no = fit(&json!({"kind": "machine", "box": [500, 300, 600]})).err().unwrap();
-        assert!(no.len() == 3 && no[0].contains("it needs"), "{no:?}");
+        // every machine there is says what it needs: the three stand-ins of the tests, and whatever scripts/ has
+        assert!(no.len() >= 3 && no.iter().all(|x| x.contains("it needs")) && ["pump", "tank", "winder"].iter().all(|k| no.iter().any(|x| x.starts_with(&format!("{k}:")))), "{no:?}");
         assert!(fit(&json!({"kind": "throne", "box": [500, 300, 600]})).err().unwrap()[0].contains("the kinds are"));
     }
     #[test]

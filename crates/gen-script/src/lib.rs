@@ -347,7 +347,8 @@ mod tests {
         for n in names() {
             let h = help(&n);
             assert!(h.get("errors").is_none(), "{n}: {h}");
-            ok(&n, h["example"].clone());
+            // a script that calls other generators needs the program around it: its example is made by the program in crates/gen3d/tests/examples.rs
+            match make(&n, &h["example"]) { Ok(_) => {} Err(e) if e.iter().any(|x| x.contains("no way to call other generators")) => {} Err(e) => panic!("{n}: {e:?}") }
         }
     }
     #[test]
