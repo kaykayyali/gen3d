@@ -27,8 +27,8 @@ fn make(s) {
     m.add(n::ring("suction_joint_nut", bs, [sx, sy, 290.0], [0.0, 0.0, -1.0], f.K / 2.0, 6, f.af, 12.0));
     m.port("in", [sx, sy, 0.0], [0.0, 0.0, -1.0], #{ kind: "flange", size: dn });
     let cy = sy - f.od / 2.0;
-    m.add(rod("cock_stub", br, [sx, cy + 4.0, 200.0], [sx, cy - 70.0, 200.0], 14.0, 8));
-    m.add(tube("cock_spout", br, [[sx, cy - 60.0, 200.0], [sx, cy - 95.0, 200.0], [sx, cy - 95.0, 150.0]], 11.0, 8));
+    m.add(rod("cock_stub", br, [sx, cy + 4.0, 200.0], [sx, cy - 70.0, 200.0], 14.0, 10));
+    m.add(tube("cock_spout", br, [[sx, cy - 60.0, 200.0], [sx, cy - 95.0, 200.0], [sx, cy - 95.0, 150.0]], 11.0, 10));
     m.add(n::crate("cock_key", br, [sx, cy - 40.0, 232.0], 70.0, 12.0, 10.0));
     m.add(rod("cock_plug", br, [sx, cy - 40.0, 196.0], [sx, cy - 40.0, 230.0], 9.0, 6));
     m.place("chest", gen("valve_chest", #{ size: [210.0, 190.0, ch] }).moved([sx, sy, zc0]));

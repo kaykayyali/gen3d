@@ -39,7 +39,7 @@ fn make(s) {
         for zc in [z1 - 150.0, z1 - 205.0, z1 - 260.0, z0 + 260.0, z0 + 205.0, z0 + 150.0] { k += 1;
             m.add(loft(`${tg}_louvre${k}`, pa, [[[[-lw / 2.0, 0.0], [lw / 2.0, 0.0], [lw / 2.0, 9.0], [-lw / 2.0, 9.0]], 0.0], [[[-lw / 2.0 + 6.0, 0.0], [lw / 2.0 - 6.0, 0.0], [lw / 2.0 - 6.0, 1.5], [-lw / 2.0 + 6.0, 1.5]], 30.0]]).moved([x, yo - 8.5, zc - 15.0]));
             m.add(n::crate(`${tg}_slot${k}`, sl, [x, yo - 0.6, zc - 17.0], lw - 14.0, 1.4, 5.0)); }
-        for e in [0.12, 0.5, 0.88] { m.add(rod(`${tg}_hinge${e}`, pa, [x - hw / 2.0 - 1.0, yo - 5.0, z0 + (z1 - z0) * e - 32.0], [x - hw / 2.0 - 1.0, yo - 5.0, z0 + (z1 - z0) * e + 32.0], 6.5, 8)); }
+        for e in [0.12, 0.5, 0.88] { m.add(rod(`${tg}_hinge${e}`, pa, [x - hw / 2.0 - 1.0, yo - 5.0, z0 + (z1 - z0) * e - 32.0], [x - hw / 2.0 - 1.0, yo - 5.0, z0 + (z1 - z0) * e + 32.0], 6.5, 10)); }
         // hasp on the door, staple on the next door's edge or the frame, padlock through it
         let xl = x + hw / 2.0 - 34.0; let zl = base + 0.52 * (top - base);
         m.add(n::crate(`${tg}_hasp`, ir, [xl + 4.0, yo - 2.0, zl], 62.0, 4.0, 30.0)); m.add(n::hex(`${tg}_hasp_rivet`, ir, [xl - 16.0, yo - 3.0, zl], F, 12.0, 4.0));

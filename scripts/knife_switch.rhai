@@ -16,6 +16,6 @@ fn make(s) {
     m.add(n::sq("jaw_top", br, [0.0, 44.0 * k, 11.0], [0.0, 44.0 * k, 37.0], 20.0 * k)); m.add(n::sq("jaw_low", br, [0.0, -44.0 * k, 11.0], [0.0, -44.0 * k, 37.0], 20.0 * k));
     let hinge = [0.0, -44.0 * k, 30.0];
     m.add(n::crate("blade", n::copper(), [0.0, 6.0 * k, 30.0], 5.0, 112.0 * k, 18.0).turned(hinge, X, a));
-    m.add(rod("grip", bo, [0.0, 56.0 * k, 36.0], [0.0, 56.0 * k, 78.0], 9.0 * k, 8).turned(hinge, X, a));
+    m.add(rod("grip", bo, [0.0, 56.0 * k, 36.0], [0.0, 56.0 * k, 78.0], 9.0 * k, 10).turned(hinge, X, a));
     m
 }

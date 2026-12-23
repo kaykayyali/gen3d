@@ -119,7 +119,7 @@ fn valve_x(tag, o, d, w, rp, body, trim, chain) {
     ps.push(lathe(`${tag}_body`, body, at(o, back, l / 2.0), d, [[0.0, 0.0], [rp + 4.0, 0.0], [1.5 * rp, 0.22 * l], [1.5 * rp, 0.78 * l], [rp + 4.0, l], [0.0, l]], 14));
     ps.push(lathe(`${tag}_bonnet`, body, o, w, [[0.0, 0.0], [1.05 * rp, 0.0], [1.05 * rp, 1.9 * rp], [1.45 * rp, 1.9 * rp], [1.45 * rp, 1.9 * rp + 14.0], [0.7 * rp, 1.9 * rp + 18.0], [0.42 * rp, 3.0 * rp], [0.0, 3.0 * rp]], 12));
     ps.append(ring(`${tag}_bonnet_bolt`, bright(), at(o, w, 1.9 * rp + 14.0), w, 1.22 * rp, k, 0.2 * rp + 8.0, 0.12 * rp + 4.0));
-    ps.push(rod(`${tag}_stem`, bright(), at(o, w, 2.9 * rp), at(o, w, 4.7 * rp + 12.0), 0.18 * rp, 8));
+    ps.push(rod(`${tag}_stem`, bright(), at(o, w, 2.9 * rp), at(o, w, 4.7 * rp + 12.0), 0.18 * rp, 10));
     let wc = at(o, w, 4.6 * rp); let uv = perp(w); let R = 2.3 * rp + 20.0; let p = [];
     if chain != () { let u = uv[0]; let R2 = R + 30.0; let zl = chain + 0.0; let q = [];
         for k in 0..9 { let t = PI() * k.to_float() / 8.0; q.push(vadd(wc, vadd(vmul(u, (R2 + 6.0) * t.cos()), [0.0, 0.0, (R2 + 6.0) * t.sin()]))); }
@@ -129,10 +129,10 @@ fn valve_x(tag, o, d, w, rp, body, trim, chain) {
         for g in [-1.0, 1.0] { ps.push(sq(`${tag}_chain_guide${g}`, body, vadd(at(wc, w, -30.0), vmul(u, g * (R2 + 6.0))), vadd(at(wc, w, -30.0), vadd(vmul(u, g * (R2 + 6.0)), [0.0, 0.0, -0.9 * R2])), 14.0)); }
         ps.push(sq(`${tag}_chain_guide_bar`, body, vadd(at(wc, w, -30.0), vmul(u, -R2 - 13.0)), vadd(at(wc, w, -30.0), vmul(u, R2 + 13.0)), 14.0));
         R = R2 - 26.0; }
-    let ws = arc_steps(24, R, 360.0);                                    // the rim is as round as the quality level asks
+    let ws = arc_steps(32, R, 360.0);                                    // the rim is as round as the quality level asks
     for q in 0..ws { let t = 2.0 * PI() * q.to_float() / ws.to_float(); p.push(vadd(wc, vadd(vmul(uv[0], R * t.cos()), vmul(uv[1], R * t.sin())))); }
-    if chain == () { ps.push(loop_tube(`${tag}_wheel`, trim, p, 0.14 * rp + 4.0, 8)); }
+    if chain == () { ps.push(loop_tube(`${tag}_wheel`, trim, p, 0.14 * rp + 4.0, 10)); }
     for q in 0..4 { let t = PI() / 2.0 * q.to_float() + 0.4; ps.push(rod(`${tag}_spoke${q}`, trim, wc, vadd(wc, vadd(vmul(uv[0], R * t.cos()), vmul(uv[1], R * t.sin()))), 0.09 * rp + 2.5, 4)); }
-    ps.push(rod(`${tag}_wheel_hub`, trim, at(wc, w, -0.16 * rp - 5.0), at(wc, w, 0.16 * rp + 5.0), 0.34 * rp + 4.0, 8));
+    ps.push(rod(`${tag}_wheel_hub`, trim, at(wc, w, -0.16 * rp - 5.0), at(wc, w, 0.16 * rp + 5.0), 0.34 * rp + 4.0, 10));
     ps
 }

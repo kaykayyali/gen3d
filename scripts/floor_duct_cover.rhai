@@ -16,6 +16,6 @@ fn make(s) {
     for i in 0..k { let x = -l / 2.0 + e * (i.to_float() + 0.5);
         m.add(c::bar(`plate${i}`, st, [x, 0.0, 3.0], X, Z, e - 6.0, w, 6.0));
         m.add(n::corners(`plate${i}_screw`, n::bright(), [x, 0.0, 6.0], X, Y, Z, e - 50.0, w - 36.0, 12.0, 1.5));
-        m.add(n::band(`plate${i}_ring`, n::bright(), [x, 0.0, 6.0], Z, 8.0, 15.0, 0.0, 1.5, 8)); }
+        m.add(n::band(`plate${i}_ring`, n::bright(), [x, 0.0, 6.0], Z, 8.0, 15.0, 0.0, 1.5, 10)); }
     m
 }

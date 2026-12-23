@@ -31,7 +31,7 @@ fn make(s) {
     let tx = -(R + 4.0) * 0.7071; let tz = (R + 4.0) * 0.7071;
     m.add(n::cast("terminal", st, [tx - 30.0, 0.0, tz + 30.0], 120.0, 110.0, 90.0, 5.0));
     m.add(c::bar("terminal_lid", n::brass(), [tx - 30.0, -56.0, tz + 30.0], X, F, 96.0, 66.0, 4.0));
-    m.add(rod("gland", n::brass(), [tx - 30.0, 0.0, tz + 70.0], [tx - 30.0, 0.0, tz + 100.0], 18.0, 8));
+    m.add(rod("gland", n::brass(), [tx - 30.0, 0.0, tz + 70.0], [tx - 30.0, 0.0, tz + 100.0], 18.0, 10));
     m.port("power", [tx - 30.0, 0.0, tz + 100.0], Z, #{ kind: "cable", size: 16.0 });
     m
 }

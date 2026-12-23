@@ -21,7 +21,7 @@ fn make(s) {
     m.add(lathe("nozzle", br, [0.0, yc, z0 + Hc - 44.0], Z, [[0.0, 0.0], [0.2 * R, 0.0], [0.2 * R, 14.0], [0.13 * R, 18.0], [0.13 * R, 40.0], [0.17 * R, 44.0], [0.17 * R, 52.0], [0.0, 52.0]], 12));
     m.add(lathe("knob", bs, [0.0, yc, z0 + 6.0], [0.0, 0.0, -1.0], [[0.0, 0.0], [0.2 * R, 0.0], [0.2 * R, 16.0], [0.3 * R, 20.0], [0.3 * R, 34.0], [0.0, 38.0]], 12));
     let zh = z0 + 0.36 * Hc; let rh = R * (1.0 - 0.36 * 0.84) + 2.0;                 // the handle on the cone's side
-    m.add(tube("handle", ir, [[rh - 4.0, yc, zh + 70.0], [rh + 44.0, yc, zh + 60.0], [rh + 50.0, yc, zh - 50.0], [rh + 8.0, yc, zh - 70.0]], 8.0, 8));
+    m.add(tube("handle", ir, [[rh - 4.0, yc, zh + 70.0], [rh + 44.0, yc, zh + 60.0], [rh + 50.0, yc, zh - 50.0], [rh + 8.0, yc, zh - 70.0]], 8.0, 10));
     // the instruction plate: bone enamel, lying on the cone's front, lines of lettering and a roundel
     let tilt = (0.81 * R / (Hc - 122.0)).atan() * 180.0 / PI(); let zp = z0 + 0.42 * Hc; let rp = R * (1.0 - 0.42 * 0.84);
     let plate = [n::crate("plate", bn, [0.0, yc - rp - 1.5, zp], 1.05 * rp, 5.0, 1.9 * R), n::drum("plate_roundel", br, [0.0, yc - rp - 3.0, zp + 0.5 * R], F, 0.24 * R, 0.0, 3.0, 14)];

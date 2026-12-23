@@ -19,10 +19,10 @@ fn make(s) {
     m.add(n::cast("fuel_pump_lid", br, [0.0, py, h + 123.0], 222.0, 92.0, 10.0, 3.0));
     m.add(n::corners("fuel_pump_lid_screw", bs, [0.0, py, h + 128.0], X, Y, Z, 196.0, 66.0, 10.0, 4.0));
     m.add(n::band("fuel_pump_sight_bezel", br, [-55.0, py - 40.0, h + 60.0], F, 0.0, 22.0, 0.0, 7.0, 10));
-    m.add(rod("fuel_pump_sight_glass", n::glass(), [-55.0, py - 45.0, h + 60.0], [-55.0, py - 49.0, h + 60.0], 15.0, 8));
+    m.add(rod("fuel_pump_sight_glass", n::glass(), [-55.0, py - 45.0, h + 60.0], [-55.0, py - 49.0, h + 60.0], 15.0, 10));
     m.add(rod("fuel_pump_bleed", br, [70.0, py - 40.0, h + 85.0], [70.0, py - 58.0, h + 85.0], 7.0, 6));
     m.add(n::sq("fuel_pump_bleed_key", br, [70.0, py - 54.0, h + 72.0], [70.0, py - 54.0, h + 98.0], 6.0));
     m.add(c::bar("fuel_pump_plate", bs, [45.0, py - 41.0, h + 40.0], X, F, 70.0, 26.0, 2.0));
-    let k = 0; for xx in n::opt(s, "plungers", [-60.0, 60.0]) { k += 1; let x = num(xx); m.add(rod(`fuel_plunger${k}`, n::bright(), [x, -d / 2.0 - 7.0, h + 116.0], [x, -d / 2.0 - 7.0, h + 156.0], 15.0, 8)); }
+    let k = 0; for xx in n::opt(s, "plungers", [-60.0, 60.0]) { k += 1; let x = num(xx); m.add(rod(`fuel_plunger${k}`, n::bright(), [x, -d / 2.0 - 7.0, h + 116.0], [x, -d / 2.0 - 7.0, h + 156.0], 15.0, 10)); }
     m
 }

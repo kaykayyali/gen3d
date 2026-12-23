@@ -57,11 +57,11 @@ fn make(s) {
         for e in [-1.0, 1.0] { m.add(n::hex(`casing_bolt${g}_${e}`, bs, [xc + e * 0.27 * bv, g * 0.62 * R0 + g * 0.13 * R0, ph + bh + 18.0], Z, 24.0, 12.0)); } }
     // small things on the casing: priming cup with its cock, air cock, drain plug, gauge on the discharge, nameplate
     let pt = [xc, 0.0, za + R0 + (R - R0) * 0.3 - 8.0];
-    m.add(rod("priming_stem", tr, pt, n::at(pt, Z, 46.0), 9.0, 8)); m.add(rod("priming_cock", tr, n::at(pt, Z, 20.0), vadd(n::at(pt, Z, 20.0), [0.0, -40.0, 0.0]), 6.5, 8));
+    m.add(rod("priming_stem", tr, pt, n::at(pt, Z, 46.0), 9.0, 10)); m.add(rod("priming_cock", tr, n::at(pt, Z, 20.0), vadd(n::at(pt, Z, 20.0), [0.0, -40.0, 0.0]), 6.5, 10));
     m.add(lathe("priming_cup", tr, n::at(pt, Z, 44.0), Z, [[0.0, 0.0], [10.0, 0.0], [34.0, 30.0], [34.0, 36.0], [29.0, 36.0], [8.0, 8.0], [0.0, 8.0]], 16));
     m.add(n::hex("drain_plug", tr, [xc, 0.0, za - R + 4.0], [0.0, 0.0, -1.0], 26.0, 14.0));
     let gp = [xc, yn - rd - 12.0, zt - 0.2 * R];
-    m.add(rod("gauge_stem", tr, vadd(gp, [0.0, 4.0, 0.0]), vadd(gp, [0.0, -34.0, 0.0]), 6.0, 8)); m.add(rod("gauge_riser", tr, vadd(gp, [0.0, -30.0, -4.0]), vadd(gp, [0.0, -30.0, 46.0]), 6.0, 8));
+    m.add(rod("gauge_stem", tr, vadd(gp, [0.0, 4.0, 0.0]), vadd(gp, [0.0, -34.0, 0.0]), 6.0, 10)); m.add(rod("gauge_riser", tr, vadd(gp, [0.0, -30.0, -4.0]), vadd(gp, [0.0, -30.0, 46.0]), 6.0, 10));
     m.add(n::gauge("gauge", vadd(gp, [0.0, -30.0, 46.0 + 0.11 * R + 10.0]), F, 0.11 * R + 12.0));
     m.add(c::bar("nameplate", tr, [bx - 0.12 * bl, -bw / 2.0 - 1.0, ph + bh / 2.0 + 6.0], X, F, 0.62 * R, 30.0, 4.0));
     // ---- shaft, pedestal bearing, coupling, motor

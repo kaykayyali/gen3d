@@ -26,7 +26,7 @@ fn make(s) {
     m.add(n::crate("drawer_case", wd, [cx, yc - 20.0, zc - 66.0], cw, 2.0 * py - ps - 50.0, ch));
     for g in [-1.0, 1.0] { let x = cx + g * cw / 4.0; let y = yc - py - 16.0;
         m.add(n::block(`drawer${g}`, wd, [x, y - 20.0, zc - 66.0], cw / 2.0 - 10.0, 24.0, ch - 14.0, 2.0));
-        m.add(tube(`drawer_pull${g}`, br, [[x - 55.0, y - 31.0, zc - 66.0], [x - 55.0, y - 62.0, zc - 66.0], [x + 55.0, y - 62.0, zc - 66.0], [x + 55.0, y - 31.0, zc - 66.0]], 6.0, 8));
+        m.add(tube(`drawer_pull${g}`, br, [[x - 55.0, y - 31.0, zc - 66.0], [x - 55.0, y - 62.0, zc - 66.0], [x + 55.0, y - 62.0, zc - 66.0], [x + 55.0, y - 31.0, zc - 66.0]], 6.0, 10));
         for e in [-1.0, 1.0] { m.add(lathe(`drawer_rose${g}_${e}`, br, [x + e * 55.0, y - 32.0, zc - 66.0], F, [[0.0, 0.0], [15.0, 0.0], [11.0, 5.0], [0.0, 5.0]], 10)); } }
     // the vise: fixed jaw on the top's front edge, sliding jaw in front of it, a screw with a bar handle
     let vx = -px + 150.0; let jw = 150.0; let jh = 95.0;
@@ -37,7 +37,7 @@ fn make(s) {
     for g in [-1.0, 1.0] { m.add(n::crate(`vise_cheek${g}`, bs, [vx, yf - 24.0 + g * 22.0 - 10.0, zt + jh + 22.0], jw, 8.0, 34.0)); }
     m.add(n::crate("vise_slide", ir, [vx, yf - 20.0, zt + 30.0], 62.0, 170.0, 50.0));
     m.add(rod("vise_screw", bs, [vx, yf - 60.0, zt + 30.0], [vx, yf - 150.0, zt + 30.0], 13.0, 10)); m.add(n::drum("vise_boss", ir, [vx, yf - 84.0, zt + 30.0], F, 26.0, 0.0, 44.0, 12));
-    m.add(rod("vise_bar", bs, [vx, yf - 138.0, zt - 80.0], [vx, yf - 138.0, zt + 150.0], 7.5, 8)); for e in [-80.0, 150.0] { m.add(n::orb(`vise_bar_end${e}`, bs, [vx, yf - 138.0, zt + e], 12.0, 8)); }
+    m.add(rod("vise_bar", bs, [vx, yf - 138.0, zt - 80.0], [vx, yf - 138.0, zt + 150.0], 7.5, 10)); for e in [-80.0, 150.0] { m.add(n::orb(`vise_bar_end${e}`, bs, [vx, yf - 138.0, zt + e], 12.0, 10)); }
     // on the top and behind it
     m.place("oil_can", gen("grease_can", #{ radius: 60, height: 130 }).moved([px - 120.0, yb - 130.0, zt]));
     m.add(n::crate("tray", wd, [0.25 * L - 60.0, yb - 150.0, zt + 9.0], 300.0, 190.0, 18.0)); for g in [-1.0, 1.0] { m.add(n::crate(`tray_side${g}`, wd, [0.25 * L - 60.0, yb - 150.0 + g * 88.0, zt + 34.0], 300.0, 14.0, 50.0)); m.add(n::crate(`tray_end${g}`, wd, [0.25 * L - 60.0 + g * 143.0, yb - 150.0, zt + 34.0], 14.0, 162.0, 50.0)); }

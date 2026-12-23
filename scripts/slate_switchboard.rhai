@@ -34,7 +34,7 @@ fn make(s) {
     let xl = 0.34 * w;
     m.add(n::crate("main_base", st, [xl, yf - 10.0, zf + 10.0], 80.0, 20.0, 150.0));
     m.add(rod("main_lever", bs, [xl, yf - 20.0, zf - 30.0], [xl, yf - 76.0, zf + 60.0], 8.0, 6));
-    m.add(n::orb("main_knob", bo, [xl, yf - 76.0, zf + 60.0], 18.0, 8));
+    m.add(n::orb("main_knob", bo, [xl, yf - 76.0, zf + 60.0], 18.0, 10));
     m.add(c::bar("nameplate", br, [-0.02 * w, yf - 2.0, zf + 84.0], X, F, 150.0, 36.0, 4.0));
     let k = 0;
     for q in n::opt(s, "top", [[0.0, d / 2.0 - 80.0]]) { k += 1; let px = num(q[0]); let py = num(q[1]);
@@ -42,7 +42,7 @@ fn make(s) {
         m.port(if k == 1 { "cable" } else { `cable${k}` }, [px, py, h + 40.0], Z, #{ kind: "cable", size: 28.0 }); }
     if s.contains("feed") && s.feed != () { let px = num(s.feed[0]); let py = num(s.feed[1]);
         m.add(n::crate("feed_box", st, [px, py, -20.0], 90.0, 60.0, 40.0));
-        m.add(rod("feed_gland", br, [px, py, -40.0], [px, py, -70.0], 22.0, 8));
+        m.add(rod("feed_gland", br, [px, py, -40.0], [px, py, -70.0], 22.0, 10));
         m.port("feed", [px, py, -70.0], [0.0, 0.0, -1.0], #{ kind: "cable", size: 40.0 }); }
     m
 }

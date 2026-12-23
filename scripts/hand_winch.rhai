@@ -23,7 +23,7 @@ fn make(s) {
         // crank: arm and grip, one up, one down
         let xa = sgn * (w / 2.0 + t + 40.0); let up = sgn * 0.9 * rw;
         m.add(c::bar(`crank_arm_${nm}`, st, [xa, yc, zc + up / 2.0], Z, [sgn, 0.0, 0.0], n::hi(up, -up) + 40.0, 36.0, 14.0));
-        m.add(rod(`crank_grip_${nm}`, n::bone(), [xa, yc, zc + up], [xa + sgn * 130.0, yc, zc + up], 16.0, 8)); }
+        m.add(rod(`crank_grip_${nm}`, n::bone(), [xa, yc, zc + up], [xa + sgn * 130.0, yc, zc + up], 16.0, 10)); }
     for q in [[-2.2 * rd, 30.0, "a"], [2.2 * rd, 30.0, "b"], [0.5 * (yc + 2.3 * rd), 0.5 * (zc + 20.0), "c"]] {
         m.add(rod(`tie_${q[2]}`, bs, [-w / 2.0 - t - 14.0, q[0], q[1]], [w / 2.0 + t + 14.0, q[0], q[1]], 9.0, 6));
         for sgn in [-1.0, 1.0] { m.add(n::hex(`tie_nut_${q[2]}${sgn}`, bs, [sgn * (w / 2.0 + t), q[0], q[1]], [sgn, 0.0, 0.0], 27.0, 13.0)); } }

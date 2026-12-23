@@ -31,7 +31,7 @@ fn make(s) {
     m.add(n::corners("terminal_screw", bs, [tb[0], tb[1], tb[2] + bh + 4.0], X, Y, Z, bw - 44.0 * k, bd - 44.0 * k, 10.0 * k, 4.0));
     let g = n::opt(s, "gland", "x"); let gd = if g == "up" { Z } else if g == "-x" { [-1.0, 0.0, 0.0] } else { X };
     let gp = if g == "up" { [tb[0] - 0.25 * bw, tb[1], tb[2] + bh] } else { [tb[0] + gd[0] * (bw / 2.0 - 3.0), tb[1], tb[2] + bh / 2.0] };
-    m.add(rod("terminal_gland", br, gp, n::at(gp, gd, 32.0 * k), 20.0 * k, 8));
+    m.add(rod("terminal_gland", br, gp, n::at(gp, gd, 32.0 * k), 20.0 * k, 10));
     m.port("power", n::at(gp, gd, 32.0 * k), gd, #{ kind: "cable", size: 20.0 });
     m.add(c::bar("nameplate", br, [0.0, -dr - 1.0, 0.0], X, F, 0.6 * dr, 0.25 * dr, 4.0));
     m

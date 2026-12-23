@@ -36,7 +36,7 @@ fn make(s) {
     let zc = [22.0 + 0.36 * lh, 22.0 + 0.66 * lh];
     let k = 0; for z in zc { k += 1; mv.push(n::crate(`cross_band${k}`, pl, [0.0, yo - 3.5, z], lw - 2.0 * bw, 9.0, 110.0)); }
     // rivets: round heads along every band
-    let rv = |nm, x, z| rod(nm, pl, [x, yo - 7.0, z], [x, yo - 14.0, z], 11.0, 8);
+    let rv = |nm, x, z| rod(nm, pl, [x, yo - 7.0, z], [x, yo - 14.0, z], 11.0, 10);
     let nz = (lh / 125.0).round().to_int(); let nx = ((lw - 2.0 * bw) / 125.0).round().to_int();
     for g in [-1.0, 1.0] { for i in 0..nz { mv.push(rv.call(`rivet_e${g}_${i}`, g * (lw / 2.0 - bw / 2.0), 22.0 + lh * (i.to_float() + 0.5) / nz.to_float())); } }
     for i in 0..nx { let x = (lw - 2.0 * bw) * ((i.to_float() + 0.5) / nx.to_float() - 0.5);
@@ -48,7 +48,7 @@ fn make(s) {
         mv.push(n::crate(`hinge${k}_strap`, ir, [hs * (lw / 2.0 - 150.0), yo - 15.0, z], 340.0, 14.0, 62.0));
         for e in [0.2, 0.55, 0.9] { mv.push(n::hex(`hinge${k}_bolt${e}`, bs, [hs * (lw / 2.0 - 320.0 * e), yo - 22.0, z], F, 26.0, 10.0)); }
         mv.push(rod(`hinge${k}_eye`, ir, [xh, yh, z - 31.0], [xh, yh, z + 31.0], 20.0, 12));
-        mv.push(rod(`hinge${k}_pin`, bs, [xh, yh, z + 30.0], [xh, yh, z + 44.0], 9.0, 8));
+        mv.push(rod(`hinge${k}_pin`, bs, [xh, yh, z + 30.0], [xh, yh, z + 44.0], 9.0, 10));
         fixed.push(rod(`hinge${k}_cup`, ir, [xh, yh, z - 76.0], [xh, yh, z - 33.0], 20.0, 12));
         fixed.push(n::crate(`hinge${k}_bracket`, ir, [xh + hs * 6.0, (yh + yf) / 2.0 + 8.0, z - 55.0], 30.0, yf - yh - 16.0, 40.0)); }
     // ---- latch dogs on the other three sides: a wedge on the frame, a boss and a lever on the leaf
@@ -66,11 +66,11 @@ fn make(s) {
     // ---- lock box with its keyhole plate, pull handle, a bolted hatch at eye height
     let xl = -hs * (lw / 2.0 - bw - 75.0); let zk = 22.0 + 0.5 * lh;
     mv.push(n::cast("lock_box", ir, [xl, yo - 26.0, zk], 130.0, 44.0, 170.0, 6.0));
-    mv.push(n::crate("lock_plate", br, [xl, yo - 49.5, zk - 20.0], 46.0, 3.0, 84.0)); mv.push(rod("lock_keyhole", n::slate(), [xl, yo - 50.0, zk - 20.0], [xl, yo - 52.5, zk - 20.0], 7.0, 8));
-    mv.push(tube("pull", bs, [[xl, yo - 4.0, zk + 150.0], [xl, yo - 60.0, zk + 150.0], [xl, yo - 60.0, zk + 320.0], [xl, yo - 4.0, zk + 320.0]], 9.0, 8));
+    mv.push(n::crate("lock_plate", br, [xl, yo - 49.5, zk - 20.0], 46.0, 3.0, 84.0)); mv.push(rod("lock_keyhole", n::slate(), [xl, yo - 50.0, zk - 20.0], [xl, yo - 52.5, zk - 20.0], 7.0, 10));
+    mv.push(tube("pull", bs, [[xl, yo - 4.0, zk + 150.0], [xl, yo - 60.0, zk + 150.0], [xl, yo - 60.0, zk + 320.0], [xl, yo - 4.0, zk + 320.0]], 9.0, 10));
     let zh = n::lo(1560.0, 22.0 + 0.76 * lh);
     mv.push(n::crate("hatch", pl, [0.0, yo - 5.0, zh], 200.0, 10.0, 150.0)); mv.append(n::corners("hatch_bolt", bs, [0.0, yo - 9.0, zh], [1.0, 0.0, 0.0], Z, F, 170.0, 120.0, 20.0, 8.0));
-    mv.push(tube("hatch_knob", bs, [[-30.0, yo - 8.0, zh], [-30.0, yo - 34.0, zh], [30.0, yo - 34.0, zh], [30.0, yo - 8.0, zh]], 6.0, 8));
+    mv.push(tube("hatch_knob", bs, [[-30.0, yo - 8.0, zh], [-30.0, yo - 34.0, zh], [30.0, yo - 34.0, zh], [30.0, yo - 8.0, zh]], 6.0, 10));
     // ---- the leaf as it stands
     let ang = hs * deg; let turned = [];
     for p in mv { turned.push(p.turned(o, Z, ang)); }

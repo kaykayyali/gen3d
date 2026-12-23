@@ -17,15 +17,15 @@ fn make(s) {
     m.add(n::ring("barrel_bolt", bs, [0.0, 0.0, 22.0], Z, rp + 20.0, 6, 24.0, 12.0));
     m.add(lathe("gland", br, [0.0, 0.0, hp], Z, [[0.0, 0.0], [56.0, 0.0], [56.0, 16.0], [36.0, 20.0], [36.0, 60.0], [0.0, 60.0]], 12));
     for q in [-1.0, 1.0] {
-        m.add(rod(`leg_a${q}`, ox, [-1.55 * rp, q * rp, 0.0], [-40.0, q * rp, zk], 20.0, 8));
-        m.add(rod(`leg_b${q}`, ox, [1.55 * rp, q * rp, 0.0], [40.0, q * rp, zk], 20.0, 8));
+        m.add(rod(`leg_a${q}`, ox, [-1.55 * rp, q * rp, 0.0], [-40.0, q * rp, zk], 20.0, 10));
+        m.add(rod(`leg_b${q}`, ox, [1.55 * rp, q * rp, 0.0], [40.0, q * rp, zk], 20.0, 10));
         m.add(n::cast(`bearing${q}`, ox, [0.0, q * rp, zk], 130.0, 50.0, 90.0, 8.0));
         m.add(n::oilcup(`oilcup${q}`, [0.0, q * rp, zk + 45.0], 13.0)); }
     m.add(rod("crank_shaft", bs, [0.0, -e * (rp + 40.0), zk], [0.0, e * (rp + 60.0), zk], 22.0, 10));
     m.add(n::drum("crank_disc", st, [0.0, -e * 30.0 - 13.0, zk], Y, rk, 0.0, 26.0, 20));
-    m.add(rod("crank_pin", bs, [0.62 * rk, -e * 34.0, zk], [0.62 * rk, e * 22.0, zk], 13.0, 8));
-    m.add(rod("connecting_rod", bs, [0.62 * rk, e * 12.0, zk], [0.0, e * 12.0, hp + 130.0], 12.0, 8));
-    m.add(rod("plunger_rod", bs, [0.0, 0.0, hp + 50.0], [0.0, 0.0, hp + 150.0], 16.0, 8));
+    m.add(rod("crank_pin", bs, [0.62 * rk, -e * 34.0, zk], [0.62 * rk, e * 22.0, zk], 13.0, 10));
+    m.add(rod("connecting_rod", bs, [0.62 * rk, e * 12.0, zk], [0.0, e * 12.0, hp + 130.0], 12.0, 10));
+    m.add(rod("plunger_rod", bs, [0.0, 0.0, hp + 50.0], [0.0, 0.0, hp + 150.0], 16.0, 10));
     m.add(n::crate("crosshead", st, [0.0, e * 6.0, hp + 130.0], 60.0, 46.0, 44.0));
     let yb = e * (rp + 35.0);
     m.add(lathe("pulley", ox, [0.0, yb - 26.0, zk], Y, [[0.0, 0.0], [rpu, 0.0], [rpu + 6.0, 6.0], [rpu, 12.0], [rpu, 40.0], [rpu + 6.0, 46.0], [rpu, 52.0], [0.0, 52.0]], 24));

@@ -21,16 +21,16 @@ fn make(s) {
     m.add(lathe("injector", br, [0.0, 0.0, zr], Z, [[0.0, 0.0], [26.0, 0.0], [26.0, 30.0], [16.0, 36.0], [16.0, 80.0], [22.0, 84.0], [22.0, 100.0], [8.0, 106.0], [0.0, 106.0]], 10));
     for sx in [-1.0, 1.0] { let nm = if sx < 0.0 { "in" } else { "ex" }; let xv = sx * 78.0;
         m.add(n::spring(`valve_spring_${nm}`, bs, [xv, 45.0, zr], 17.0, 3.5, 66.0, 4.0));
-        m.add(rod(`valve_cap_${nm}`, bs, [xv, 45.0, zr + 62.0], [xv, 45.0, zr + 72.0], 21.0, 8));
+        m.add(rod(`valve_cap_${nm}`, bs, [xv, 45.0, zr + 62.0], [xv, 45.0, zr + 72.0], 21.0, 10));
         m.add(c::bar(`rocker_${nm}`, st, [xv, -30.0, zr + 86.0], Y, Z, 190.0, 26.0, 22.0));
         m.add(rod(`pushrod_${nm}`, bs, [xv, -118.0, zr + 80.0], [xv, ry, -rz], 7.0, 6));
         m.add(n::cast(`rocker_post_${nm}`, ox, [xv, -30.0, zr + 39.0], 34.0, 50.0, 78.0, 5.0)); }
-    m.add(rod("rocker_shaft", bs, [-110.0, -30.0, zr + 86.0], [110.0, -30.0, zr + 86.0], 9.0, 8));
+    m.add(rod("rocker_shaft", bs, [-110.0, -30.0, zr + 86.0], [110.0, -30.0, zr + 86.0], 9.0, 10));
     m.add(rod("exhaust_stub", n::iron(), [60.0, r - 30.0, hc + 55.0], [60.0, ey, hc + 55.0], 42.0, 14));
     m.add(n::band("exhaust_stub_flange", n::iron(), [60.0, r + 2.0, hc + 55.0], Y, 0.0, 66.0, 0.0, 14.0, 14));
     let wy = n::opt(s, "water", [250.0, 200.0]);
-    m.add(tube("water_out", cu, [[-70.0, 90.0, zr - 10.0], [-70.0, 150.0, zr + 150.0], [-70.0, num(wy[1]), zr + 180.0]], 13.0, 8));
-    m.add(tube("water_in", cu, [[0.0, r - 10.0, 80.0], [0.0, num(wy[0]), 80.0], [0.0, num(wy[0]), -20.0]], 13.0, 8));
+    m.add(tube("water_out", cu, [[-70.0, 90.0, zr - 10.0], [-70.0, 150.0, zr + 150.0], [-70.0, num(wy[1]), zr + 180.0]], 13.0, 10));
+    m.add(tube("water_in", cu, [[0.0, r - 10.0, 80.0], [0.0, num(wy[0]), 80.0], [0.0, num(wy[0]), -20.0]], 13.0, 10));
     m.report("top", zr); m.report("injector", [0.0, 0.0, zr + 100.0]); m.report("exhaust", [60.0, ey, hc + 55.0]); m.report("water_out", [-70.0, num(wy[1]), zr + 180.0]); m.report("water_in", [0.0, num(wy[0]), -20.0]);
     m
 }
