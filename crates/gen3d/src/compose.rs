@@ -94,11 +94,13 @@ fn kit_panel(name: &str, b: V3, seed: u64) -> Result<Made, Vec<String>> {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Ask { /** inside width (x), depth (y) and height, mm */ pub room: V3, pub topic: String, #[serde(default = "one")] pub seed: u64, /** the state it is in: a name in conditions.yaml, or the wear itself */ #[serde(default)] pub condition: Value }
+pub struct Ask { /** inside width (x), depth (y) and height, mm */ pub room: V3, pub topic: String, #[serde(default = "one")] pub seed: u64, /** the state it is in: a name in conditions.yaml, or the wear itself */ #[serde(default)] pub condition: Value,
+    /** what the room itself is built of, each a name in materials.yaml: wall, dado, floor, ceiling, skirting */ #[serde(default)] pub surfaces: std::collections::BTreeMap<String, String> }
+pub const SURFACES: [&str; 5] = ["wall", "dado", "floor", "ceiling", "skirting"];
 fn one() -> u64 { 1 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Block { pub room: V3, pub topic: String, pub seed: u64, pub style: String, /** wall thickness */ pub wall: f64, pub boxes: Vec<Slot>, #[serde(default)] pub condition: Value, #[serde(default)] pub notes: Vec<String> }
+pub struct Block { pub room: V3, pub topic: String, pub seed: u64, pub style: String, /** wall thickness */ pub wall: f64, pub boxes: Vec<Slot>, #[serde(default)] pub condition: Value, #[serde(default)] pub surfaces: std::collections::BTreeMap<String, String>, #[serde(default)] pub notes: Vec<String> }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Slot {
     pub id: String, pub kind: String,
@@ -157,9 +159,11 @@ pub fn block(a: &Ask) -> Result<Block, Vec<String>> {
     let t: Topic = serde_json::from_value(ts.get(&a.topic).cloned().ok_or_else(|| vec![format!("there is no topic {}; there are {}", a.topic, ts.keys().cloned().collect::<Vec<_>>().join(", "))])?).map_err(|e| vec![format!("topic {}: {e}", a.topic)])?;
     let [w, d, h] = a.room;
     if w < 2500.0 || d < 2500.0 || !(2200.0..=8000.0).contains(&h) || w > 40000.0 || d > 40000.0 { return Err(vec!["room is [width, depth, height] in mm: 2500 to 40000 wide and deep, 2200 to 8000 high".into()]); }
+    let wrong: Vec<String> = a.surfaces.iter().filter_map(|(k, v)| if !SURFACES.contains(&k.as_str()) { Some(format!("a room has no surface {k}; it has {}", SURFACES.join(", "))) } else { shape::materials::recipe(v).err().map(|e| format!("surface {k}: {e}")) }).collect();
+    if !wrong.is_empty() { return Err(wrong); }
     let wall = 150.0;
     let mut dice = Dice::of(a.seed, 1);
-    let mut out = Block { room: a.room, topic: a.topic.clone(), seed: a.seed, style: t.style.clone(), wall, condition: a.condition.clone(), boxes: vec![], notes: vec![] };
+    let mut out = Block { room: a.room, topic: a.topic.clone(), seed: a.seed, style: t.style.clone(), wall, condition: a.condition.clone(), surfaces: a.surfaces.clone(), boxes: vec![], notes: vec![] };
     let len = |i: usize| if i % 2 == 0 { w } else { d };
     // a slot with its back on wall i, its middle u along the wall (seen from inside, left to right is -u to +u in its own frame)
     let on_wall = |i: usize, u: f64, size: V3, z: f64, sink: f64| -> (V3, f64) {
@@ -354,7 +358,7 @@ mod tests {
     use super::*;
     /// the prototype's scripts and topics are not in `scripts/` (no briefs): the tests name both folders
     fn proto() { let r = concat!(env!("CARGO_MANIFEST_DIR"), "/../.."); std::env::set_var("GEN3D_SCRIPTS", format!("{r}/scripts-proto;{r}/scripts")); gen_script::hooks(crate::scene::call, fit); }
-    fn ask(seed: u64) -> Ask { Ask { room: [7000.0, 5000.0, 2800.0], topic: "maintenance".into(), seed, condition: Value::Null } }
+    fn ask(seed: u64) -> Ask { Ask { room: [7000.0, 5000.0, 2800.0], topic: "maintenance".into(), seed, condition: Value::Null, surfaces: Default::default() } }
     #[test]
     fn a_seed_gives_the_same_room_again_and_another_seed_another() {
         proto();
@@ -405,6 +409,17 @@ mod tests {
         c.boxes[i].kind = "throne".into(); c.boxes[i].gen = None;
         let r = fill(&c, &how).unwrap().report;
         assert!(r["boxes"].as_array().unwrap().iter().any(|x| x["kind"] == "throne" && x["gray"][0].as_str().unwrap().contains("no generator makes a throne")), "{r}");
+    }
+    #[test]
+    fn an_ask_says_what_the_room_is_built_of() {
+        proto();
+        let a: Ask = serde_json::from_value(json!({"room": [5000, 4000, 2800], "topic": "maintenance", "surfaces": {"wall": "white_tile", "floor": "tread_plate"}})).unwrap();
+        let parts = crate::shell::make(&block(&a).unwrap(), None);
+        let of = |n: &str| parts.iter().find(|p| p.name.starts_with(n)).unwrap().material;
+        assert_eq!((of("room.wall_").of, of("room.floor").of, of("room.dado_").of, of("room.floor").metallic), ("white_tile", "tread_plate", "wall_paint", 1.0));
+        assert!(of("room.wall_").color[0] > 0.7 && of("room.wall_").name == "M_Room_Wall");
+        let no = |s: Value| block(&serde_json::from_value(json!({"room": [5000, 4000, 2800], "topic": "maintenance", "surfaces": s})).unwrap()).err().unwrap();
+        assert!(no(json!({"roof": "brick_wall"}))[0].contains("it has wall, dado") && no(json!({"wall": "velvet"}))[0].contains("there is no material velvet"));
     }
     #[test]
     fn a_generator_that_calls_itself_is_stopped_with_the_reason() {

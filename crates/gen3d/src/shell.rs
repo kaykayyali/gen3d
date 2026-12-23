@@ -20,7 +20,11 @@ type Rect = [f64; 4];
 pub fn make(b: &Block, top: Option<f64>) -> Vec<Part> {
     let [w, d, h] = b.room;
     let t = b.wall;
-    let mut out = vec![cuboid("room.floor", FLOOR, [-w / 2.0 - t, -d / 2.0 - t, -100.0], [w / 2.0 + t, d / 2.0 + t, 0.0])];
+    // what the ask says a surface is built of takes the place of the paint ({"surfaces": {"wall": "white_tile"}})
+    let pick = |m: Material, key: &str| b.surfaces.get(key).and_then(|n| shape::materials::surface(m, n).ok()).unwrap_or(m);
+    let (m_floor, m_wall, m_dado, m_skirt, m_ceiling) = (pick(FLOOR, "floor"), pick(WALL, "wall"), pick(DADO, "dado"), pick(SKIRT, "skirting"), pick(CEILING, "ceiling"));
+    let one_wall = b.surfaces.get("wall").is_some() && b.surfaces.get("wall") == b.surfaces.get("dado");      // no band where nothing changes
+    let mut out = vec![cuboid("room.floor", m_floor, [-w / 2.0 - t, -d / 2.0 - t, -100.0], [w / 2.0 + t, d / 2.0 + t, 0.0])];
     let high = top.unwrap_or(h).min(h);
     for (i, (wn, turn)) in WALLS.iter().enumerate() {
         // in the wall's own frame: along u, its inside face at y = half, outwards from there
@@ -39,17 +43,17 @@ pub fn make(b: &Block, top: Option<f64>) -> Vec<Part> {
         let ends: Vec<(f64, f64)> = gaps.iter().map(|g| { let r = (u, g.0); u = g.1; r }).collect::<Vec<_>>().into_iter().chain([(gaps.last().map_or(-l / 2.0, |g| g.1), l / 2.0)]).collect();
         for (k, (a, z)) in ends.into_iter().enumerate() {
             let split = DADO_H.min(high);
-            put(format!("room.dado_{wn}{k}"), DADO, [a, half, 0.0], [z, half + t, split]);
-            put(format!("room.wall_{wn}{k}"), WALL, [a, half, split], [z, half + t, high]);
+            put(format!("room.dado_{wn}{k}"), m_dado, [a, half, 0.0], [z, half + t, split]);
+            put(format!("room.wall_{wn}{k}"), m_wall, [a, half, split], [z, half + t, high]);
             let (ia, iz) = (a.max(-inner), z.min(inner));
-            put(format!("room.skirt_{wn}{k}"), SKIRT, [ia, half - 14.0, 0.0], [iz, half + 1.0, 110.0]);
-            if high > DADO_H + 40.0 { put(format!("room.dado_{wn}{k}_band"), BAND, [ia, half - 2.0, DADO_H - 20.0], [iz, half + 1.0, DADO_H + 20.0]); }
+            put(format!("room.skirt_{wn}{k}"), m_skirt, [ia, half - 14.0, 0.0], [iz, half + 1.0, 110.0]);
+            if high > DADO_H + 40.0 && !one_wall { put(format!("room.dado_{wn}{k}_band"), BAND, [ia, half - 2.0, DADO_H - 20.0], [iz, half + 1.0, DADO_H + 20.0]); }
         }
-        for (k, g) in gaps.iter().enumerate() { put(format!("room.wall_{wn}{k}_over"), WALL, [g.0, half, g.2], [g.1, half + t, high]); }
+        for (k, g) in gaps.iter().enumerate() { put(format!("room.wall_{wn}{k}_over"), m_wall, [g.0, half, g.2], [g.1, half + t, high]); }
     }
     lines(b, &mut out);
     if top.is_none() {
-        out.push(cuboid("room.ceiling", CEILING, [-w / 2.0 - t, -d / 2.0 - t, h], [w / 2.0 + t, d / 2.0 + t, h + 120.0]));
+        out.push(cuboid("room.ceiling", m_ceiling, [-w / 2.0 - t, -d / 2.0 - t, h], [w / 2.0 + t, d / 2.0 + t, h + 120.0]));
         // beams across the short way, lamps in rows between them
         let long_x = w >= d;
         let (long, short) = if long_x { (w, d) } else { (d, w) };

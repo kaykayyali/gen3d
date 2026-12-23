@@ -4,6 +4,7 @@
 //! gen3d refine <part.glb> --out finer.glb --quality hero           the same item again from the recipe in the file
 //! gen3d lod <part.glb> --out base [--levels hero,game,draft]       base_hero.glb, base_game.glb ... one report
 //! gen3d measure <part.glb> [--against fine.glb]
+//! gen3d materials <name> [--condition filthy]                   one recipe as it stands, with the condition laid over it
 //! gen3d materials                                               what things can be made of, and the states they can be in
 //! make and room take --condition <name, or {"dirt": 0.6, "rust": 0.4}>
 //! Prints one JSON report. Exit 0: made. 1: the spec cannot work, with what would. 2: wrong use.
@@ -122,6 +123,7 @@ fn main() {
     let glb = |f: &str| measure::read(f).unwrap_or_else(|e| no(2, vec![e]));
     match w[..] {
         ["materials"] => stop(0, shape::materials::list()),
+        ["materials", name] => match shape::materials::full(name) { Ok(r) => stop(0, r), Err(e) => no(2, vec![e]) },
         ["list"] => stop(0, help().iter().map(|h| json!({"name": h["name"], "makes": h["makes"]})).collect()),
         ["params", g] => match help().into_iter().find(|h| h["name"] == g) { Some(h) => stop(0, h), None => no(2, vec![format!("there is no generator {g}; see gen3d list")]) },
         ["make", g, file] if out.is_some() => {

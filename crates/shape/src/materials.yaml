@@ -12,6 +12,48 @@
 # bump and vary: pattern is noise, clouds, grunge, scratches, smudges, brushed, cells, stripes, weave, woodGrain, hammered;
 #   mm is how large one mark is; shade makes it darker (0.6) or lighter (1.2); rough adds to the roughness; amount 0 to 1
 # rusts: a condition may put rust on it. base: a TextureCraft material to start from in place of the plain colour.
+#
+# STRUCTURE: a surface that is built of pieces (bricks, tiles, lugs, corrugations) says so with `structure`, in mm. It is made
+# into a real material file by review/matcraft.py (MaterialCraft: <name>.sbs, <name>.mcmat with live colour, relief, dirt,
+# stains, wear and seed, and its maps), and the bake lays it over the model at its true size. Everything else a recipe has
+# still works with it: from, wear, vary, also_vary, and the room's condition.
+#   kind        settings (mm)                                              what they mean
+#   brick       size [long, high], joint, bond, relief, vary               bond: running | stack | third; relief: how deep the joint is
+#   tile        size [wide, high], joint, bond, relief, vary               glazed wall or floor tile; bond: stack | running
+#   block       size [long, high], joint, bond, relief, vary               painted blockwork: the paint goes over the joints
+#   planks      size [long, wide], joint, relief, vary                     boards with their grain, ends at random
+#   formwork    size [wide, high], joint, ties [across, up], hole, relief  cast concrete: panel joints and the holes of the ties
+#   checker     lug [long, wide], pitch, relief                            tread plate: raised lugs, crosswise in turn
+#   corrugated  pitch, sheet, relief, run                                  sheet: wave to wave, cover width of a sheet; run: vertical | horizontal
+#   stripes     width, angle                                               hazard marking: color and joint_color in turn; angle 45, -45, 0 or 90
+#   perforated  hole, pitch, pattern                                       round holes; pattern: staggered | square
+#   grating     bar, pitch [across, along]                                 open floor grating
+# all kinds: joint_color "#rrggbb" (mortar, grout, the second stripe), on: wall | floor (dirt runs down a wall, lies in patches
+# on a floor), vary 0 to 1 (how much one piece differs from the next). Next to structure a recipe says its colour:
+#   color "#rrggbb", rough 0 to 1, metal 0 or 1; `under` is what shows where the top coat is worn off.
+#
+# FROM A SENTENCE TO YAML. Work through four questions, in this order:
+#   1. Which surfaces does the sentence name? A room has wall, dado (the wall's lower 1.2 m), floor, ceiling, skirting.
+#      What it does not name stays as it is: leave it out.
+#   2. For each: is there a recipe that is already that (gen3d materials)? Use its name. If only the size, colour or state
+#      differs, write a recipe of your own in a *.materials.yaml next to the scripts, `from:` the nearest one, and change only
+#      what the sentence says. Never copy a whole recipe.
+#   3. A word about one surface ("old", "cracked", "stained" tiles) is that recipe's wear: dirt, grime, stains, chips, edges, 0 to 1.
+#      0.3 is "used", 0.6 is "old", 0.9 is "ruined".
+#   4. A word about the whole room ("greasy", "abandoned", "spotless") is the condition, once, in the ask: new, kept, worn,
+#      dusty, greasy, filthy, rusted_out. Do not also write it into each recipe.
+#
+#   "a greasy machine room with old white tiles and a checker plate floor"
+#     room.materials.yaml:   old_white_tile: {from: white_tile, wear: {stains: 0.5, chips: 0.3, dirt: 0.5}}
+#     ask:   {"room": [7000, 5000, 2800], "topic": "maintenance", "condition": "greasy",
+#             "surfaces": {"wall": "old_white_tile", "dado": "old_white_tile", "floor": "tread_plate"}}
+#   "an abandoned brick boiler house, yellow London brick, concrete floor"
+#     room.materials.yaml:   london_brick: {from: brick_wall, color: "#b39a5c", structure: {vary: 0.4}}
+#     ask:   {..., "condition": "rusted_out", "surfaces": {"wall": "london_brick", "dado": "london_brick", "floor": "concrete"}}
+#   "a clean plant room: painted block walls, green to shoulder height, hazard stripes round the pump"
+#     room.materials.yaml:   green_block: {from: block_wall, color: "#3f6b57"}
+#     ask:   {..., "condition": "kept", "surfaces": {"wall": "block_wall", "dado": "green_block"}}
+#     the stripes are not a surface of the room: a generator names them on its own part, mat("M_Guard", ..., "hazard_stripes")
 
 powder_coat:
   what: "sheet steel with baked paint: cabinets, lockers"
@@ -143,3 +185,95 @@ wall_paint:
   vary:
     - {pattern: clouds, mm: 900, shade: 0.88, amount: 0.45}
     - {pattern: grunge, mm: 600, shade: 0.82, amount: 0.25}
+
+# surfaces that are built of pieces: see STRUCTURE above
+brick_wall:
+  what: "fired clay brick in mortar, 215 x 65 mm, stretcher bond"
+  color: "#8a4b38"
+  rough: 0.86
+  structure: {kind: brick, size: [215, 65], joint: 10, bond: running, relief: 4, vary: 0.35}
+  wear: {dirt: 0.25, stains: 0.15}
+  vary:
+    - {pattern: clouds, mm: 1400, shade: 0.82, amount: 0.4}
+white_tile:
+  what: "glazed white wall tile, 150 mm square, grey grout"
+  color: "#e4e2d9"
+  rough: 0.14
+  under: "#b9a48c"
+  structure: {kind: tile, size: [150, 150], joint: 3, bond: stack, relief: 1.2, vary: 0.05, joint_color: "#7d7a73"}
+  wear: {dirt: 0.2}
+  vary:
+    - {pattern: clouds, mm: 1200, shade: 0.93, amount: 0.3}
+quarry_tile:
+  what: "unglazed red floor tile, 150 mm square"
+  from: white_tile
+  color: "#7a3b2a"
+  rough: 0.6
+  under: "#8a4b38"
+  structure: {joint: 8, relief: 1.5, vary: 0.2, joint_color: "#56524b", on: floor}
+  wear: {dirt: 0.35}
+block_wall:
+  what: "painted concrete blockwork, 440 x 215 mm"
+  color: "#c4c3ba"
+  rough: 0.7
+  under: "#8e8c86"
+  structure: {kind: block, size: [440, 215], joint: 10, bond: running, relief: 2.5, vary: 0.05}
+  wear: {dirt: 0.3, stains: 0.2, chips: 0.1}
+  vary:
+    - {pattern: clouds, mm: 1500, shade: 0.9, amount: 0.4}
+plank_floor:
+  what: "boarded floor, 140 mm boards"
+  color: "#7b5b3d"
+  rough: 0.62
+  under: "#9a8468"
+  structure: {kind: planks, size: [1200, 140], joint: 3, relief: 2, vary: 0.3}
+  wear: {dirt: 0.35, grime: 0.2}
+formwork_concrete:
+  what: "cast concrete as it left the formwork: panel joints and tie holes"
+  color: "#8f8d86"
+  rough: 0.8
+  structure: {kind: formwork, size: [2440, 1220], joint: 4, ties: [610, 610], hole: 22, relief: 3, vary: 0.12}
+  wear: {dirt: 0.3, stains: 0.3}
+  vary:
+    - {pattern: clouds, mm: 1800, shade: 0.85, amount: 0.4}
+tread_plate:
+  what: "steel checker plate: floors, steps, covers"
+  rusts: true
+  color: "#8c8f93"
+  rough: 0.4
+  metal: 1
+  under: steel
+  structure: {kind: checker, lug: [28, 8], pitch: 30, relief: 1.6}
+  wear: {dirt: 0.4, grime: 0.3, edges: 0.3}
+corrugated_sheet:
+  what: "galvanized corrugated sheet, 76 mm wave"
+  rusts: true
+  color: "#a4a7a3"
+  rough: 0.42
+  metal: 1
+  under: "#6b3a22"
+  structure: {kind: corrugated, pitch: 76.2, sheet: 762, relief: 18, run: vertical}
+  wear: {dirt: 0.3, stains: 0.2}
+hazard_stripes:
+  what: "yellow and black warning paint, 100 mm stripes"
+  color: "#d2a106"
+  rough: 0.55
+  under: "#77756f"
+  structure: {kind: stripes, width: 100, angle: 45, joint_color: "#141414"}
+  wear: {dirt: 0.3, chips: 0.25}
+perforated_sheet:
+  what: "perforated steel sheet, 8 mm holes"
+  rusts: true
+  color: "#9a9d9f"
+  rough: 0.45
+  metal: 1
+  structure: {kind: perforated, hole: 8, pitch: 12, pattern: staggered}
+  wear: {dirt: 0.3}
+floor_grating:
+  what: "open steel floor grating, 30 x 100 mm"
+  rusts: true
+  color: "#8d9092"
+  rough: 0.5
+  metal: 1
+  structure: {kind: grating, bar: 5, pitch: [30, 100]}
+  wear: {dirt: 0.35, grime: 0.2}

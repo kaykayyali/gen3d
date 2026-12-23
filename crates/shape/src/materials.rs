@@ -15,7 +15,9 @@ fn with<T>(f: impl FnOnce(&mut Book) -> T) -> T {
 
 const WEAR: [&str; 7] = ["edges", "chips", "dirt", "grime", "dust", "stains", "rust"];
 const PATTERNS: [&str; 11] = ["noise", "clouds", "grunge", "scratches", "smudges", "brushed", "cells", "stripes", "weave", "woodGrain", "hammered"];
-const KEYS: [&str; 9] = ["what", "from", "rusts", "base", "under", "wear", "bump", "vary", "also_vary"];
+const KEYS: [&str; 13] = ["what", "from", "rusts", "base", "under", "wear", "bump", "vary", "also_vary", "structure", "color", "rough", "metal"];
+/// What a surface can be built of; review/matcraft.py makes each as a MaterialCraft material and knows their settings.
+const STRUCTURES: [&str; 10] = ["brick", "tile", "block", "planks", "formwork", "checker", "corrugated", "stripes", "perforated", "grating"];
 
 fn check(name: &str, m: &Value) -> Vec<String> {
     let mut bad = vec![];
@@ -25,6 +27,15 @@ fn check(name: &str, m: &Value) -> Vec<String> {
         if !WEAR.contains(&k.as_str()) { bad.push(format!("{name}: there is no wear {k}; there are {}", WEAR.join(", "))); }
         else if !v.as_f64().is_some_and(|x| (-1.0..=1.0).contains(&x)) { bad.push(format!("{name}: wear {k} is a number from 0 to 1")); }
     }
+    if let Some(s) = m.get("structure") {
+        // one that builds on another may leave the kind to it
+        if !(s["kind"].as_str().is_some_and(|k| STRUCTURES.contains(&k)) || s["kind"].is_null() && m["from"].is_string()) { bad.push(format!("{name}: a structure has a kind; there are {}", STRUCTURES.join(", "))); }
+        for (k, v) in s.as_object().into_iter().flatten() {
+            let size = |x: &Value| x.as_f64().is_some_and(|x| x >= 0.0);
+            if !(v.is_string() || size(v) || v.as_array().is_some_and(|a| (2..=3).contains(&a.len()) && a.iter().all(size))) { bad.push(format!("{name}: structure {k} is a size in mm, a pair of sizes or a word")); }
+        }
+    }
+    if m.get("color").is_some() && tint(&m["color"]).is_none() { bad.push(format!("{name}: color is \"#rrggbb\"")); }
     for l in [&m["bump"]].into_iter().chain(m["vary"].as_array().into_iter().flatten()).chain(m["also_vary"].as_array().into_iter().flatten()).filter(|l| !l.is_null()) {
         if !l["pattern"].as_str().is_some_and(|p| PATTERNS.contains(&p)) { bad.push(format!("{name}: pattern {} is not known; there are {}", l["pattern"], PATTERNS.join(", "))); }
         if !l["mm"].as_f64().is_some_and(|x| x >= 0.2) { bad.push(format!("{name}: a {} layer needs mm, the size of one mark, 0.2 or more", l["pattern"].as_str().unwrap_or("pattern"))); }
@@ -56,7 +67,7 @@ pub fn recipe(name: &str) -> Result<Value, String> {
     let mut out = json!({});
     for m in chain.into_iter().rev() { for (k, v) in m.as_object().unwrap() { match k.as_str() {
         "from" => {}
-        "wear" => { if out["wear"].is_null() { out["wear"] = json!({}); } for (w, x) in v.as_object().into_iter().flatten() { out["wear"][w] = x.clone(); } }
+        "wear" | "structure" => { if out[k].is_null() { out[k] = json!({}); } for (w, x) in v.as_object().into_iter().flatten() { out[k][w] = x.clone(); } }
         "also_vary" => { if out["vary"].is_null() { out["vary"] = json!([]); } out["vary"].as_array_mut().unwrap().extend(v.as_array().cloned().unwrap_or_default()); }
         _ => out[k] = v.clone(),
     } } }
@@ -82,8 +93,28 @@ pub fn condition(c: &Value) -> Result<(), Vec<String>> {
     with(|b| b.now = now);
     Ok(())
 }
+/// "#rrggbb" as the linear colour a material has.
+fn tint(c: &Value) -> Option<[f64; 3]> {
+    let h = c.as_str()?.strip_prefix('#').filter(|h| h.len() == 6)?;
+    let mut out = [0.0; 3];
+    for (i, o) in out.iter_mut().enumerate() { let x = u8::from_str_radix(&h[2 * i..2 * i + 2], 16).ok()? as f64 / 255.0; *o = ((if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }) * 1e4).round() / 1e4; }
+    Some(out)
+}
+/// A surface that is asked for by name ({"surfaces": {"wall": "white_tile"}}): the piece keeps its name and takes the recipe,
+/// with the colour, metal and roughness the recipe says it has.
+pub fn surface(m: crate::Material, name: &str) -> Result<crate::Material, String> {
+    let r = recipe(name)?;
+    let mut m = m.of(Box::leak(name.to_string().into_boxed_str()));
+    if let Some(c) = tint(&r["color"]) { m.color = c; }
+    if let Some(x) = r["metal"].as_f64() { m.metallic = x; }
+    if let Some(x) = r["rough"].as_f64() { m.roughness = x; }
+    Ok(m)
+}
+/// One recipe as it stands now, with the condition laid over it: `gen3d materials <name>`, which review/matcraft.py reads.
+pub fn full(name: &str) -> Result<Value, String> { recipe(name)?; Ok(laid(name, 0.0, 0.5, true)) }
 /// What goes into the file for one material.
-pub fn finished(of: &str, metallic: f64, roughness: f64) -> Value {
+pub fn finished(of: &str, metallic: f64, roughness: f64) -> Value { laid(of, metallic, roughness, false) }
+fn laid(of: &str, metallic: f64, roughness: f64, whole: bool) -> Value {
     // nobody said what it is made of: bare metal, something glossy, or painted steel
     let name = if !of.is_empty() { of } else if metallic > 0.5 { "steel" } else if roughness < 0.2 { "print" } else { "powder_coat" };
     let Ok(mut r) = recipe(name) else { return Value::Null };
@@ -98,7 +129,8 @@ pub fn finished(of: &str, metallic: f64, roughness: f64) -> Value {
         if let Some(l) = c["vary"].as_array() { if r["vary"].is_null() { r["vary"] = json!([]); } r["vary"].as_array_mut().unwrap().extend(l.iter().cloned()); }
     }
     if let Some(w) = r["wear"].as_object_mut() { w.retain(|_, v| v.as_f64().unwrap_or(0.0) > 0.0); }
-    for k in ["what", "rusts"] { r.as_object_mut().unwrap().remove(k); }
+    // the colour is the generator's to give: it is in the model already
+    for k in if whole { &["what"][..] } else { &["what", "rusts", "color", "rough", "metal"][..] } { r.as_object_mut().unwrap().remove(*k); }
     r
 }
 
@@ -124,5 +156,17 @@ mod tests {
         assert!(finished("enamel", 0.2, 0.5)["wear"]["edges"].is_null());
         assert!(condition(&json!("sparkling")).unwrap_err()[0].contains("there are dusty"));
         condition(&Value::Null).unwrap();
+        // a structure builds on another like wear does, and goes into the file with the condition over it
+        learn("old_tile: {from: white_tile, structure: {size: [100, 100]}, also_vary: [{pattern: grunge, mm: 300, shade: 0.7, amount: 0.3}]}", "t", false).unwrap();
+        let t = recipe("old_tile").unwrap();
+        assert_eq!((t["structure"]["kind"].as_str(), t["structure"]["size"][0].as_f64(), &t["structure"]["joint"]), (Some("tile"), Some(100.0), &recipe("white_tile").unwrap()["structure"]["joint"]));
+        condition(&json!("filthy")).unwrap();
+        let f = finished("old_tile", 0.0, 0.2);
+        assert!(f["structure"]["kind"] == "tile" && f["wear"]["dirt"].as_f64().unwrap() > 0.6 && f["color"].is_null() && full("old_tile").unwrap()["color"].is_string(), "{f}");
+        condition(&Value::Null).unwrap();
+        assert!(learn("x: {structure: {kind: marble}}", "t", false).unwrap_err()[0].contains("there are brick, tile"));
+        let m = surface(crate::Material::new("M_Wall", [0.5; 3], 0.0, 0.9), "tread_plate").unwrap();
+        assert!(m.of == "tread_plate" && m.metallic == 1.0 && m.name == "M_Wall");
+        for n in names() { if let Some(s) = recipe(&n).unwrap().get("structure") { assert!(STRUCTURES.contains(&s["kind"].as_str().unwrap()), "{n}"); } }
     }
 }
