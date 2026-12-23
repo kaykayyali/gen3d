@@ -10,8 +10,8 @@ for it. What the generator does vouch for (closed, right way out, no empty trian
 build. --full-check adds the slow proof of the mesh (surfaces crossing themselves, faces in one plane, folded or
 overlapping UVs): run it when a generator is new or has changed, not for every model it makes (Kay, 2026-12-22).
 
-The finish of each material comes from the scene ("finish" on a material) or, for the engine's own materials
-(screws, bolts, lamp trim, lens ...), from DEFAULTS below. The skill is found at TEXTURE_BAKE, else in the installed
+The finish of each material comes from the scene ("finish" on a material), else from the recipe gen3d wrote into the model:
+what it is made of (crates/shape/src/materials.yaml) and the condition it is in (conditions.yaml). The skill is found at TEXTURE_BAKE, else in the installed
 skills (~/.claude/skills/texture-bake), else in the agent-base checkout. Python 3 stdlib only.
 """
 import argparse, array, json, os, shutil, subprocess, sys, tempfile, time
@@ -29,27 +29,41 @@ SKILL = skill_dir()
 sys.path.insert(0, str(SKILL))
 import glb, tc  # noqa: E402
 
-# the engine's own materials, by glTF material name: a finish like a scene's
-DEFAULTS = {
-    "M_Screw_BlackOxide": {"base": "steel_dark", "wear": {"edges": 0.5}},
-    "M_Bolt_Zinc": {"base": "galvanized", "wear": {"dirt": 0.4}},
-    "M_Rivet": {"base": "aluminium", "wear": {"dirt": 0.3}},
-    "M_Lamp_Trim": {"base": "steel_stainless", "wear": {"dirt": 0.3, "grime": 0.2}},
-    "M_Lamp_Lens": {"base": "glass_frosted", "wear": {}},
-    "M_Fitting_Steel": {"base": "steel", "wear": {"dirt": 0.4}},
-}
-
-
-def finishes(names, scene_mats):
-    """A finish per glTF material: the scene's own (M_<name>), else the engine's default; the skill fills the rest."""
+def finishes(mats, scene_mats):
+    """A finish per glTF material: the scene's own (M_<name>), else the recipe the model carries (materials.yaml, with the
+    room's condition worked in); the skill fills the rest."""
     out = {}
-    for n in names:
+    for m in mats:
+        n = m["name"]
         s = scene_mats.get(n[2:]) if n.startswith("M_") else None
-        if s and "finish" in s:
-            out[n] = s["finish"]
-        elif n in DEFAULTS:
-            out[n] = DEFAULTS[n]
+        if s and "finish" in s: out[n] = s["finish"]
+        elif (m.get("extras") or {}).get("finish"): out[n] = m["extras"]["finish"]
     return out
+
+
+def grained(reach):
+    """tc.py's layers with a recipe's `bump` and `vary` put between the base and the wear. The patterns are laid through the
+    model from three sides, not along its UVs, so they cross a seam unbroken and are as large as the recipe says on every part.
+    reach: half the model's diagonal in mm, the size TextureCraft gives one mark at scale 1."""
+    plain = tc.layer_steps
+    def steps(f, base_dir, work, scraped=None):
+        bare = {k: v for k, v in f.items() if k != "wear"}
+        out = plain(bare, base_dir, work)
+        def pattern(p, floor=2.0): return {"procedural": p["pattern"], "scale": round(reach / max(p["mm"], floor), 3)}
+        b = f.get("bump")
+        if b:
+            a = b.get("amount", 0.2) * 0.02
+            out.append(("layer.fill.set", {"channel": "height", **pattern(b), "low": -a, "high": a}))
+            out.append(("layer.fill.projection", {"projection": "triplanar"}))
+        for i, p in enumerate(f.get("vary") or []):
+            c = [max(0.0, min(1.0, x * p.get("shade", 1.0))) for x in f["color"]]
+            r = max(0.04, min(1.0, f["roughness"] + p.get("rough", 0.0)))
+            out += [("layer.add.fill", {"name": f"{p['pattern']} {i + 1}", "color": c, "roughness": r, "metallic": f["metallic"]}),
+                    ("_mask", [("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.35, **pattern(p)})]),
+                    ("layer.blend", {"channel": "all", "opacity": p.get("amount", 0.3)})]
+        # the wear goes on last: what plain() makes of it, without its base
+        return out + plain(f, base_dir, work, scraped)[len(plain(bare, base_dir, work)):]
+    return steps
 
 
 Q = 1e-5   # 10 micrometres: the same point in both files
@@ -174,6 +188,17 @@ def density(path):
     return {m: (uv / (g * 1e6)) ** 0.5 for m, (g, uv) in area.items() if g > 0}
 
 
+def half_diagonal(path):
+    j, b = glb.read(path)
+    w = glb.world(j); lo, hi = [1e9] * 3, [-1e9] * 3
+    for ni, nd in enumerate(j["nodes"]):
+        for p in j["meshes"][nd["mesh"]]["primitives"] if "mesh" in nd else []:
+            for v in glb.get(j, b, p["attributes"]["POSITION"]):
+                q = [sum(w[ni][r][c] * v[c] for c in range(3)) + w[ni][r][3] for r in range(3)]
+                lo, hi = list(map(min, lo, q)), list(map(max, hi, q))
+    return 500.0 * sum((y - x) ** 2 for x, y in zip(lo, hi)) ** 0.5
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("scene"); ap.add_argument("glb"); ap.add_argument("out")
@@ -214,7 +239,8 @@ def main():
                           "mesh_gate": ("pass" if A.full_check else "not run") if proven else {k: (mesh.get(k) if not isinstance(mesh.get(k), list) else mesh[k][:8]) for k in keys if mesh.get(k)},
                           "uv_glb": str(uv)}, indent=1))
         sys.exit(1)
-    rep = tc.bake(uv, finishes([m["name"] for m in ji["materials"]], scene.get("materials", {})), work / "tc", A.size,
+    tc.layer_steps = grained(half_diagonal(uv))
+    rep = tc.bake(uv, finishes(ji["materials"], scene.get("materials", {})), work / "tc", A.size,
                   base_dir=Path(A.scene).parent if A.scene != "-" else Path("."))
     t1 = time.time()
     missing = retarget(A.glb, rep["textured_glb"], A.out, A.size)
