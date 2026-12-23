@@ -19,7 +19,7 @@ fn make(s) {
     o.push([r, body - dome]); o.push([0.88 * r, body - 0.65 * dome]); o.push([0.55 * r, body - 0.3 * dome]); o.push([0.0, body]);
     m.add(lathe("shell", bo, [0.0, 0.0, leg], Z, o, 24));
     let k = 0; let nr = n::opt(s, "rivets", 18.0).to_int();
-    for z in rows { k += 1; for i in 0..nr { let a = 2.0 * PI() * (i.to_float() + 0.5) / nr.to_float(); m.add(rod(`rivet${k}_${i}`, bo, [(r + 3.0) * a.cos(), (r + 3.0) * a.sin(), leg + z], [(r + 11.0) * a.cos(), (r + 11.0) * a.sin(), leg + z], 9.0, 5)); } }
+    for z in rows { k += 1; for i in 0..nr { let a = 2.0 * PI() * (i.to_float() + 0.5) / nr.to_float(); m.add(rod(`rivet${k}_${i}`, bo, [(r + 3.0) * a.cos(), (r + 3.0) * a.sin(), leg + z], [(r + 11.0) * a.cos(), (r + 11.0) * a.sin(), leg + z], 9.0, 8)); } }
     for i in 0..4 {
         let p = turn_point([0.8 * r, 0.0, 0.0], [0.0, 0.0, 0.0], Z, 45.0 + 90.0 * i);
         m.add(loft(`leg${i}`, ox, [[[[-70.0, -70.0], [70.0, -70.0], [70.0, 70.0], [-70.0, 70.0]], 0.0], [[[-70.0, -70.0], [70.0, -70.0], [70.0, 70.0], [-70.0, 70.0]], 18.0], [[[-32.0, -32.0], [32.0, -32.0], [32.0, 32.0], [-32.0, 32.0]], 40.0], [[[-32.0, -32.0], [32.0, -32.0], [32.0, 32.0], [-32.0, 32.0]], leg + 0.72 * dome]]).turned([0.0, 0.0, 0.0], Z, 45.0 + 90.0 * i).moved([p[0], p[1], 0.0]));
@@ -32,9 +32,9 @@ fn make(s) {
     for z in [g0, g1] {
         m.add(rod(`glass_cock${z}`, br, [gx * 0.98, gy * 0.98, z], [gx + 62.0 * nx, gy + 62.0 * ny, z], 13.0, 8));
         m.add(rod(`glass_cock_body${z}`, br, [gx + 62.0 * nx, gy + 62.0 * ny, z - 22.0], [gx + 62.0 * nx, gy + 62.0 * ny, z + 22.0], 19.0, 8));
-        m.add(rod(`glass_cock_key${z}`, br, [gx + 62.0 * nx, gy + 62.0 * ny, z], [gx + 105.0 * nx, gy + 105.0 * ny, z], 6.0, 5)); }
+        m.add(rod(`glass_cock_key${z}`, br, [gx + 62.0 * nx, gy + 62.0 * ny, z], [gx + 105.0 * nx, gy + 105.0 * ny, z], 6.0, 8)); }
     m.add(rod("sight_glass", n::glass(), [gx + 62.0 * nx, gy + 62.0 * ny, g0 + 20.0], [gx + 62.0 * nx, gy + 62.0 * ny, g1 - 20.0], 9.0, 8));
-    for q in [-1.0, 1.0] { m.add(rod(`glass_guard${q}`, bs, [gx + 62.0 * nx + q * 20.0 * ny, gy + 62.0 * ny - q * 20.0 * nx, g0 + 20.0], [gx + 62.0 * nx + q * 20.0 * ny, gy + 62.0 * ny - q * 20.0 * nx, g1 - 20.0], 3.0, 4)); }
+    for q in [-1.0, 1.0] { m.add(rod(`glass_guard${q}`, bs, [gx + 62.0 * nx + q * 20.0 * ny, gy + 62.0 * ny - q * 20.0 * nx, g0 + 20.0], [gx + 62.0 * nx + q * 20.0 * ny, gy + 62.0 * ny - q * 20.0 * nx, g1 - 20.0], 3.0, 8)); }
     m.add(lathe("filler", bo, [0.0, 0.0, top - 0.3 * dome], Z, [[0.0, 0.0], [90.0, 0.0], [90.0, 0.3 * dome + 40.0], [104.0, 0.3 * dome + 44.0], [104.0, 0.3 * dome + 62.0], [0.0, 0.3 * dome + 70.0]], 16));
     m.add(rod("filler_knob", br, [0.0, 0.0, top + 68.0], [0.0, 0.0, top + 88.0], 16.0, 8));
     for q in n::opt(s, "nozzles", []) { let side = num(q[2]); let z = num(q[1]); let rn = c::flange(num(q[3])).od / 2.0; let po = [side * reach, 0.0, z];

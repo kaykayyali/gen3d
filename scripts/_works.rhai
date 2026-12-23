@@ -2,7 +2,7 @@
 // Oxblood, bone enamel, brass, dark steel (wall-concept/DESIGN.md, wing-concept/DESIGN.md). Quality owns the final paint: names are the contract.
 fn oxblood() { mat("M_NIND_Oxblood", [0.21, 0.03, 0.028], 0.1, 0.5) }
 fn bone() { mat("M_NIND_BoneEnamel", [0.80, 0.76, 0.64], 0.0, 0.35) }
-fn brass() { mat("M_NIND_Brass", [0.62, 0.45, 0.16], 1.0, 0.35) }
+fn brass() { mat("M_NIND_Brass", [0.62, 0.45, 0.16], 1.0, 0.35, "brass") }
 fn steel() { mat("M_NIND_DarkSteel", [0.10, 0.105, 0.11], 0.9, 0.5) }
 fn iron() { mat("M_NIND_CastIron", [0.06, 0.06, 0.065], 0.6, 0.7) }
 fn copper() { mat("M_NIND_Copper", [0.55, 0.27, 0.14], 1.0, 0.4) }
@@ -129,9 +129,9 @@ fn valve_x(tag, o, d, w, rp, body, trim, chain) {
         for g in [-1.0, 1.0] { ps.push(sq(`${tag}_chain_guide${g}`, body, vadd(at(wc, w, -30.0), vmul(u, g * (R2 + 6.0))), vadd(at(wc, w, -30.0), vadd(vmul(u, g * (R2 + 6.0)), [0.0, 0.0, -0.9 * R2])), 14.0)); }
         ps.push(sq(`${tag}_chain_guide_bar`, body, vadd(at(wc, w, -30.0), vmul(u, -R2 - 13.0)), vadd(at(wc, w, -30.0), vmul(u, R2 + 13.0)), 14.0));
         R = R2 - 26.0; }
-    let ws = 24;
+    let ws = arc_steps(24, R, 360.0);                                    // the rim is as round as the quality level asks
     for q in 0..ws { let t = 2.0 * PI() * q.to_float() / ws.to_float(); p.push(vadd(wc, vadd(vmul(uv[0], R * t.cos()), vmul(uv[1], R * t.sin())))); }
-    if chain == () { ps.push(loop_tube(`${tag}_wheel`, trim, p, 0.14 * rp + 4.0, 6)); }
+    if chain == () { ps.push(loop_tube(`${tag}_wheel`, trim, p, 0.14 * rp + 4.0, 8)); }
     for q in 0..4 { let t = PI() / 2.0 * q.to_float() + 0.4; ps.push(rod(`${tag}_spoke${q}`, trim, wc, vadd(wc, vadd(vmul(uv[0], R * t.cos()), vmul(uv[1], R * t.sin()))), 0.09 * rp + 2.5, 4)); }
     ps.push(rod(`${tag}_wheel_hub`, trim, at(wc, w, -0.16 * rp - 5.0), at(wc, w, 0.16 * rp + 5.0), 0.34 * rp + 4.0, 8));
     ps

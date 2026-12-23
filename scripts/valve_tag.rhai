@@ -24,6 +24,6 @@ fn make(s) {
     if s.contains("text") { let tx = s.text; let nch = tx.len(); let cw = n::lo(0.11 * w, 0.82 * w / (1.3 * nch.to_float())); let chh = n::lo(0.42 * h, 2.0 * cw); let sw = 0.2 * cw; let x = -(1.3 * cw * nch.to_float() - 0.3 * cw) / 2.0; let zb = zt - h / 2.0 - chh / 2.0; let k = 0;
         for ch in tx { for g in glyph(ch.to_string()) { k += 1; m.add(n::sq(`stroke${k}`, n::slate(), [x + g[0] * cw, y - 1.8, zb + g[1] * chh / 2.0], [x + g[2] * cw, y - 1.8, zb + g[3] * chh / 2.0], sw)); } x += 1.3 * cw; }
     } else { m.add(n::crate("line1", n::slate(), [0.0, y - 1.6, zt - 0.36 * h], 0.7 * w, 1.2, 0.14 * h)); m.add(n::crate("line2", n::slate(), [-0.1 * w, y - 1.6, zt - 0.66 * h], 0.5 * w, 1.2, 0.1 * h)); }
-    m.add(tube("wire", n::bright(), [[0.0, y, zt - 4.0], [0.0, y, zt + 8.0], [0.0, -r - 3.0, 0.0], [1.5, 0.0, r + 2.0], [3.0, r + 3.0, 0.0], [4.5, 0.0, -r - 2.0], [6.0, -r - 3.0, -2.0]], 1.3, 4));
+    m.add(tube("wire", n::bright(), [[0.0, y, zt - 4.0], [0.0, y, zt + 8.0], [0.0, -r - 3.0, 0.0], [1.5, 0.0, r + 2.0], [3.0, r + 3.0, 0.0], [4.5, 0.0, -r - 2.0], [6.0, -r - 3.0, -2.0]], 1.3, 8));
     m
 }

@@ -29,11 +29,11 @@ fn make(s) {
         if fy.abs() > 2.0 { m.add(rod("feed_arm", tr, [fx, fy, vz], [fx, 0.0, vz], rv, 8)); }
         let sd = if fx < 0.0 { -1.0 } else { 1.0 }; m.add(rod("feed_bonnet", tr, [fx, fy, h + 54.0], [fx + sd * (rv + 44.0), fy, h + 54.0], 8.0, 8));
         m.add(lathe("feed_wheel", tr, [fx + sd * (rv + 44.0), fy, h + 54.0], [sd, 0.0, 0.0], [[0.0, 0.0], [24.0, 0.0], [28.0, 4.0], [24.0, 9.0], [0.0, 9.0]], 10));
-        m.add(rod("air_cock", tr, [l / 2.0 - 4.0, 0.0, vz], [l / 2.0 + 14.0, 0.0, vz], 6.0, 6)); m.add(n::crate("air_cock_key", tr, [l / 2.0 + 16.0, 0.0, vz], 4.0, 5.0, 18.0));
+        m.add(rod("air_cock", tr, [l / 2.0 - 4.0, 0.0, vz], [l / 2.0 + 14.0, 0.0, vz], 6.0, 8)); m.add(n::crate("air_cock_key", tr, [l / 2.0 + 16.0, 0.0, vz], 4.0, 5.0, 18.0));
         m.port("in", [fx, fy, h + rise], Z, #{ kind: "pipe", size: 2.0 * rv }); return m; }
     m.add(rod("valve_body", tr, [vx - 44.0, 0.0, vz], [vx, 0.0, vz], 0.5 * rc + 4.0, 8)); m.add(rod("valve_bonnet", tr, [vx - 24.0, 0.0, vz], [vx - 24.0, -0.5 * rc - 34.0, vz], 9.0, 8));
     m.add(lathe("valve_wheel", tr, [vx - 24.0, -0.5 * rc - 34.0, vz], [0.0, -1.0, 0.0], [[0.0, 0.0], [26.0, 0.0], [30.0, 4.0], [26.0, 9.0], [0.0, 9.0]], 10));
-    m.add(rod("air_cock", tr, [l / 2.0 - 4.0, 0.0, vz], [l / 2.0 + 14.0, 0.0, vz], 6.0, 6)); m.add(n::crate("air_cock_key", tr, [l / 2.0 + 16.0, 0.0, vz], 4.0, 5.0, 18.0));
+    m.add(rod("air_cock", tr, [l / 2.0 - 4.0, 0.0, vz], [l / 2.0 + 14.0, 0.0, vz], 6.0, 8)); m.add(n::crate("air_cock_key", tr, [l / 2.0 + 16.0, 0.0, vz], 4.0, 5.0, 18.0));
     m.port("in", [vx - 44.0, 0.0, vz], [-1.0, 0.0, 0.0], #{ kind: "pipe", size: rc + 8.0 });
     m
 }
