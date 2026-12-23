@@ -6,6 +6,8 @@ use std::f64::consts::TAU;
 
 pub mod touch;
 pub mod csg;
+pub mod materials;
+pub mod quality;
 pub type V3 = [f64; 3];
 /// One UV unit is this many millimetres on the surface, on every part (NAGER's panel tile is 150 cm).
 pub const UV_TILE_MM: f64 = 1500.0;
@@ -22,17 +24,20 @@ pub fn lerp(a: V3, b: V3, t: f64) -> V3 { add(mul(a, 1.0 - t), mul(b, t)) }
 pub fn side(t: V3) -> V3 { unit(cross(t, if t[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] })) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub struct Material { pub name: &'static str, pub color: [f64; 3], pub metallic: f64, pub roughness: f64, pub emissive: [f64; 3], pub strength: f64 }
+pub struct Material { pub name: &'static str, pub color: [f64; 3], pub metallic: f64, pub roughness: f64, pub emissive: [f64; 3], pub strength: f64,
+    /// what it is made of, a name in materials.yaml: its grain, its wear and what shows where it is worn; empty when nobody said
+    pub of: &'static str }
 impl Material {
-    pub const fn new(name: &'static str, color: [f64; 3], metallic: f64, roughness: f64) -> Material { Material { name, color, metallic, roughness, emissive: [0.0; 3], strength: 0.0 } }
-    pub const fn glow(name: &'static str, color: [f64; 3], strength: f64) -> Material { Material { name, color: [0.02, 0.02, 0.02], metallic: 0.0, roughness: 0.3, emissive: color, strength } }
+    pub const fn new(name: &'static str, color: [f64; 3], metallic: f64, roughness: f64) -> Material { Material { name, color, metallic, roughness, emissive: [0.0; 3], strength: 0.0, of: "" } }
+    pub const fn of(self, substance: &'static str) -> Material { Material { of: substance, ..self } }
+    pub const fn glow(name: &'static str, color: [f64; 3], strength: f64) -> Material { Material { name, color: [0.02, 0.02, 0.02], metallic: 0.0, roughness: 0.3, emissive: color, strength, of: "" } }
 }
 /// Dark steel for every fitting: clamps, flanges, hinges, locks.
-pub const FITTING: Material = Material::new("M_Fitting_Steel", [0.42, 0.43, 0.45], 1.0, 0.4);
+pub const FITTING: Material = Material::new("M_Fitting_Steel", [0.42, 0.43, 0.45], 1.0, 0.4).of("steel");
 /// Fasteners read apart from what they hold: black-oxide socket screws, bright zinc bolts, nuts and washers, plain aluminium rivets.
-pub const SCREW: Material = Material::new("M_Screw_BlackOxide", [0.035, 0.035, 0.04], 0.85, 0.32);
-pub const ZINC: Material = Material::new("M_Bolt_Zinc", [0.78, 0.79, 0.76], 1.0, 0.22);
-pub const RIVET: Material = Material::new("M_Rivet_Aluminium", [0.86, 0.86, 0.84], 1.0, 0.5);
+pub const SCREW: Material = Material::new("M_Screw_BlackOxide", [0.035, 0.035, 0.04], 0.85, 0.32).of("steel");
+pub const ZINC: Material = Material::new("M_Bolt_Zinc", [0.78, 0.79, 0.76], 1.0, 0.22).of("galvanized");
+pub const RIVET: Material = Material::new("M_Rivet_Aluminium", [0.86, 0.86, 0.84], 1.0, 0.5).of("steel");
 
 /// A turn and a move.
 #[derive(Clone, Copy, Debug)]
@@ -135,14 +140,17 @@ pub fn inset(x: f64, y: f64, cut: f64, d: f64) -> Vec<[f64; 2]> { cut_rect(x - 2
 pub fn round_rect(x: f64, y: f64, r: f64) -> Vec<[f64; 2]> {
     let r = r.clamp(1e-3 * x.min(y), 0.45 * x.min(y));
     let (a, b) = (x / 2.0 - r, y / 2.0 - r);
-    [(a, -b, -90.0), (a, b, 0.0), (-a, b, 90.0), (-a, -b, 180.0)].iter().flat_map(|&(cx, cy, from): &(f64, f64, f64)| (0..=4).map(move |k| { let (s, c) = (from + 22.5 * k as f64).to_radians().sin_cos(); [cx + r * c, cy + r * s] })).collect()
+    // one count whatever the radius: a loft needs every outline the same length
+    let n = quality::steps(4, 10.0, TAU / 4.0);
+    [(a, -b, -90.0), (a, b, 0.0), (-a, b, 90.0), (-a, -b, 180.0)].iter().flat_map(|&(cx, cy, from): &(f64, f64, f64)| (0..=n).map(move |k| { let (s, c) = (from + 90.0 / n as f64 * k as f64).to_radians().sin_cos(); [cx + r * c, cy + r * s] })).collect()
 }
 
 #[derive(Clone, Debug)]
 pub struct Part { pub name: String, pub material: Material, pub v: Vec<V3>, pub t: Vec<[u32; 3]>, pub uv: Vec<[[f64; 2]; 3]> }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct Port { pub name: String, pub pos: V3, pub dir: V3, pub radius: f64 }
+pub struct Port { pub name: String, pub pos: V3, pub dir: V3, pub radius: f64, /** what plugs in: flange, gland, cable, shaft ...; empty when nobody said */ pub kind: String, /** its nominal size: DN of a flange, diameter of a cable */ pub size: f64, /** male, female or sym */ pub gender: String }
+impl Port { pub fn new(name: &str, pos: V3, dir: V3, radius: f64) -> Port { Port { name: name.into(), pos, dir, radius, kind: String::new(), size: 0.0, gender: String::new() } } }
 
 #[derive(Clone, Copy)]
 pub struct Frame { pub o: V3, pub x: V3, pub y: V3, pub z: V3 }
@@ -205,6 +213,8 @@ pub fn loop_frames(p: &[V3]) -> Vec<Frame> {
     }).collect()
 }
 
+/// An end face at least this wide both ways is laid out flat instead of in rings.
+const FLAT_END_MM: f64 = 90.0;
 /// A loop's length stretched to a whole number of wear tiles, so that the texture closes on itself with no seam.
 fn tiles(total: f64) -> f64 { (total / WEAR_MM).round().max(1.0) * WEAR_MM }
 /// U along a closed loop of points: n + 1 values, the last closing the loop, at a whole number of wear tiles.
@@ -235,6 +245,8 @@ impl Part {
     pub fn sweep(name: &str, material: Material, f: &[Frame], n: usize, wall: Option<f64>, r: impl Fn(usize, f64) -> f64) -> Part {
         let mut p = Part::new(name, material);
         let m = f.len();
+        let round = (0..8).all(|k| (r(0, TAU * k as f64 / 8.0) - r(0, 0.0)).abs() < 1e-9);
+        let n = if round { quality::sides(n, (0..m).map(|i| r(i, 0.0)).fold(0.0, f64::max)) } else { n };
         let mut s = vec![0.0; m];
         for i in 1..m { s[i] = s[i - 1] + len(sub(f[i].o, f[i - 1].o)); }
         let mean = (0..n).map(|k| r(0, TAU * k as f64 / n as f64)).sum::<f64>() / n as f64;
@@ -287,6 +299,7 @@ impl Part {
     /// A round tube along a closed loop of points (a weld bead round a joint, a hoop): no ends, the last ring joins the first.
     pub fn loop_tube(name: &str, material: Material, pts: &[V3], n: usize, r: f64) -> Part {
         let mut p = Part::new(name, material);
+        let n = quality::sides(n, r);
         let f = loop_frames(pts);
         let m = f.len();
         let u = loop_u(pts);
@@ -337,6 +350,7 @@ impl Part {
 
     /// A ring: a closed outline of (radius, height) turned about the frame's z axis. Every radius must be above zero.
     pub fn ring(name: &str, material: Material, f: Frame, outline: &[(f64, f64)], n: usize) -> Part {
+        let n = quality::sides(n, outline.iter().map(|p| p.0).fold(0.0, f64::max));
         // an outline that starts and ends (almost) on the axis is a full solid
         let near = 0.031 * outline.iter().map(|p| p.0).fold(0.0, f64::max);
         let near = near.max(0.2001);
@@ -387,7 +401,20 @@ impl Part {
             let mut v = if last { side_s } else { 0.0 };
             // an end that comes to a point (a turned part closed on its axis) has nothing to draw in
             let around: f64 = (0..n).map(|k| len(sub(p.v[i * n + (k + 1) % n], p.v[i * n + k]))).sum();
-            let steps = if around < 1.0 { 0 } else { 6 };
+            // the rings only spread the texture: a coarse level needs fewer
+            // a big flat end is laid out flat, in true size: rings would show there, and its edge is a real edge that hides the seam
+            let (lo, hi) = rings[i].0.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(a, b), q| ([a[0].min(q[0]), a[1].min(q[1])], [b[0].max(q[0]), b[1].max(q[1])]));
+            if (hi[0] - lo[0]).min(hi[1] - lo[1]) >= FLAT_END_MM {
+                let c = p.v.len() as u32;
+                p.v.push([mid[0], mid[1], z]);
+                for k in 0..n {
+                    let q = if last { [prev[k], prev[(k + 1) % n], c] } else { [prev[(k + 1) % n], prev[k], c] };
+                    let uv = q.map(|j| { let w = p.v[j as usize]; [w[0], w[1]] });
+                    p.tri(q, uv);
+                }
+                continue;
+            }
+            let steps = if around < 1.0 { 0 } else { match quality::tol() { Some(t) if t > 0.5 => 1, Some(t) if t > 0.1 => 3, _ => 6 } };
             for step in 1..=steps {
                 let t = step as f64 / (steps as f64 + 1.0);
                 let base = p.v.len() as u32;
@@ -546,7 +573,9 @@ pub fn stl(parts: &[Part]) -> Vec<u8> {
 }
 
 /// GLB in metres, y up, one node and one PBR material per part; ports travel as node extras.
-pub fn glb(parts: &[Part], ports: &[Port], joins: &[V3]) -> Vec<u8> {
+pub fn glb(parts: &[Part], ports: &[Port], joins: &[V3]) -> Vec<u8> { glb_with(parts, ports, joins, Value::Null) }
+/// The same, with the recipe that made it, so that the program can make it again at another quality.
+pub fn glb_with(parts: &[Part], ports: &[Port], joins: &[V3], recipe: Value) -> Vec<u8> {
     let (mut bin, mut views, mut acc, mut meshes, mut nodes, mut mats) = (Vec::<u8>::new(), vec![], vec![], vec![], vec![], Vec::<Value>::new());
     let mut mat_ix: HashMap<&str, usize> = HashMap::new();
     let yup = |v: V3, k: f64| [(v[0] * k) as f32, (v[2] * k) as f32, (-v[1] * k) as f32];
@@ -580,6 +609,7 @@ pub fn glb(parts: &[Part], ports: &[Port], joins: &[V3]) -> Vec<u8> {
             let tile = json!({"KHR_texture_transform": {"scale": [UV_TILE_MM / WEAR_MM, UV_TILE_MM / WEAR_MM]}});
             // no surface is one flat colour: a faint wear in colour and a stronger one in roughness, the same tile for every material
             if p.material.strength == 0.0 { v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": 0, "extensions": tile}); v["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index": 1, "extensions": tile}); }
+            if p.material.strength == 0.0 { v["extras"] = json!({"finish": materials::finished(p.material.of, p.material.metallic, p.material.roughness)}); }
             if p.material.strength > 0.0 { v["emissiveFactor"] = json!(p.material.emissive); v["extensions"] = json!({"KHR_materials_emissive_strength": {"emissiveStrength": p.material.strength}}); }
             mats.push(v);
             mats.len() - 1
@@ -587,11 +617,11 @@ pub fn glb(parts: &[Part], ports: &[Port], joins: &[V3]) -> Vec<u8> {
         meshes.push(json!({"name": p.name, "primitives": [{"attributes": {"POSITION": a0, "NORMAL": a0 + 1, "TEXCOORD_0": a0 + 2}, "indices": a0 + 3, "material": m}]}));
         nodes.push(json!({"name": p.name, "mesh": meshes.len() - 1}));
     }
-    for q in ports { nodes.push(json!({"name": format!("PORT_{}", q.name), "translation": yup(q.pos, 0.001), "extras": {"dir": yup(q.dir, 1.0), "radius_m": q.radius / 1000.0}})); }
+    for q in ports { nodes.push(json!({"name": format!("PORT_{}", q.name), "translation": yup(q.pos, 0.001), "extras": {"dir": yup(q.dir, 1.0), "radius_m": q.radius / 1000.0, "kind": q.kind, "size": q.size}})); }
     let all: Vec<usize> = (0..nodes.len()).collect();
     let mut images = vec![];
     for img in wear() { let at = bin.len(); let l = img.len(); bin.extend(img); while bin.len() % 4 != 0 { bin.push(0); } views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": l})); images.push(json!({"bufferView": views.len() - 1, "mimeType": "image/png"})); }
-    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d", "extras": {"joins": joins}}, "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_texture_transform"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
+    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d", "extras": {"joins": joins, "recipe": recipe}}, "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_texture_transform"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
         "materials": mats, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": bin.len()}], "images": images, "samplers": [{"wrapS": 10497, "wrapT": 10497}],
         "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 0}]})).unwrap();
     while j.len() % 4 != 0 { j.push(b' '); }
@@ -627,8 +657,8 @@ fn wear() -> [Vec<u8>; 2] {
         let blot = 0.5 * noise(u, v, 4, 1) + 0.3 * noise(u, v, 9, 2) + 0.2 * noise(u, v, 23, 3);
         let grain = 0.6 * noise(u, v, 64, 4) + 0.4 * noise(u, v, 128, 5);
         let streak = noise(u * 0.25, v * 4.0, 32, 6);                       // faint polish lines along u
-        let c = (0.86 + 0.14 * (0.75 * blot + 0.25 * grain)).min(1.0);
-        let r = (0.7 + 0.3 * (0.55 * blot + 0.3 * grain + 0.15 * streak)).min(1.0);
+        let c = (0.93 + 0.07 * (0.3 * noise(u, v, 23, 3) + 0.7 * grain)).min(1.0);      // no big blotches in the colour: the eye finds them again in every tile
+        let r = (0.8 + 0.2 * (0.25 * blot + 0.55 * grain + 0.2 * streak)).min(1.0);
         let i = (y * N + x) * 3;
         col[i..i + 3].fill((c * 255.0).round() as u8);
         mr[i] = 0; mr[i + 1] = (r * 255.0).round() as u8; mr[i + 2] = 255;
