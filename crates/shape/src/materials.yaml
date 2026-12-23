@@ -140,7 +140,7 @@ floor_paint:
     - {pattern: grunge, mm: 700, shade: 0.6, rough: -0.15, amount: 0.35}
 wall_paint:
   what: "rolled paint on plaster"
-  wear: {scratches: {amount: 0.05, mm: 250}, crevices: 0.35, dirt: {amount: 0.12, mm: 450, color: "#55524a", rough: 0.95}, stains: 0.15, watermarks: {amount: 0.1, mm: 700}}
+  wear: {crevices: 0.35, dirt: {amount: 0.12, mm: 450, color: "#55524a", rough: 0.95}, stains: 0.15, watermarks: {amount: 0.1, mm: 700}}
   bump: {pattern: noise, mm: 4, amount: 0.25}
   vary:
     - {pattern: clouds, mm: 900, shade: 0.88, amount: 0.45}

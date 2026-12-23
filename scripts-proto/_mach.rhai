@@ -10,7 +10,7 @@ fn ang(y, x) { let l = (x * x + y * y).sqrt(); if l < 1e-9 { return 0.0; } let a
 
 // ---- paint: a material's name is its identity, so the colour is part of the name ---------------------------------
 fn hx(x) { let d = "0123456789abcdef"; let v = (x * 255.0 + 0.5).to_int(); if v < 0 { v = 0; } if v > 255 { v = 255; } `${d[v / 16]}${d[v % 16]}` }
-fn paint(role, rgb, metal, rough) { mat(`M_${role}_${hx(rgb[0])}${hx(rgb[1])}${hx(rgb[2])}`, rgb, metal, rough) }
+fn paint(role, rgb, metal, rough) { mat(`M_${role}_${hx(rgb[0])}${hx(rgb[1])}${hx(rgb[2])}`, rgb, metal, rough, if metal > 0.8 { "steel" } else { "enamel" }) }
 // The roles' colours: one of the sets by the seed, then what the spec's `colors` says.
 fn sets() {
     [#{ body: [0.04, 0.17, 0.38], base: [0.07, 0.07, 0.08], hardware: [0.72, 0.73, 0.75], accent: [0.80, 0.56, 0.03] },
@@ -35,10 +35,10 @@ fn colors(seed, over) {
 // The materials every machine uses, from the roles' colours.
 fn mats(what, p) {
     #{ body: paint(`${what}_Body`, p.body, 0.15, 0.5), base: paint(`${what}_Base`, p.base, 0.2, 0.6), hw: paint(`${what}_Hardware`, p.hardware, 1.0, 0.35),
-       accent: paint(`${what}_Accent`, p.accent, 0.1, 0.5), shaft: mat("M_Shaft_Steel", [0.62, 0.63, 0.65], 1.0, 0.25), dark: mat("M_Grille_Dark", [0.02, 0.02, 0.022], 0.2, 0.8),
-       brass: mat("M_Brass", [0.72, 0.58, 0.28], 1.0, 0.3), rubber: mat("M_Rubber", [0.035, 0.035, 0.04], 0.0, 0.8), plate: mat("M_Nameplate", [0.80, 0.80, 0.78], 1.0, 0.4),
-       ink: mat("M_Nameplate_Ink", [0.03, 0.03, 0.035], 0.2, 0.6), dial: mat("M_Dial", [0.90, 0.90, 0.86], 0.0, 0.5), needle: mat("M_Needle", [0.70, 0.05, 0.04], 0.0, 0.5),
-       case_: mat("M_Gauge_Case", [0.05, 0.05, 0.055], 0.6, 0.35), concrete: mat("M_Concrete", [0.50, 0.49, 0.46], 0.0, 0.9), glass: mat("M_Sight_Glass", [0.55, 0.70, 0.72], 0.1, 0.08) }
+       accent: paint(`${what}_Accent`, p.accent, 0.1, 0.5), shaft: mat("M_Shaft_Steel", [0.62, 0.63, 0.65], 1.0, 0.25, "steel"), dark: mat("M_Grille_Dark", [0.02, 0.02, 0.022], 0.2, 0.8, "powder_coat"),
+       brass: mat("M_Brass", [0.72, 0.58, 0.28], 1.0, 0.3, "brass"), rubber: mat("M_Rubber", [0.035, 0.035, 0.04], 0.0, 0.8, "rubber"), plate: mat("M_Nameplate", [0.80, 0.80, 0.78], 1.0, 0.4, "brushed_steel"),
+       ink: mat("M_Nameplate_Ink", [0.03, 0.03, 0.035], 0.2, 0.6, "print"), dial: mat("M_Dial", [0.90, 0.90, 0.86], 0.0, 0.5, "print"), needle: mat("M_Needle", [0.70, 0.05, 0.04], 0.0, 0.5, "print"),
+       case_: mat("M_Gauge_Case", [0.05, 0.05, 0.055], 0.6, 0.35, "powder_coat"), concrete: mat("M_Concrete", [0.50, 0.49, 0.46], 0.0, 0.9, "concrete"), glass: mat("M_Sight_Glass", [0.55, 0.70, 0.72], 0.1, 0.08) }
 }
 
 // ---- outlines and lofts ------------------------------------------------------------------------------------------

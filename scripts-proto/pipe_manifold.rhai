@@ -29,9 +29,9 @@ fn make(s) {
     }
     let pitch = lib::hi(fb.D + 100.0, if valve { wheel + 50.0 } else { 0.0 });     // flange to flange 100 clear for the spanner; handwheels 50 apart
     let x0 = -(n - 1).to_float() * pitch / 2.0 - fb.D / 2.0 - 180.0; let x1 = -x0;
-    let steel = mat("M_Pipe", [0.16, 0.33, 0.55], 0.3, 0.5); let bolt = mat("M_Bolt", [0.72, 0.73, 0.75], 1.0, 0.35);
-    let rubber = mat("M_Gasket", [0.05, 0.05, 0.05], 0.0, 0.8);
-    let grey = mat("M_Support", [0.45, 0.46, 0.48], 0.6, 0.6);
+    let steel = mat("M_Pipe", [0.16, 0.33, 0.55], 0.3, 0.5, "enamel"); let bolt = mat("M_Bolt", [0.72, 0.73, 0.75], 1.0, 0.35, "galvanized");
+    let rubber = mat("M_Gasket", [0.05, 0.05, 0.05], 0.0, 0.8, "rubber");
+    let grey = mat("M_Support", [0.45, 0.46, 0.48], 0.6, 0.6, "galvanized");
     let m = model(); let X = [1.0, 0.0, 0.0]; let Y = [0.0, 1.0, 0.0]; let Z = [0.0, 0.0, 1.0];
     let fl = c::flange_len(fh);
     m.add(rod("header", steel, [x0 + fl - 1.0, 0.0, hc], [x1 - fl + 1.0, 0.0, hc], rh));

@@ -146,10 +146,10 @@ def aged(m):
         """thin lines, long and short, in patches: along the piece, across it and at a slant"""
         def lines(turn, k):
             q = n.new("ShaderNodeVectorRotate"); q.rotation_type = "Z_AXIS"; q.inputs["Angle"].default_value = turn; t.links.new(inface(), q.inputs["Vector"])
-            m_ = n.new("ShaderNodeVectorMath"); m_.operation = "MULTIPLY"; t.links.new(q.outputs[0], m_.inputs[0]); m_.inputs[1].default_value = (s * .5, s * 26, k * 7)
-            return span(noise(1, 1, .5, m_.outputs[0]), .70 - .05 * a, .725 - .05 * a, 0, 1)
+            m_ = n.new("ShaderNodeVectorMath"); m_.operation = "MULTIPLY"; t.links.new(q.outputs[0], m_.inputs[0]); m_.inputs[1].default_value = (s * .4, s * 40, k * 7)
+            return span(noise(1, 1, .5, m_.outputs[0]), .73 - .05 * a, .76 - .05 * a, 0, 1)
         l = op("MAXIMUM", op("MAXIMUM", lines(.12, 1), lines(-.55, 2)), lines(1.3, 3))
-        return op("MULTIPLY", l, span(noise(s * .35, 3), .56 - .25 * a, .66 - .25 * a, 0, 1))
+        return op("MULTIPLY", l, span(noise(s * .35, 3), .6 - .2 * a, .72 - .2 * a, 0, 1))
     lay("scratches", scratched, share=.9, metal=met)
     def rusty(a, s):
         spots = op("MAXIMUM", span(noise(s, 10, .78), .68 - .19 * a, .72 - .17 * a, 0, 1), op("MULTIPLY", nook, span(noise(s * .6, 6, .7), .6 - .3 * a, .68 - .3 * a, 0, 1)))
