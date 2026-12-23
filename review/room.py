@@ -101,12 +101,14 @@ w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; bg = node(w.node
 cd = bpy.data.cameras.new("c"); cam = bpy.data.objects.new("c", cd); sc.collection.objects.link(cam); sc.camera = cam; cd.clip_start = .02; cd.clip_end = 200
 sc.render.engine = "CYCLES"; sc.cycles.device = device(); sc.cycles.samples = 64; sc.cycles.use_denoising = True; sc.cycles.max_bounces = 6
 sc.render.use_persistent_data = True; sc.render.resolution_x, sc.render.resolution_y = 1600, 1000; sc.view_settings.view_transform = "AgX"
-# light where a room has it: rows of lamps under the ceiling, whether or not the room brought lamps of its own
-nx, ny = max(1, round((x1 - x0) / 2.6)), max(1, round((y1 - y0) / 2.6))
-for i in range(nx):
-    for j in range(ny):
-        l = bpy.data.lights.new("a", "AREA"); l.shape = "RECTANGLE"; l.size, l.size_y = 1.2, .2; l.energy = 55; l.color = (1, .96, .9)
-        o = bpy.data.objects.new("a", l); o.location = (x0 + (i + .5) * (x1 - x0) / nx, y0 + (j + .5) * (y1 - y0) / ny, H - .22); sc.collection.objects.link(o)
+# light from under each of the room's own lamps; a room without any gets a row under the ceiling
+lamps = {}
+for o in obs:
+    if o.name.startswith("room.lamp"): lamps.setdefault(o.name.split(".")[1], []).append(o)
+spots = [((p + q) / 2, p.z, q - p) for p, q in map(hull, lamps.values())] or [(Vector((x0 + (i + .5) * (x1 - x0) / 3, (y0 + y1) / 2, 0)), H, Vector((.2, 1.2, 0))) for i in range(3)]
+for c, z, s in spots:
+    l = bpy.data.lights.new("a", "AREA"); l.shape = "RECTANGLE"; l.size, l.size_y = max(s.x, .15), max(s.y, .15); l.energy = 55; l.color = (1, .96, .9)
+    o = bpy.data.objects.new("a", l); o.location = (c.x, c.y, z - .02); o.visible_camera = False; sc.collection.objects.link(o)
 sun = bpy.data.lights.new("s", "SUN"); sun.energy = 2.2; sun.angle = .5; so = bpy.data.objects.new("s", sun); so.rotation_euler = (Vector((.5, .7, -1.3))).to_track_quat("-Z", "Y").to_euler(); sc.collection.objects.link(so)
 
 

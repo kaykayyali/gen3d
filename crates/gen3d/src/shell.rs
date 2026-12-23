@@ -12,8 +12,6 @@ const SKIRT: Material = Material::new("M_Room_Skirting", [0.04, 0.04, 0.045], 0.
 const CEILING: Material = Material::new("M_Room_Ceiling", [0.66, 0.66, 0.63], 0.0, 0.9);
 const BEAM: Material = Material::new("M_Room_Beam", [0.30, 0.32, 0.33], 0.3, 0.6);
 const LINE: Material = Material::new("M_Room_Line", [0.78, 0.55, 0.04], 0.0, 0.55);
-const TRAY: Material = Material::new("M_Room_Lamp_Tray", [0.75, 0.76, 0.76], 0.2, 0.5);
-const GLOW: Material = Material::glow("M_Room_Lamp", [1.0, 0.95, 0.86], 6.0);
 
 const DADO_H: f64 = 1200.0;
 type Rect = [f64; 4];
@@ -67,11 +65,19 @@ pub fn make(b: &Block, top: Option<f64>) -> Vec<Part> {
             bar(format!("room.ceiling_beam{k}_flange"), BEAM, [a - 60.0, a + 60.0], [-short / 2.0, short / 2.0], [h - 200.0, h - 189.0]);
         }
         let m = (short / 2600.0).round().max(1.0) as usize;
+        let mut lamps = vec![];
         for k in 0..n { for j in 0..m {
             let (a, c) = (-long / 2.0 + long * (k as f64 + 0.5) / n as f64, -short / 2.0 + short * (j as f64 + 0.5) / m as f64);
-            bar(format!("room.lamp{k}_{j}_tray"), TRAY, [a - 75.0, a + 75.0], [c - 600.0, c + 600.0], [h - 60.0, h]);
-            bar(format!("room.lamp{k}_{j}_glow"), GLOW, [a - 55.0, a + 55.0], [c - 580.0, c + 580.0], [h - 95.0, h - 59.0]);
+            lamps.push((k, j, at(a, c)));
         } }
+        // the same lamp all over the room, along the short way
+        let lamp = crate::compose::fit(&serde_json::json!({"kind": "lamp", "box": [1300.0, 300.0, (h - 2300.0).clamp(150.0, 900.0)], "style": b.style, "seed": b.seed}));
+        for (k, j, p) in lamps {
+            let x = Xf::shift([p[0], p[1], 0.0]).after(&Xf::turn([0.0, 0.0, if long_x { 90.0 } else { 0.0 }]));
+            let Ok(m) = &lamp else { continue };
+            let up = h - bounds(&m.parts).1[2];
+            for q in &m.parts { let mut q = q.clone(); for v in &mut q.v { *v = x.p(add(*v, [0.0, 0.0, up])); } q.name = format!("room.lamp{k}_{j}.{}", q.name); out.push(q); }
+        }
     }
     out
 }
