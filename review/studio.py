@@ -70,6 +70,16 @@ def shot(name, d, box, floor=True):
     sc.render.filepath = f"{out}/{name}.png"; bpy.ops.render.render(write_still=True)
 
 
+def buried(d, box):
+    """Whether the eye of this shot sits inside a closed part: the first thing it sees on its way to the middle of the
+    box is the inside of a wall."""
+    c, r = (box[0] + box[1]) / 2, (box[1] - box[0]).length / 2
+    eye = c + Vector(d).normalized() * r * 1.1 / math.sin(math.atan(12 / 50)) * 0.8
+    way = (c - eye).normalized()
+    hit, _, n, _, o, _ = sc.ray_cast(bpy.context.evaluated_depsgraph_get(), eye, way, distance=(c - eye).length)
+    return bool(hit) and o in obs and (o.matrix_world.to_3x3() @ n).dot(way) > 0
+
+
 for n, d in (("front", (-.55, -1.2, .55)), ("back", (.55, 1.2, .5)), ("left", (-1.2, .35, .45)), ("right", (1.2, -.35, .45)), ("top", (.1, -.45, 1.3))):
     shot(n, d, (lo, hi))
 shot("bottom", (.15, -.5, -1.2), (lo, hi), floor=False)
@@ -129,7 +139,11 @@ sc.cycles.samples = 24
 half = Vector([0.06 * size] * 3)
 for k, c in enumerate(picked):
     out_dir = c - mid; out_dir = Vector((out_dir.x, out_dir.y, 0)).normalized() if out_dir.length > 1e-9 else Vector((0, -1, 0))
-    for tag, d in (("a", out_dir + Vector((-.3, -.3, .5))), ("b", -out_dir + Vector((.3, .3, -.2)))):
+    # the second side looks from behind the join; in a closed part (a cabinet, a valve body) that eye would sit inside
+    # the metal and see black, so it then goes round to the side, and last comes from above
+    side = Vector((-out_dir.y, out_dir.x, 0))
+    behind = [-out_dir + Vector((.3, .3, -.2)), side + Vector((0, 0, -.2)), -side + Vector((0, 0, -.2)), out_dir + Vector((.3, .3, .9))]
+    for tag, d in (("a", out_dir + Vector((-.3, -.3, .5))), ("b", next((v for v in behind if not buried(v, (c - half, c + half))), behind[0]))):
         shot(f"join_{k}_{tag}", d, (c - half, c + half), floor=tag == "a")
 
 
