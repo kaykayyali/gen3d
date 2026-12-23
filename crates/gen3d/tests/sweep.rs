@@ -90,7 +90,8 @@ swept! {
     flywheel "flywheel" |d| json!({"radius": d.f(350.0, 900.0), "width": d.f(110.0, 220.0), "arms": d.of(&[4, 6, 8]), "hub": d.f(90.0, 130.0)});
     pedestal_bearing "pedestal_bearing" |d| json!({"axis": d.f(200.0, 420.0), "shell": d.f(70.0, 100.0), "length": d.f(120.0, 200.0)});
     shaft_coupling "shaft_coupling" |d| json!({"radius": d.f(90.0, 200.0), "bolts": d.of(&[4, 6, 8])});
-    dynamo "dynamo" |d| json!({"radius": d.f(100.0, 320.0), "length": d.f(240.0, 700.0), "terminal": d.of(&["back", "top"]), "gland": d.of(&["x", "-x", "up"])});
+    // a dynamo is at least 1.2 times as long as its radius: shorter it is a disc, which no maker built (the generator still makes one, with shorter end bells)
+    dynamo "dynamo" |d| { let r = d.f(100.0, 320.0); json!({"radius": r, "length": d.f((1.2 * r).max(240.0), 700.0), "terminal": d.of(&["back", "top"]), "gland": d.of(&["x", "-x", "up"])}) };
     hand_winch "hand_winch" |d| json!({"width": d.f(300.0, 700.0), "drum": d.f(70.0, 120.0), "wraps": d.n(3, 12)});
     drip_tray "drip_tray" |d| json!({"size": [d.f(250.0, 900.0), d.f(250.0, 700.0)], "rim": d.f(25.0, 70.0)});
     valve_chest "valve_chest" |d| json!({"size": [d.f(160.0, 300.0), d.f(150.0, 260.0), d.f(250.0, 520.0)], "covers": d.n(1, 3)});
