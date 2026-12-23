@@ -73,8 +73,9 @@ fn make(s) {
     if ty > 0.0 {
         let r0 = ro - 0.1 * rd;
         let o = [];
-        for i in 0..=10 {
-            let t = PI() * i / 10.0;
+        let ns = arc_steps(10, lib::hi(w / 2.0, rad - r0), 180.0);
+        for i in 0..=ns {
+            let t = PI() * i / ns;
             o.push([r0 + (rad - r0) * t.sin() ** 0.6, w / 2.0 - w / 2.0 * t.cos()]);
         }
         m.add(lathe("tyre", rubber, vmul(f.a, -w / 2.0), f.a, o));

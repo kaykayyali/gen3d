@@ -313,7 +313,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
             End::Connector => { parts.push(collar(name(&format!("{nm}_boot")), fr, 1.35 * r, -3.0 * r, -0.9 * r)); parts.push(Part::rod(&name(&format!("{nm}_plug")), FITTING, fr, 1.6 * r, -1.0 * r, 1.5 * r, fit)); }
         }
         let reach = match e { End::Connector => 1.5 * r, End::Cap => 0.3 * r, _ => 0.0 };
-        ports.push(Port { name: nm.into(), pos: fr.p(0.0, 0.0, reach), dir: z, radius: r });
+        ports.push(Port::new(nm, fr.p(0.0, 0.0, reach), z, r));
     }
     if let Some(d) = s.clamps {
         let d = unit(d);

@@ -40,7 +40,7 @@ fn bend_at(a, p, b, r, room) {
     let centre = vadd(p, vmul(vunit(vadd(d1, d2)), rr / (th / 2.0).sin()));
     let axis = vcross(vsub(t1, centre), vsub(t2, centre));
     let sweep = PI() - th;
-    let n = lib::clamp((sweep / 0.2).ceiling(), 3.0, 16.0).to_int();
+    let n = arc_steps(lib::clamp((sweep / 0.2).ceiling(), 3.0, 16.0).to_int(), rr, sweep * 180.0 / PI());
     let out = [];
     for i in 0..=n { out.push(turn_point(t1, centre, axis, sweep * 180.0 / PI() * i / n)); }
     out
@@ -57,7 +57,7 @@ fn weld_bead(name, c, a, rr, d, r, steel) {
     let da = vdot(d, a);
     let dp = vsub(d, vmul(a, da));
     let dd = vdot(dp, dp);
-    let n = 48;
+    let n = lib::hi(24, arc_steps(48, r, 360.0));
     let b = 0.2 * lib::lo(r, rr);
     // the height up the branch, round it, where the branch's surface meets the run's
     let ts = [];

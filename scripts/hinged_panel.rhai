@@ -173,8 +173,9 @@ fn make(s) {
                 let end = if e == 0 { a } else { b };
                 let inward = if e == 0 { up } else { vmul(up, -1.0) };
                 let c = vadd(vadd(end, vmul(inward, q)), [0.0, out + q, 0.0]);
-                for i in 0..=8 {
-                    let g = (if e == 0 { i } else { 8 - i }) * 90.0 / 8.0;
+                let nq = arc_steps(8, q, 90.0);
+                for i in 0..=nq {
+                    let g = (if e == 0 { i } else { nq - i }) * 90.0 / nq;
                     path.push(vadd(c, vadd(vmul(inward, -q * cos(g.to_radians())), [0.0, -q * sin(g.to_radians()), 0.0])));
                 }
             }

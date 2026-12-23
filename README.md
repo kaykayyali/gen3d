@@ -17,6 +17,11 @@ gen3d list                                   # the generators
 gen3d params hinged_panel                    # the fields of one, with an example
 gen3d make hinged_panel spec.json --out door.glb
 gen3d make scene scene.json --out thing.glb  # many generators put together so that they hold
+gen3d make run s.json --out p.glb --quality draft|game|hero|<mm>   # or --triangles 8000; --soften 2
+gen3d check run s.json                        # make and measure, write nothing
+gen3d refine thing.glb --out fine.glb --quality hero   # run the recipe stored in the file again
+gen3d lod thing.glb --out thing               # thing_hero.glb, thing_game.glb, thing_draft.glb
+gen3d measure thing.glb --against fine.glb    # triangles, size, walls, sharp edges, error in mm
 ```
 
 | Path | What |
@@ -25,5 +30,6 @@ gen3d make scene scene.json --out thing.glb  # many generators put together so t
 | `crates/gen-*` | the generators in Rust; `gen-script` runs the Rhai ones |
 | `crates/gen3d` | the program, scenes, slots and cuts |
 | `scripts/` | the generators in Rhai |
+| `crates/gen3d/tests/proto/` | stand-in machines and room topics that only the compose tests use (no briefs, not generators of the program) |
 | `review/` | bake a model and take its review pictures |
 | `docs/slots.md` | design of slots, joins, runs and struts |
