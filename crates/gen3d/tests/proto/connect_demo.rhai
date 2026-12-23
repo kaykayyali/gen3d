@@ -18,9 +18,9 @@ fn make(s) {
     let ca = lib::or(s, "cabinet_at", [1150.0, 250.0]);
     let pdn = lib::or(s, "pump_dn", 80.0); let tdn = lib::or(s, "tank_dn", 100.0);
     let fp = c::flange(pdn); let ft = c::flange(tdn);
-    let steel = mat("M_Pipe", [0.16, 0.33, 0.55], 0.3, 0.5); let bolt = mat("M_Bolt", [0.72, 0.73, 0.75], 1.0, 0.35);
-    let rubber = mat("M_Gasket", [0.05, 0.05, 0.05], 0.0, 0.8); let grey = mat("M_Support", [0.45, 0.46, 0.48], 0.6, 0.6);
-    let green = mat("M_Machine", [0.20, 0.38, 0.27], 0.3, 0.55); let white = mat("M_Tank", [0.78, 0.78, 0.74], 0.2, 0.5);
+    let steel = mat("M_Pipe", [0.16, 0.33, 0.55], 0.3, 0.5, "enamel"); let bolt = mat("M_Bolt", [0.72, 0.73, 0.75], 1.0, 0.35, "steel");
+    let rubber = mat("M_Gasket", [0.05, 0.05, 0.05], 0.0, 0.8, "rubber"); let grey = mat("M_Support", [0.45, 0.46, 0.48], 0.6, 0.6, "steel");
+    let green = mat("M_Machine", [0.20, 0.38, 0.27], 0.3, 0.55, "enamel"); let white = mat("M_Tank", [0.78, 0.78, 0.74], 0.2, 0.5, "enamel");
     let m = model(); let X = [1.0, 0.0, 0.0]; let Z = [0.0, 0.0, 1.0];
     // --- the things; each says its ports
     m.add(slab("pump_base", grey, 760.0, 320.0, 60.0, 8.0, 2.0));

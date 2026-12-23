@@ -1,0 +1,13 @@
+# What each kind of wear looks like when a material says only how much of it there is. mm: how large one mark is, or how far it
+# reaches; rough: how rough the surface is where it lies. Say it in a material or a condition to change it there.
+edges:      {mm: 9}
+chips:      {mm: 26}
+scratches:  {mm: 90, color: under, rough: 0.35}
+crevices:   {mm: 140, color: "#241c13", rough: 0.92}
+dirt:       {mm: 260, color: "#3a3024", rough: 0.92}
+grime:      {mm: 700, color: "#1f1a13", rough: 0.6}
+dust:       {mm: 330, color: "#8f8676", rough: 0.97}
+stains:     {mm: 60, color: "#4a3d2c", rough: 0.8}
+watermarks: {mm: 240, color: "#8d8672", rough: 0.75}
+rust:       {mm: 70, color: "#6e2f12", rough: 0.92}
+oil:        {mm: 180, color: "#100d0a", rough: 0.18}

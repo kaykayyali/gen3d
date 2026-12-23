@@ -100,6 +100,11 @@ fn engine() -> Engine {
     e.register_type_with_name::<Material>("Material").register_type_with_name::<Part>("Part").register_type_with_name::<Model>("Model");
     // materials: the scene repaints the first part with the item's material and the rest with its trim
     e.register_fn("mat", |n: &str, c: Array, metal: Dynamic, rough: Dynamic| -> Result<Material, Box<EvalAltResult>> { Ok(Material::new(leak(n), v3(&c)?, f(&metal)?, f(&rough)?)) });
+    // the same, and what it is made of: that decides its grain, its wear and what shows where the wear goes through
+    e.register_fn("mat", |n: &str, c: Array, metal: Dynamic, rough: Dynamic, of: &str| -> Result<Material, Box<EvalAltResult>> {
+        shape::materials::recipe(of).map_err(|e| format!("mat {n}: {e}"))?;
+        Ok(Material::new(leak(n), v3(&c)?, f(&metal)?, f(&rough)?).of(leak(of)))
+    });
     e.register_fn("glow", |n: &str, c: Array, k: Dynamic| -> Result<Material, Box<EvalAltResult>> { Ok(Material::glow(leak(n), v3(&c)?, f(&k)?)) });
     e.register_fn("fitting", || FITTING);
     e.register_fn("screw_steel", || SCREW);
@@ -108,6 +113,13 @@ fn engine() -> Engine {
         let (w, d, h) = (f(&w)?, f(&d)?, f(&h)?);
         if w <= 0.0 || d <= 0.0 || h <= 0.0 { return Err(format!("slab {n}: size must be above 0, not {w} x {d} x {h}").into()); }
         Ok(slab(n, m, w, d, h, f(&corner)?, f(&bevel)?))
+    });
+    // a plain box between two corners, sharp edges, 12 triangles: pressed steel, plates, bars (a slab's rounded ends cost 200)
+    e.register_fn("block", |n: &str, m: Material, lo: Array, hi: Array| -> Result<Part, Box<EvalAltResult>> {
+        let (a, b) = (v3(&lo)?, v3(&hi)?);
+        if (0..3).any(|k| b[k] - a[k] <= 1e-6) { return Err(format!("block {n}: the second corner must be above the first on every axis, not {a:?} to {b:?}").into()); }
+        let v: Vec<V3> = (0..8).map(|i| [if i & 1 == 0 { a[0] } else { b[0] }, if i & 2 == 0 { a[1] } else { b[1] }, if i & 4 == 0 { a[2] } else { b[2] }]).collect();
+        Ok(Part::from_tris(n, m, v, vec![[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]]))
     });
     e.register_fn("loft", |n: &str, m: Material, rings: Array| -> Result<Part, Box<EvalAltResult>> {
         let mut r = vec![];
@@ -215,6 +227,8 @@ fn engine() -> Engine {
     // lays a thing made on the floor (z up) against a face: its z along `normal`, its origin at `middle`; on a wall its y points up
     e.register_fn("faced", |c: &mut Child, normal: Array, middle: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.apply(&Xf { t: v3(&middle)?, ..Xf::face(v3(&normal)?) })) });
     e.register_fn("bounds", |c: &mut Child| { let (a, b) = bounds(&c.parts); vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))] });
+    // every part of the child that has the material of that name takes this one
+    e.register_fn("painted", |c: &mut Child, name: &str, m: Material| { let mut c = c.clone(); for p in &mut c.parts { if p.material.name == name { p.material = m; } } c });
     e.register_get("gen", |c: &mut Child| c.gen.clone());
     e.register_fn("sites", |c: &mut Child| -> Array { c.sites.iter().map(|s| Dynamic::from(s.name.clone())).collect() });
     e.register_fn("ports", |c: &mut Child| -> Array { c.ports.iter().map(|s| Dynamic::from(s.name.clone())).collect() });
