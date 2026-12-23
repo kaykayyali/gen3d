@@ -4,14 +4,14 @@
 use crate::compose::{cuboid, Block, WALLS};
 use shape::*;
 
-const FLOOR: Material = Material::new("M_Room_Floor", [0.20, 0.215, 0.22], 0.0, 0.7);
-const WALL: Material = Material::new("M_Room_Wall", [0.60, 0.59, 0.54], 0.0, 0.88);
-const DADO: Material = Material::new("M_Room_Dado", [0.16, 0.27, 0.25], 0.0, 0.6);
-const BAND: Material = Material::new("M_Room_Band", [0.05, 0.055, 0.06], 0.0, 0.6);
-const SKIRT: Material = Material::new("M_Room_Skirting", [0.04, 0.04, 0.045], 0.0, 0.75);
-const CEILING: Material = Material::new("M_Room_Ceiling", [0.66, 0.66, 0.63], 0.0, 0.9);
-const BEAM: Material = Material::new("M_Room_Beam", [0.30, 0.32, 0.33], 0.3, 0.6);
-const LINE: Material = Material::new("M_Room_Line", [0.78, 0.55, 0.04], 0.0, 0.55);
+const FLOOR: Material = Material::new("M_Room_Floor", [0.20, 0.215, 0.22], 0.0, 0.7).of("floor_paint");
+const WALL: Material = Material::new("M_Room_Wall", [0.60, 0.59, 0.54], 0.0, 0.88).of("wall_paint");
+const DADO: Material = Material::new("M_Room_Dado", [0.16, 0.27, 0.25], 0.0, 0.6).of("wall_paint");
+const BAND: Material = Material::new("M_Room_Band", [0.05, 0.055, 0.06], 0.0, 0.6).of("wall_paint");
+const SKIRT: Material = Material::new("M_Room_Skirting", [0.04, 0.04, 0.045], 0.0, 0.75).of("wall_paint");
+const CEILING: Material = Material::new("M_Room_Ceiling", [0.66, 0.66, 0.63], 0.0, 0.9).of("wall_paint");
+const BEAM: Material = Material::new("M_Room_Beam", [0.30, 0.32, 0.33], 0.3, 0.6).of("enamel");
+const LINE: Material = Material::new("M_Room_Line", [0.78, 0.55, 0.04], 0.0, 0.55).of("floor_paint");
 
 const DADO_H: f64 = 1200.0;
 type Rect = [f64; 4];

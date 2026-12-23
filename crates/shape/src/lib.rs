@@ -23,17 +23,22 @@ pub fn lerp(a: V3, b: V3, t: f64) -> V3 { add(mul(a, 1.0 - t), mul(b, t)) }
 pub fn side(t: V3) -> V3 { unit(cross(t, if t[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] })) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub struct Material { pub name: &'static str, pub color: [f64; 3], pub metallic: f64, pub roughness: f64, pub emissive: [f64; 3], pub strength: f64 }
+pub struct Material { pub name: &'static str, pub color: [f64; 3], pub metallic: f64, pub roughness: f64, pub emissive: [f64; 3], pub strength: f64,
+    /// what it is made of, a name in SUBSTANCES: its grain, its wear and what shows where it is worn; empty when nobody said
+    pub of: &'static str }
+/// What things are made of, read by the bake (review/bake.py) and the room pictures (review/room.py): one list for all.
+pub const SUBSTANCES: &str = include_str!("substances.json");
 impl Material {
-    pub const fn new(name: &'static str, color: [f64; 3], metallic: f64, roughness: f64) -> Material { Material { name, color, metallic, roughness, emissive: [0.0; 3], strength: 0.0 } }
-    pub const fn glow(name: &'static str, color: [f64; 3], strength: f64) -> Material { Material { name, color: [0.02, 0.02, 0.02], metallic: 0.0, roughness: 0.3, emissive: color, strength } }
+    pub const fn new(name: &'static str, color: [f64; 3], metallic: f64, roughness: f64) -> Material { Material { name, color, metallic, roughness, emissive: [0.0; 3], strength: 0.0, of: "" } }
+    pub const fn of(self, substance: &'static str) -> Material { Material { of: substance, ..self } }
+    pub const fn glow(name: &'static str, color: [f64; 3], strength: f64) -> Material { Material { name, color: [0.02, 0.02, 0.02], metallic: 0.0, roughness: 0.3, emissive: color, strength, of: "" } }
 }
 /// Dark steel for every fitting: clamps, flanges, hinges, locks.
-pub const FITTING: Material = Material::new("M_Fitting_Steel", [0.42, 0.43, 0.45], 1.0, 0.4);
+pub const FITTING: Material = Material::new("M_Fitting_Steel", [0.42, 0.43, 0.45], 1.0, 0.4).of("steel");
 /// Fasteners read apart from what they hold: black-oxide socket screws, bright zinc bolts, nuts and washers, plain aluminium rivets.
-pub const SCREW: Material = Material::new("M_Screw_BlackOxide", [0.035, 0.035, 0.04], 0.85, 0.32);
-pub const ZINC: Material = Material::new("M_Bolt_Zinc", [0.78, 0.79, 0.76], 1.0, 0.22);
-pub const RIVET: Material = Material::new("M_Rivet_Aluminium", [0.86, 0.86, 0.84], 1.0, 0.5);
+pub const SCREW: Material = Material::new("M_Screw_BlackOxide", [0.035, 0.035, 0.04], 0.85, 0.32).of("steel");
+pub const ZINC: Material = Material::new("M_Bolt_Zinc", [0.78, 0.79, 0.76], 1.0, 0.22).of("galvanized");
+pub const RIVET: Material = Material::new("M_Rivet_Aluminium", [0.86, 0.86, 0.84], 1.0, 0.5).of("steel");
 
 /// A turn and a move.
 #[derive(Clone, Copy, Debug)]
@@ -605,6 +610,7 @@ pub fn glb_with(parts: &[Part], ports: &[Port], joins: &[V3], recipe: Value) -> 
             let tile = json!({"KHR_texture_transform": {"scale": [UV_TILE_MM / WEAR_MM, UV_TILE_MM / WEAR_MM]}});
             // no surface is one flat colour: a faint wear in colour and a stronger one in roughness, the same tile for every material
             if p.material.strength == 0.0 { v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": 0, "extensions": tile}); v["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index": 1, "extensions": tile}); }
+            if !p.material.of.is_empty() { v["extras"] = json!({"made_of": p.material.of}); }
             if p.material.strength > 0.0 { v["emissiveFactor"] = json!(p.material.emissive); v["extensions"] = json!({"KHR_materials_emissive_strength": {"emissiveStrength": p.material.strength}}); }
             mats.push(v);
             mats.len() - 1
