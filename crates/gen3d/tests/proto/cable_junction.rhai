@@ -26,8 +26,8 @@ fn make(s) {
     let w = lib::hi(120.0, lib::hi(need.top, need.bottom)); let h = lib::hi(120.0, lib::hi(need.left, need.right));
     let dep = lib::hi(70.0, big * 1.155 + 34.0);
     if w > 800.0 || h > 800.0 { throw `that many entries on one side makes a box ${lib::round1(w)} x ${lib::round1(h)}: spread them over more sides (800 at most)`; }
-    let grey = mat("M_Box", [0.60, 0.62, 0.64], 0.0, 0.55); let lidm = mat("M_Box_Lid", [0.70, 0.72, 0.74], 0.0, 0.5);
-    let brass = mat("M_Gland", [0.78, 0.76, 0.70], 1.0, 0.3); let black = mat("M_Cable", [0.03, 0.03, 0.035], 0.0, 0.7);
+    let grey = mat("M_Box", [0.60, 0.62, 0.64], 0.0, 0.55, "powder_coat"); let lidm = mat("M_Box_Lid", [0.70, 0.72, 0.74], 0.0, 0.5, "powder_coat");
+    let brass = mat("M_Gland", [0.78, 0.76, 0.70], 1.0, 0.3, "brass"); let black = mat("M_Cable", [0.03, 0.03, 0.035], 0.0, 0.7, "rubber");
     let m = model(); let f = [0.0, -1.0, 0.0];
     m.add(c::aim(slab("box", grey, w, h, dep, 10.0, 3.0), [0.0, 0.0, 0.0], f));
     m.add(c::aim(slab("lid", lidm, w + 6.0, h + 6.0, 7.0, 12.0, 2.0), [0.0, -dep + 1.0, 0.0], f));

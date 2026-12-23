@@ -12,8 +12,8 @@ pub const SCREEN: &str = "screen";
 pub const ROLES: [&str; 6] = [BODY, METAL, DARK, ACCENT, LIGHT, SCREEN];
 fn paint(role: &str) -> Material {
     match role {
-        BODY => Material::new("M_Kit_Body", [0.09, 0.11, 0.14], 0.6, 0.45), DARK => Material::new("M_Kit_Dark", [0.015, 0.016, 0.02], 0.1, 0.55),
-        ACCENT => Material::new("M_Kit_Accent", [0.62, 0.36, 0.1], 1.0, 0.3), LIGHT => Material::glow("M_Kit_Light", [0.02, 0.75, 1.0], 2.5),
+        BODY => Material::new("M_Kit_Body", [0.09, 0.11, 0.14], 0.6, 0.45).of("enamel"), DARK => Material::new("M_Kit_Dark", [0.015, 0.016, 0.02], 0.1, 0.55).of("powder_coat"),
+        ACCENT => Material::new("M_Kit_Accent", [0.62, 0.36, 0.1], 1.0, 0.3).of("brass"), LIGHT => Material::glow("M_Kit_Light", [0.02, 0.75, 1.0], 2.5),
         SCREEN => Material::new("M_Kit_Screen", [0.01, 0.02, 0.03], 0.2, 0.12), _ => Material { name: "M_Kit_Metal", ..FITTING },
     }
 }
