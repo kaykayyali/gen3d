@@ -10,7 +10,7 @@ fn bright() { mat("M_NIND_BrightSteel", [0.55, 0.56, 0.57], 1.0, 0.3) }
 fn concrete() { mat("M_NIND_Concrete", [0.36, 0.35, 0.33], 0.0, 0.9) }
 fn slate() { mat("M_NIND_Slate", [0.035, 0.04, 0.045], 0.0, 0.55) }
 fn rubber() { mat("M_NIND_Rubber", [0.03, 0.03, 0.03], 0.0, 0.85) }
-fn glass() { mat("M_NIND_Glass", [0.75, 0.8, 0.78], 0.0, 0.08) }
+fn glass() { mat("M_NIND_Glass", [0.75, 0.8, 0.78], 0.0, 0.08, "glass") }
 fn cloth() { mat("M_NIND_Rag", [0.36, 0.31, 0.22], 0.0, 0.95) }
 fn lagging() { mat("M_NIND_Lagging", [0.44, 0.41, 0.34], 0.0, 0.9) }
 fn wood() { mat("M_NIND_OiledWood", [0.16, 0.1, 0.055], 0.0, 0.7) }
