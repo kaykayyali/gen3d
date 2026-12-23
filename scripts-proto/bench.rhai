@@ -135,7 +135,7 @@ fn make(s) {
     if dice(seed, 10) < 0.7 {
         let x = -side * 0.02 * tw + (dice(seed, 11) - 0.5) * 0.2 * tw; let y = front + 0.45 * td;
         m.add(d::bx("box_body", fronts, [x - 190.0, y - 95.0, th - 1.0], [x + 190.0, y + 95.0, th + 120.0], 12.0));
-        m.add(d::bx("box_lid", d::black(), [x - 196.0, y - 101.0, th + 112.0], [x + 196.0, y + 101.0, th + 150.0], 14.0));
+        m.add(d::bx("box_lid", d::black(), [x - 196.0, y - 101.0, th + 112.0], [x + 196.0, y + 101.0, th + 150.0], 0.0));
         m.add(tube("box_handle", d::chrome(), [[x - 80.0, y, th + 146.0], [x - 70.0, y, th + 180.0], [x + 70.0, y, th + 180.0], [x + 80.0, y, th + 146.0]], 8.0));
         for sx in [-90.0, 90.0] { m.add(d::bx(`latch${sx}`, d::chrome(), [x + sx - 16.0, y - 107.0, th + 92.0], [x + sx + 16.0, y - 93.0, th + 132.0], 3.0)); }
     } else {

@@ -48,7 +48,7 @@ fn make(s) {
             let guard = d::black();
             let zg = z - 6.0;
             for y in [-44.0, 0.0, 44.0] { m.add(rod(`wire${y}`, guard, [xl + 30.0, y, zg + 2.0 + 0.004 * y * y], [xr - 30.0, y, zg + 2.0 + 0.004 * y * y], 3.0)); }
-            let nr = (l / 200.0).to_int();
+            let nr = (l / 320.0).to_int();
             for i in 0..(nr + 1) { let x = xl + 44.0 + i * (l - 88.0) / nr;
                 m.add(tube(`hoop${i}`, guard, [[x, -73.0, top - 34.0], [x, -66.0, z + 14.0], [x, -44.0, zg + 9.0], [x, 0.0, zg + 1.0], [x, 44.0, zg + 9.0], [x, 66.0, z + 14.0], [x, 73.0, top - 34.0]], 3.0)); }
         }
@@ -59,7 +59,7 @@ fn make(s) {
             m.add(rod(`canopy${x}`, body, [x, 0.0, h - 14.0], [x, 0.0, h], 30.0));
             m.add(rod(`boss${x}`, d::zinc(), [x, 0.0, top - 2.0], [x, 0.0, top + 12.0], 11.0));
             if chain {
-                let n = ((len - 12.0) / 42.0).ceiling().to_int(); let st = (len - 12.0) / n;
+                let n = ((len - 12.0) / 55.0).ceiling().to_int(); let st = (len - 12.0) / n;
                 for k in 0..n {
                     let zc = top + 10.0 + st * (k + 0.5); let a = st / 2.0 + 4.0; let ring = [];
                     for j in 0..8 { let t = 2.0 * PI() * j / 8.0; let u = 8.0 * t.cos(); ring.push(if k % 2 == 0 { [x + u, 0.0, zc + a * t.sin()] } else { [x, u, zc + a * t.sin()] }); }
