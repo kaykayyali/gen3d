@@ -24,7 +24,7 @@ fn make(s) {
     m.add(tube("handle", ir, [[rh - 4.0, yc, zh + 70.0], [rh + 44.0, yc, zh + 60.0], [rh + 50.0, yc, zh - 50.0], [rh + 8.0, yc, zh - 70.0]], 8.0, 10));
     // the instruction plate: bone enamel, lying on the cone's front, lines of lettering and a roundel
     let tilt = (0.81 * R / (Hc - 122.0)).atan() * 180.0 / PI(); let zp = z0 + 0.42 * Hc; let rp = R * (1.0 - 0.42 * 0.84);
-    let plate = [n::crate("plate", bn, [0.0, yc - rp - 1.5, zp], 1.05 * rp, 5.0, 1.9 * R), n::drum("plate_roundel", br, [0.0, yc - rp - 3.0, zp + 0.5 * R], F, 0.24 * R, 0.0, 3.0, 14)];
+    let plate = [n::crate("plate", bn, [0.0, yc - rp - 1.5, zp], 1.05 * rp, 5.0, 1.9 * R), lathe("plate_roundel", br, [0.0, yc - rp - 3.0, zp + 0.5 * R], F, [[0.0, 0.0], [0.24 * R, 0.0], [0.24 * R, 2.0], [0.2 * R, 3.0], [0.0, 3.0]], 14)];
     for i in 0..5 { plate.push(n::crate(`plate_line${i}`, sl, [0.0, yc - rp - 4.3, zp + 0.1 * R - 0.19 * R * i.to_float()], rp * (0.8 - 0.06 * (i % 2).to_float()), 1.4, 0.07 * R)); }
     for p in plate { m.add(p.turned([0.0, yc - rp, zp], [1.0, 0.0, 0.0], -tilt)); }
     // the bracket: a strap on the wall, a cup under the base, a ring round the cone near its point

@@ -31,10 +31,10 @@ fn make(s) {
     let lw = w + 52.0; let lh = h + 26.0 - 22.0; let zl = 22.0 + lh / 2.0; let yb = yf - 4.0; let yp = yb - 6.0; let yo = yb - 12.0;   // back, middle, front of the plate
     mv.push(n::crate("leaf", pl, [0.0, yp, zl], lw, 12.0, lh));
     let bw = 70.0; let yo2 = yo - 4.0;                                       // bands 8 thick, sunk 1 into the plate
-    for g in [-1.0, 1.0] { mv.push(n::crate(`edge_band${g}`, pl, [g * (lw / 2.0 - bw / 2.0), yo - 3.5, zl], bw, 9.0, lh)); }
-    for g in [-1.0, 1.0] { mv.push(n::crate(`end_band${g}`, pl, [0.0, yo - 3.5, zl + g * (lh / 2.0 - bw / 2.0)], lw - 2.0 * bw, 9.0, bw)); }
+    for g in [-1.0, 1.0] { mv.push(n::crate(`edge_band${g}`, pl, [g * (lw / 2.0 - bw / 2.0), yo - 3.5, zl], bw - 4.0, 9.0, lh - 4.0)); }   // 2 inside the plate's edge all round
+    for g in [-1.0, 1.0] { mv.push(n::crate(`end_band${g}`, pl, [0.0, yo - 3.5, zl + g * (lh / 2.0 - bw / 2.0)], lw - 2.0 * bw + 4.0, 9.0, bw - 4.0)); }
     let zc = [22.0 + 0.36 * lh, 22.0 + 0.66 * lh];
-    let k = 0; for z in zc { k += 1; mv.push(n::crate(`cross_band${k}`, pl, [0.0, yo - 3.5, z], lw - 2.0 * bw, 9.0, 110.0)); }
+    let k = 0; for z in zc { k += 1; mv.push(n::crate(`cross_band${k}`, pl, [0.0, yo - 3.5, z], lw - 2.0 * bw + 4.0, 9.0, 110.0)); }
     // rivets: round heads along every band
     let rv = |nm, x, z| rod(nm, pl, [x, yo - 7.0, z], [x, yo - 14.0, z], 11.0, 10);
     let nz = (lh / 125.0).round().to_int(); let nx = ((lw - 2.0 * bw) / 125.0).round().to_int();
@@ -47,14 +47,14 @@ fn make(s) {
     let k = 0; for z in [22.0 + 0.14 * lh, 22.0 + 0.5 * lh, 22.0 + 0.86 * lh] { k += 1;
         mv.push(n::crate(`hinge${k}_strap`, ir, [hs * (lw / 2.0 - 150.0), yo - 15.0, z], 340.0, 14.0, 62.0));
         for e in [0.2, 0.55, 0.9] { mv.push(n::hex(`hinge${k}_bolt${e}`, bs, [hs * (lw / 2.0 - 320.0 * e), yo - 22.0, z], F, 26.0, 10.0)); }
-        mv.push(rod(`hinge${k}_eye`, ir, [xh, yh, z - 31.0], [xh, yh, z + 31.0], 20.0, 12));
+        mv.push(rod(`hinge${k}_eye`, ir, [xh, yh, z - 32.0], [xh, yh, z + 33.0], 20.0, 12));
         mv.push(rod(`hinge${k}_pin`, bs, [xh, yh, z + 30.0], [xh, yh, z + 44.0], 9.0, 10));
         fixed.push(rod(`hinge${k}_cup`, ir, [xh, yh, z - 76.0], [xh, yh, z - 33.0], 20.0, 12));
         fixed.push(n::crate(`hinge${k}_bracket`, ir, [xh + hs * 6.0, (yh + yf) / 2.0 + 8.0, z - 55.0], 30.0, yf - yh - 16.0, 40.0)); }
     // ---- latch dogs on the other three sides: a wedge on the frame, a boss and a lever on the leaf
     let dog = |nm, p, u| {                                                    // p: on the leaf's edge, u: outward
         let q = [p[0] - u[0] * 44.0, yo - 4.0, p[2] - u[2] * 44.0];
-        [rod(`${nm}_boss`, ir, [q[0], yo - 7.0, q[2]], [q[0], yo - 34.0, q[2]], 24.0, 10),
+        [rod(`${nm}_boss`, ir, [q[0], yo - 6.0, q[2]], [q[0], yo - 34.0, q[2]], 24.0, 10),
          n::hex(`${nm}_nut`, bs, [q[0], yo - 33.0, q[2]], F, 30.0, 12.0),
          n::sq(`${nm}_lever`, ir, [q[0] - u[0] * 20.0, yo - 22.0, q[2] - u[2] * 20.0], [q[0] + u[0] * 66.0, yo - 22.0, q[2] + u[2] * 66.0], 22.0),
          n::sq(`${nm}_handle`, ir, [q[0] - u[0] * 16.0, yo - 22.0, q[2] - u[2] * 16.0], [q[0] - u[0] * 16.0 + u[2] * 120.0 + u[0] * 0.0, yo - 30.0, q[2] - u[2] * 16.0 - u[0].abs() * 120.0], 18.0)] };

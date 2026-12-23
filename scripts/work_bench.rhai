@@ -34,7 +34,8 @@ fn make(s) {
     m.add(n::crate("vise_foot", ir, [vx, yf + 110.0, zt + 5.0], 210.0, 160.0, 10.0));
     m.add(n::cast("vise_jaw_fixed", ir, [vx, yf + 14.0, zt + 34.0 + jh / 2.0 - 20.0], jw, 44.0, jh + 40.0, 6.0));
     m.add(n::cast("vise_jaw_slide", ir, [vx, yf - 62.0, zt + 34.0 + jh / 2.0 - 20.0], jw, 44.0, jh + 40.0, 6.0));
-    for g in [-1.0, 1.0] { m.add(n::crate(`vise_cheek${g}`, bs, [vx, yf - 24.0 + g * 22.0 - 10.0, zt + jh + 22.0], jw, 8.0, 34.0)); }
+    // steel cheeks let 1 into the jaws' faces, clear of their edges
+    for q in [[1.0, yf - 11.0], [-1.0, yf - 37.0]] { m.add(n::crate(`vise_cheek${q[0]}`, bs, [vx, q[1], zt + jh + 15.0], jw - 6.0, 8.0, 34.0)); }
     m.add(n::crate("vise_slide", ir, [vx, yf - 20.0, zt + 30.0], 62.0, 170.0, 50.0));
     m.add(rod("vise_screw", bs, [vx, yf - 60.0, zt + 30.0], [vx, yf - 150.0, zt + 30.0], 13.0, 10)); m.add(n::drum("vise_boss", ir, [vx, yf - 84.0, zt + 30.0], F, 26.0, 0.0, 44.0, 12));
     m.add(rod("vise_bar", bs, [vx, yf - 138.0, zt - 80.0], [vx, yf - 138.0, zt + 150.0], 7.5, 10)); for e in [-80.0, 150.0] { m.add(n::orb(`vise_bar_end${e}`, bs, [vx, yf - 138.0, zt + e], 12.0, 10)); }
