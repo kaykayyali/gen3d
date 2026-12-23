@@ -1,12 +1,13 @@
 # The state a whole room or model is in: {"room": ..., "condition": "filthy"}, or --condition filthy on make.
-# It goes on top of every material. `wear` is added to the material's own (0 to 1); edges and chips only where the material has
-# paint to lose, rust only on what rusts. `vary` is one more layer over everything. Your own go in a *.conditions.yaml in a scripts
-# folder, and an ask may also just say it: "condition": {"dirt": 0.6, "rust": 0.4}.
+# It goes on top of every material. `wear` is added to what the material lists (materials.yaml says how); crevices, dirt, grime and
+# dust are added to everything. `vary` is one more layer over all of it. Your own go in a *.conditions.yaml in a scripts folder, and
+# an ask may also just say it: "condition": {"like": "worn", "rust": 0.4, "crevices": {"amount": 0.5, "color": "#101010"}}.
 
-new:        {what: "just installed", wear: {edges: -1, chips: -1, dirt: -0.3, grime: -1, dust: -1, stains: -1, rust: -1}}
+new:        {what: "just installed", wear: {edges: -1, chips: -1, scratches: -1, crevices: -0.8, dirt: -1, grime: -1, dust: -1, stains: -1, watermarks: -1, rust: -1, oil: -1}}
 kept:       {what: "in use and looked after", wear: {}}
-worn:       {what: "years of daily use", wear: {edges: 0.25, chips: 0.2, dirt: 0.2, grime: 0.2, stains: 0.1}}
-dusty:      {what: "shut for years", wear: {dust: 0.7, dirt: 0.25}, vary: [{pattern: clouds, mm: 400, shade: 1.25, rough: 0.2, amount: 0.35}]}
-greasy:     {what: "oil on everything", wear: {grime: 0.6, dirt: 0.35, stains: 0.2}, vary: [{pattern: smudges, mm: 300, shade: 0.45, rough: -0.25, amount: 0.5}]}
-filthy:     {what: "nobody has ever cleaned here", wear: {edges: 0.2, chips: 0.15, dirt: 0.6, grime: 0.6, dust: 0.25, stains: 0.45, rust: 0.2}, vary: [{pattern: grunge, mm: 350, shade: 0.4, rough: 0.15, amount: 0.6}]}
-rusted_out: {what: "wet and abandoned", wear: {edges: 0.5, chips: 0.5, dirt: 0.5, grime: 0.3, stains: 0.6, rust: 0.8}, vary: [{pattern: grunge, mm: 300, shade: 0.55, rough: 0.2, amount: 0.45}]}
+worn:       {what: "years of daily use", wear: {edges: 0.25, chips: 0.2, scratches: 0.3, crevices: 0.2, dirt: 0.1, grime: 0.2, stains: 0.1, watermarks: 0.15, rust: 0.2, oil: 0.1}}
+dusty:      {what: "shut for years", wear: {dust: 0.8, crevices: 0.2, dirt: 0.1, watermarks: 0.2, rust: 0.1}}
+greasy:     {what: "oil on everything", wear: {grime: 0.6, crevices: 0.35, dirt: 0.2, stains: 0.25, oil: 0.6, scratches: 0.2}}
+wet:        {what: "leaks nobody fixed", wear: {watermarks: 0.7, stains: 0.6, rust: 0.45, crevices: 0.2, grime: 0.2}}
+filthy:     {what: "nobody has ever cleaned here", wear: {edges: 0.25, chips: 0.2, scratches: 0.35, crevices: 0.5, dirt: 0.5, grime: 0.5, dust: 0.25, stains: 0.5, watermarks: 0.4, rust: 0.6, oil: 0.35}}
+rusted_out: {what: "wet and abandoned", wear: {edges: 0.5, chips: 0.5, scratches: 0.3, crevices: 0.45, dirt: 0.4, grime: 0.3, stains: 0.6, watermarks: 0.6, rust: 0.85, dust: 0.2}}

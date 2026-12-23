@@ -227,6 +227,8 @@ fn engine() -> Engine {
     // lays a thing made on the floor (z up) against a face: its z along `normal`, its origin at `middle`; on a wall its y points up
     e.register_fn("faced", |c: &mut Child, normal: Array, middle: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.apply(&Xf { t: v3(&middle)?, ..Xf::face(v3(&normal)?) })) });
     e.register_fn("bounds", |c: &mut Child| { let (a, b) = bounds(&c.parts); vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))] });
+    // every part of the child that has the material of that name takes this one
+    e.register_fn("painted", |c: &mut Child, name: &str, m: Material| { let mut c = c.clone(); for p in &mut c.parts { if p.material.name == name { p.material = m; } } c });
     e.register_get("gen", |c: &mut Child| c.gen.clone());
     e.register_fn("sites", |c: &mut Child| -> Array { c.sites.iter().map(|s| Dynamic::from(s.name.clone())).collect() });
     e.register_fn("ports", |c: &mut Child| -> Array { c.ports.iter().map(|s| Dynamic::from(s.name.clone())).collect() });

@@ -13,9 +13,19 @@ fn with<T>(f: impl FnOnce(&mut Book) -> T) -> T {
     f(g.get_or_insert_with(|| Book { materials: yaml(include_str!("materials.yaml"), "materials.yaml").unwrap(), conditions: yaml(include_str!("conditions.yaml"), "conditions.yaml").unwrap(), now: None }))
 }
 
-const WEAR: [&str; 7] = ["edges", "chips", "dirt", "grime", "dust", "stains", "rust"];
+const WEAR: [&str; 11] = ["edges", "chips", "scratches", "crevices", "dirt", "grime", "dust", "stains", "watermarks", "rust", "oil"];
+/// what lies on everything, whatever it is made of
+const ANYWHERE: [&str; 4] = ["crevices", "dirt", "grime", "dust"];
+fn amount(v: &Value) -> Option<f64> { v.as_f64().or(v["amount"].as_f64()) }
+/// How much, with the settings that came with it kept.
+fn laid(old: &Value, new: &Value, much: f64) -> Value {
+    let mut o = old.as_object().cloned().unwrap_or_default();
+    for (k, v) in new.as_object().into_iter().flatten() { o.insert(k.clone(), v.clone()); }
+    o.insert("amount".into(), json!((much.clamp(0.0, 1.0) * 1000.0).round() / 1000.0));
+    Value::Object(o)
+}
 const PATTERNS: [&str; 11] = ["noise", "clouds", "grunge", "scratches", "smudges", "brushed", "cells", "stripes", "weave", "woodGrain", "hammered"];
-const KEYS: [&str; 9] = ["what", "from", "rusts", "base", "under", "wear", "bump", "vary", "also_vary"];
+const KEYS: [&str; 8] = ["what", "from", "base", "under", "wear", "bump", "vary", "also_vary"];
 
 fn check(name: &str, m: &Value) -> Vec<String> {
     let mut bad = vec![];
@@ -23,7 +33,12 @@ fn check(name: &str, m: &Value) -> Vec<String> {
     for k in o.keys() { if !KEYS.contains(&k.as_str()) { bad.push(format!("{name}: there is no {k}; there are {}", KEYS.join(", "))); } }
     for (k, v) in m["wear"].as_object().into_iter().flatten() {
         if !WEAR.contains(&k.as_str()) { bad.push(format!("{name}: there is no wear {k}; there are {}", WEAR.join(", "))); }
-        else if !v.as_f64().is_some_and(|x| (-1.0..=1.0).contains(&x)) { bad.push(format!("{name}: wear {k} is a number from 0 to 1")); }
+        else if !amount(v).is_some_and(|x| (-1.0..=1.0).contains(&x)) { bad.push(format!("{name}: wear {k} is a number from 0 to 1, or {{amount: 0.5, mm: 100, color: \"#403020\", rough: 0.8}}")); }
+        else {
+            for s in v.as_object().into_iter().flat_map(|o| o.keys()) { if !["amount", "mm", "color", "rough"].contains(&s.as_str()) { bad.push(format!("{name}: wear {k} has no {s}; it has amount, mm, color and rough")); } }
+            let c = &v["color"];
+            if !c.is_null() && !c.as_str().is_some_and(|c| c == "under" || c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())) { bad.push(format!("{name}: wear {k}: color is \"#rrggbb\" or under")); }
+        }
     }
     for l in [&m["bump"]].into_iter().chain(m["vary"].as_array().into_iter().flatten()).chain(m["also_vary"].as_array().into_iter().flatten()).filter(|l| !l.is_null()) {
         if !l["pattern"].as_str().is_some_and(|p| PATTERNS.contains(&p)) { bad.push(format!("{name}: pattern {} is not known; there are {}", l["pattern"], PATTERNS.join(", "))); }
@@ -56,7 +71,7 @@ pub fn recipe(name: &str) -> Result<Value, String> {
     let mut out = json!({});
     for m in chain.into_iter().rev() { for (k, v) in m.as_object().unwrap() { match k.as_str() {
         "from" => {}
-        "wear" => { if out["wear"].is_null() { out["wear"] = json!({}); } for (w, x) in v.as_object().into_iter().flatten() { out["wear"][w] = x.clone(); } }
+        "wear" => { if out["wear"].is_null() { out["wear"] = json!({}); } for (w, x) in v.as_object().into_iter().flatten() { let l = laid(&out["wear"][w], x, amount(x).unwrap_or(0.0)); out["wear"][w] = l; } }
         "also_vary" => { if out["vary"].is_null() { out["vary"] = json!([]); } out["vary"].as_array_mut().unwrap().extend(v.as_array().cloned().unwrap_or_default()); }
         _ => out[k] = v.clone(),
     } } }
@@ -91,14 +106,18 @@ pub fn finished(of: &str, metallic: f64, roughness: f64) -> Value {
     if let Some(c) = with(|b| b.now.clone()) {
         if r["wear"].is_null() { r["wear"] = json!({}); }
         for (k, v) in c["wear"].as_object().into_iter().flatten() {
-            let had = r["wear"][k].as_f64().unwrap_or(0.0);
-            if (k == "edges" || k == "chips") && had == 0.0 || k == "rust" && r["rusts"] != true { continue; }
-            r["wear"][k] = json!(((had + v.as_f64().unwrap_or(0.0)).clamp(0.0, 1.0) * 1000.0).round() / 1000.0);
+            let had = r["wear"][k].clone();
+            if had.is_null() && !ANYWHERE.contains(&k.as_str()) { continue; }
+            r["wear"][k] = laid(&had, v, amount(&had).unwrap_or(0.0) + amount(v).unwrap_or(0.0));
         }
         if let Some(l) = c["vary"].as_array() { if r["vary"].is_null() { r["vary"] = json!([]); } r["vary"].as_array_mut().unwrap().extend(l.iter().cloned()); }
     }
-    if let Some(w) = r["wear"].as_object_mut() { w.retain(|_, v| v.as_f64().unwrap_or(0.0) > 0.0); }
-    for k in ["what", "rusts"] { r.as_object_mut().unwrap().remove(k); }
+    if let Some(w) = r["wear"].as_object_mut() {
+        w.retain(|_, v| amount(v).unwrap_or(0.0) > 0.0);
+        let looks = yaml(include_str!("wear.yaml"), "wear.yaml").unwrap();
+        for (k, v) in w.iter_mut() { let much = amount(v).unwrap(); *v = laid(&looks[k], v, much); }
+    }
+    r.as_object_mut().unwrap().remove("what");
     r
 }
 
@@ -111,16 +130,21 @@ mod tests {
         for n in names() { let r = recipe(&n).unwrap(); assert!(check(&n, &r).is_empty(), "{:?}", check(&n, &r)); }
         learn("greasy: {from: enamel, wear: {grime: 0.9}, also_vary: [{pattern: smudges, mm: 200, shade: 0.4, amount: 0.6}]}", "t", false).unwrap();
         let (a, b) = (recipe("enamel").unwrap(), recipe("greasy").unwrap());
-        assert_eq!((b["wear"]["grime"].as_f64(), &b["wear"]["edges"]), (Some(0.9), &a["wear"]["edges"]));
+        assert_eq!((amount(&b["wear"]["grime"]), &b["wear"]["edges"]), (Some(0.9), &a["wear"]["edges"]));
         assert_eq!(b["vary"].as_array().unwrap().len(), a["vary"].as_array().unwrap().len() + 1);
         assert!(learn("x: {wear: {mud: 0.4}}", "t", false).unwrap_err()[0].contains("there is no wear mud; there are edges"));
         assert!(learn("x: {from: velvet}", "t", false).unwrap_err()[0].contains("there is no material velvet"));
         with(|b| { b.materials.remove("x"); });
         condition(&json!("rusted_out")).unwrap();
-        assert!(finished("steel", 1.0, 0.4)["wear"]["rust"].as_f64().unwrap() > 0.7);
+        assert!(amount(&finished("steel", 1.0, 0.4)["wear"]["rust"]).unwrap() > 0.7);
         assert!(finished("rubber", 0.0, 0.7)["wear"]["rust"].is_null() && finished("rubber", 0.0, 0.7)["wear"]["edges"].is_null());
         condition(&json!({"like": "new", "dust": 0.5})).unwrap();
-        assert_eq!(finished("enamel", 0.2, 0.5)["wear"]["dust"], json!(0.5));
+        assert_eq!(finished("enamel", 0.2, 0.5)["wear"]["dust"], json!({"amount": 0.5, "mm": 330, "color": "#8f8676", "rough": 0.97}));
+        condition(&json!({"like": "filthy", "crevices": {"amount": 0.3, "color": "#101010"}})).unwrap();
+        assert_eq!(finished("floor_paint", 0.0, 0.7)["wear"]["crevices"]["color"], "#101010");
+        assert_ne!(finished("floor_paint", 0.0, 0.7)["wear"]["dirt"]["color"], finished("wall_paint", 0.0, 0.7)["wear"]["dirt"]["color"]);
+        assert!(condition(&json!({"dirt": {"amount": 0.3, "size": 4}})).unwrap_err()[0].contains("it has amount, mm"));
+        condition(&json!({"like": "new", "dust": 0.5})).unwrap();
         assert!(finished("enamel", 0.2, 0.5)["wear"]["edges"].is_null());
         assert!(condition(&json!("sparkling")).unwrap_err()[0].contains("there are dusty"));
         condition(&Value::Null).unwrap();

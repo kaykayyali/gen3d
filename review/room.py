@@ -100,36 +100,78 @@ def aged(m):
             q = n.new("ShaderNodeTexVoronoi"); q.inputs["Scale"].default_value = s; k.new(geo.outputs["Position"], q.inputs["Vector"])
             c = n.new("ShaderNodeSeparateColor"); k.new(q.outputs["Color"], c.inputs[0]); return c.outputs[0] if w == "cells" else q.outputs["Distance"]
         return span(noise(s, 3), .35, .65, 0, 1)
+    def rgb(h): return tuple((int(h[x:x + 2], 16) / 255) ** 2.2 for x in (1, 3, 5))
+
+    def beneath(u): return {"steel": ((.27, .27, .28), .4, 1), "zinc": ((.4, .4, .38), .4, 1), "aluminium": ((.5, .5, .5), .35, 1), "brass": ((.45, .27, .07), .35, 1), "primer": ((.12, .1, .085), .75, 0), "black": ((.01, .01, .01), .5, 0)}.get(u) or (rgb(u), .7, 0)
     c, r, mt = tuple(col), rou, met
     for p in fin.get("vary", []):
         fac = op("MULTIPLY", pattern(p), min(1.0, p.get("amount", .3) * 1.1)); sh = p.get("shade", 1)
         c = mix(fac, c, tuple(min(1.0, x * sh + (.01 if sh > 1 else 0)) for x in col)); r = blend(fac, r, max(.05, min(1.0, rou + p.get("rough", 0))))
     # paint gone from the edges and in chips: what is under it shows
-    e, ch = wear.get("edges", 0), wear.get("chips", 0)
+    e, ch = (wear.get(x, {}).get("amount", 0) for x in ("edges", "chips"))
+    under = fin.get("under", "steel")
+    gone = 0.0
     if e or ch:
         bev = n.new("ShaderNodeBevel"); bev.samples = 4; bev.inputs["Radius"].default_value = .006 + .006 * e
         d = n.new("ShaderNodeVectorMath"); d.operation = "DOT_PRODUCT"; k.new(bev.outputs[0], d.inputs[0]); k.new(geo.outputs["Normal"], d.inputs[1])
         gone = op("MULTIPLY", span(d.outputs["Value"], .97, .85, 0, 1), span(noise(26, 7, .72), .62 - .2 * e, .66 - .2 * e, 0, 1))
         if ch: gone = op("MAXIMUM", gone, op("MULTIPLY", span(noise(38, 6, .7), .69 - .05 * ch, .695 - .05 * ch, 0, 1), span(noise(1.7, 2), .5 - .1 * ch, .56 - .1 * ch, 0, 1)))
-        under = fin.get("under", "steel")
-        uc, ur, um = {"steel": ((.27, .27, .28), .4, 1), "zinc": ((.4, .4, .38), .4, 1), "aluminium": ((.5, .5, .5), .35, 1), "brass": ((.45, .27, .07), .35, 1), "primer": ((.12, .1, .085), .75, 0), "black": ((.01, .01, .01), .5, 0)}.get(under, None) or (tuple((int(under[x:x + 2], 16) / 255) ** 2.2 for x in (1, 3, 5)), .7, 0)
+        uc, ur, um = beneath(under)
         c, r, mt = mix(gone, c, uc), blend(gone, r, ur), blend(gone, mt, um)
-    def lay(amount, mask, colour, rough):
+    ao = n.new("ShaderNodeAmbientOcclusion"); ao.samples = 6
+    ao.inputs["Distance"].default_value = wear.get("crevices", {}).get("mm", 140) / 1000
+    nook = span(ao.outputs["AO"], .3, .9, 1, 0); low = span(xyz.outputs[2], 0.0, .7, 1, 0)
+    side = span(op("ABSOLUTE", up.outputs[2], 0), .3, .7, 1, 0); flat = span(up.outputs[2], .4, .95, 0, 1)
+    ground = g.get("name", "").startswith("M_Room_Floor")
+
+    def lay(kind, mask, colour=None, rough=None, share=1.0, metal=0.0):
+        """one kind of wear over what is there: mask is a node made from (amount, marks a metre)"""
         nonlocal c, r, mt
-        fac = op("MULTIPLY", mask, amount); c, r, mt = mix(fac, c, colour), blend(fac, r, rough), blend(fac, mt, 0.0)
-    ao = n.new("ShaderNodeAmbientOcclusion"); ao.inputs["Distance"].default_value = .15; ao.samples = 6
-    nook = span(ao.outputs["AO"], .3, .9, 1, 0); low = span(xyz.outputs[2], 0.0, .7, 1, 0); patch = span(noise(5, 7, .7), .38, .62, .1, 1)
-    side = span(op("ABSOLUTE", up.outputs[2], 0), .3, .7, 1, 0)
-    if wear.get("rust"):
-        w = wear["rust"]; lay(.95, op("MULTIPLY", op("ADD", span(noise(9, 9, .75), .66 - .2 * w, .72 - .2 * w, 0, 1), op("MULTIPLY", nook, w)), span(noise(1.3, 3), .6 - .25 * w, .7 - .25 * w, 0, 1)), mix(noise(45, 5), (.16, .045, .012), (.045, .014, .007)), .92)
-    if wear.get("stains"):
-        run = noise(1, 5, .65, scaled((16, 16, .7))); lay(min(1, wear["stains"] * 1.1), op("MULTIPLY", op("MULTIPLY", span(run, .5, .68, 0, 1), side), span(noise(1.1, 2), .4, .6, .1, 1)), (.075, .058, .038), .8)
-    if wear.get("grime"): lay(min(1, wear["grime"]), op("MULTIPLY", op("ADD", op("MULTIPLY", nook, .8), op("MULTIPLY", low, .45)), patch), (.03, .024, .017), .7)
-    if wear.get("grime") and g.get("name", "").startswith("M_Room_Floor"):   # a floor is walked on and dripped on: trodden dirt and oil spots
-        w = wear["grime"]; lay(w * .75, span(noise(1.4, 8, .68), .56 - .16 * w, .72 - .12 * w, 0, 1), (.035, .03, .024), .75)
-        lay(min(1, w * 1.1), op("MULTIPLY", span(noise(3.2, 4, .5), .68 - .05 * w, .71 - .05 * w, 0, 1), span(noise(.7, 2), .45, .6, 0, 1)), (.012, .01, .008), .22)
-    if wear.get("dirt"): lay(min(1, wear["dirt"]), op("MULTIPLY", op("ADD", nook, op("MULTIPLY", low, .3)), span(noise(18, 6, .7), .35, .6, .2, 1)), (.055, .043, .03), .92)
-    if wear.get("dust"): lay(min(1, wear["dust"]) * .7, op("MULTIPLY", span(up.outputs[2], .4, .95, 0, 1), span(noise(3, 7, .65), .42, .62, .1, 1)), (.27, .24, .19), .97)
+        w = wear.get(kind)
+        if not w: return
+        a = w["amount"]; fac = op("MULTIPLY", mask(a, 1000.0 / w["mm"]), min(1.0, share)); h = w.get("color", "#000000")
+        cc, rr, mm = beneath(under) if h == "under" else (rgb(h), w.get("rough", .8), metal)
+        c, r, mt = mix(fac, c, colour(cc) if colour else cc), blend(fac, r, rr), blend(fac, mt, mm)
+
+    flatpos = []
+    def inface():
+        """the position in the plane of the face it is on, so that a line across a panel stays a line"""
+        if not flatpos:
+            a = n.new("ShaderNodeVectorMath"); a.operation = "ABSOLUTE"; t.links.new(geo.outputs["Normal"], a.inputs[0]); a_ = n.new("ShaderNodeSeparateXYZ"); t.links.new(a.outputs[0], a_.inputs[0])
+            x_, z_ = op("GREATER_THAN", a_.outputs[0], op("MAXIMUM", a_.outputs[1], a_.outputs[2])), op("GREATER_THAN", a_.outputs[2], op("MAXIMUM", a_.outputs[0], a_.outputs[1]))
+            o = n.new("ShaderNodeCombineXYZ"); put(o.inputs[0], blend(x_, xyz.outputs[0], xyz.outputs[1])); put(o.inputs[1], blend(z_, xyz.outputs[2], xyz.outputs[1])); flatpos.append(o.outputs[0])
+        return flatpos[0]
+
+    def scratched(a, s):
+        """thin lines, long and short, in patches: along the piece, across it and at a slant"""
+        def lines(turn, k):
+            q = n.new("ShaderNodeVectorRotate"); q.rotation_type = "Z_AXIS"; q.inputs["Angle"].default_value = turn; t.links.new(inface(), q.inputs["Vector"])
+            m_ = n.new("ShaderNodeVectorMath"); m_.operation = "MULTIPLY"; t.links.new(q.outputs[0], m_.inputs[0]); m_.inputs[1].default_value = (s * .5, s * 26, k * 7)
+            return span(noise(1, 1, .5, m_.outputs[0]), .70 - .05 * a, .725 - .05 * a, 0, 1)
+        l = op("MAXIMUM", op("MAXIMUM", lines(.12, 1), lines(-.55, 2)), lines(1.3, 3))
+        return op("MULTIPLY", l, span(noise(s * .35, 3), .56 - .25 * a, .66 - .25 * a, 0, 1))
+    lay("scratches", scratched, share=.9, metal=met)
+    def rusty(a, s):
+        spots = op("MAXIMUM", span(noise(s, 10, .78), .68 - .19 * a, .72 - .17 * a, 0, 1), op("MULTIPLY", nook, span(noise(s * .6, 6, .7), .6 - .3 * a, .68 - .3 * a, 0, 1)))
+        spots = op("MULTIPLY", spots, span(noise(s * .12, 4), .58 - .33 * a, .68 - .33 * a, 0, 1))
+        foot = op("MULTIPLY", span(xyz.outputs[2], .02, .1 + .35 * a, 1, 0), span(noise(s * .8, 9, .75), .62 - .25 * a, .7 - .22 * a, 0, 1))
+        bare = op("MULTIPLY", gone, span(noise(s * .7, 5), .5 - .35 * a, .6 - .35 * a, 0, 1))
+        runs = op("MULTIPLY", op("MULTIPLY", span(noise(1, 4, .6, scaled((s * 1.6, s * 1.6, s * .06))), .6 - .1 * a, .74 - .08 * a, 0, .75), side), span(noise(s * .1, 3), .55 - .2 * a, .66 - .2 * a, 0, 1))
+        return op("MAXIMUM", op("MAXIMUM", spots, foot), op("MAXIMUM", bare, runs))
+    lay("rust", rusty, colour=lambda q: mix(span(noise(55, 6, .7), .4, .62, 0, 1), q, tuple(x * .3 for x in q)), share=.97)
+    lay("stains", lambda a, s: op("MULTIPLY", op("MULTIPLY", span(noise(1, 5, .65, scaled((s, s, s * .045))), .5, .68, 0, 1), side), span(noise(1.1, 2), .5 - .15 * a, .65 - .15 * a, .05, 1)), share=(wear.get("stains") or {"amount": 0})["amount"] * 1.1)
+
+    def tide(a, s):
+        """where water stood or ran: rings with a dark rim, one inside the other, and a faint film within"""
+        q = noise(s, 3, .45); rims = 0.0
+        for at, wide in ((.56, .012), (.585, .006), (.63, .008)): rims = op("MAXIMUM", rims, span(op("ABSOLUTE", op("SUBTRACT", q, at, clamp=False), 0), 0.0, wide, 1, 0))
+        return op("MULTIPLY", op("ADD", op("MULTIPLY", rims, span(noise(s * 4, 4), .35, .6, .25, 1)), op("MULTIPLY", span(q, .56, .6, 0, 1), .22)), span(noise(s * .3, 2), .62 - .25 * a, .7 - .25 * a, 0, 1))
+    lay("watermarks", tide, share=.35 + (wear.get("watermarks") or {"amount": 0})["amount"] * .6)
+    lay("dirt", lambda a, s: span(noise(s, 9, .7), .6 - .2 * a, .76 - .16 * a, 0, 1), share=.35 + .5 * (wear.get("dirt") or {"amount": 0})["amount"])
+    lay("grime", lambda a, s: op("MULTIPLY", op("ADD", op("MULTIPLY", nook, .5), op("MULTIPLY", low, .0 if ground else .6)), span(noise(5, 7, .7), .38, .62, .1, 1)), share=(wear.get("grime") or {"amount": 0})["amount"])
+    lay("crevices", lambda a, s: op("MULTIPLY", span(ao.outputs["AO"], .35 + .1 * a, .72 + .25 * a, 1, 0), span(noise(18, 6, .7), .3, .55, .35, 1)), share=.25 + .75 * (wear.get("crevices") or {"amount": 0})["amount"])
+    lay("dust", lambda a, s: op("MULTIPLY", flat, span(noise(s, 7, .65), .42, .62, .15, 1)), share=.75 * (wear.get("dust") or {"amount": 0})["amount"])
+    lay("oil", lambda a, s: op("MULTIPLY", op("MAXIMUM", span(noise(s, 4, .5), .7 - .06 * a, .715 - .06 * a, 0, 1), span(noise(s * 4, 2, .4), .74 - .05 * a, .75 - .05 * a, 0, 1)), op("MULTIPLY", span(noise(s * .2, 2), .56 - .2 * a, .66 - .2 * a, 0, 1), flat if ground else 1.0)), share=.9)
     put(b.inputs["Base Color"], c); put(b.inputs["Roughness"], r); put(b.inputs["Metallic"], mt)
     p = fin.get("bump")
     if p:

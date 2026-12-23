@@ -8,80 +8,82 @@
 #     wear: {grime: 0.9, dirt: 0.8}
 #     also_vary: [{pattern: smudges, mm: 200, shade: 0.4, rough: -0.3, amount: 0.6}]     # added on top of its own
 #
-# wear, each 0 to 1: edges, chips (paint knocked off, `under` shows), dirt, grime, dust, stains, rust
+# wear: how much of each kind, 0 to 1, or the kind with its settings: {crevices: {amount: 0.8, mm: 200, color: "#20180f"}}
+#   edges, chips   paint knocked off, `under` shows      scratches   lines across flat faces; color "under" or your own
+#   crevices       dirt packed into corners and joints   dirt        patches all over, trodden in on a floor
+#   grime          a greasy film, most of it low down    dust        what settles on what faces up
+#   stains         runs down the sides                   watermarks  dried rings and tide lines
+#   rust           spots, worst where paint is gone      oil         dark glossy drips
+#   mm is how far or how large, color what it looks like; wear.yaml holds what you leave out. A condition adds to every kind a
+#   material lists here (rust: 0 means: can rust, does not yet), and crevices, dirt, grime and dust to everything.
 # bump and vary: pattern is noise, clouds, grunge, scratches, smudges, brushed, cells, stripes, weave, woodGrain, hammered;
 #   mm is how large one mark is; shade makes it darker (0.6) or lighter (1.2); rough adds to the roughness; amount 0 to 1
-# rusts: a condition may put rust on it. base: a TextureCraft material to start from in place of the plain colour.
+# base: a TextureCraft material to start from in place of the plain colour.
 
 powder_coat:
   what: "sheet steel with baked paint: cabinets, lockers"
-  rusts: true
   under: steel
-  wear: {edges: 0.35, chips: 0.12, grime: 0.3, dirt: 0.3}
+  wear: {edges: 0.4, chips: 0.15, scratches: {amount: 0.2, color: under}, crevices: 0.4, grime: 0.25, stains: 0, watermarks: 0, rust: 0}
   bump: {pattern: noise, mm: 1.5, amount: 0.12}
   vary:
     - {pattern: clouds, mm: 350, shade: 1.12, amount: 0.35}
     - {pattern: smudges, mm: 300, shade: 0.9, rough: 0.15, amount: 0.3}
 enamel:
   what: "thick machine paint over a casting: pumps, valves, tanks"
-  rusts: true
   under: primer
-  wear: {edges: 0.5, chips: 0.3, grime: 0.45, dirt: 0.45, stains: 0.15}
+  wear: {edges: 0.55, chips: 0.35, scratches: {amount: 0.2, color: under}, crevices: 0.6, dirt: 0.15, grime: 0.4, stains: 0.15, watermarks: 0, rust: 0.05, oil: 0.1}
   bump: {pattern: noise, mm: 4, amount: 0.3}
   vary:
     - {pattern: clouds, mm: 260, shade: 0.82, amount: 0.45}
     - {pattern: grunge, mm: 220, shade: 1.15, rough: 0.12, amount: 0.3}
 safety_paint:
   what: "paint on steel that gets knocked: pallets, guards, floor frames"
-  rusts: true
   under: steel
-  wear: {edges: 0.7, chips: 0.5, grime: 0.4, dirt: 0.5, rust: 0.1}
+  wear: {edges: 0.75, chips: 0.5, scratches: {amount: 0.5, color: under}, crevices: 0.5, dirt: 0.2, grime: 0.35, stains: 0, watermarks: 0, rust: 0.15}
   bump: {pattern: noise, mm: 3, amount: 0.2}
   vary:
     - {pattern: grunge, mm: 250, shade: 0.75, rough: 0.15, amount: 0.4}
 cast_iron:
   what: "bare casting"
-  rusts: true
   base: cast_iron
-  wear: {dirt: 0.4, rust: 0.15}
+  wear: {crevices: 0.5, dirt: 0.2, grime: 0.2, rust: 0.25, watermarks: 0, oil: 0.1}
   bump: {pattern: noise, mm: 2, amount: 0.5}
   vary:
     - {pattern: clouds, mm: 120, shade: 0.7, amount: 0.4}
 steel:
   what: "bare machined or rolled steel"
-  rusts: true
-  wear: {dirt: 0.35, grime: 0.25}
+  wear: {scratches: {amount: 0.5, color: "#c9cbce"}, crevices: 0.6, dirt: 0.15, grime: 0.25, watermarks: 0.1, rust: 0.08, oil: 0.1}
   bump: {pattern: scratches, mm: 60, amount: 0.08}
   vary:
     - {pattern: scratches, mm: 90, shade: 1.2, rough: 0.18, amount: 0.4}
     - {pattern: smudges, mm: 160, shade: 0.8, rough: 0.2, amount: 0.4}
 brushed_steel:
   what: "stainless or brushed sheet: bench tops, covers"
-  wear: {dirt: 0.2}
+  wear: {scratches: {amount: 0.5, color: "#d6d8da"}, crevices: 0.35, dirt: 0.05, watermarks: 0.25, rust: 0, oil: 0}
   bump: {pattern: brushed, mm: 60, amount: 0.08}
   vary:
     - {pattern: smudges, mm: 200, shade: 0.85, rough: 0.18, amount: 0.45}
     - {pattern: scratches, mm: 140, shade: 1.15, rough: 0.12, amount: 0.35}
 galvanized:
   what: "hot-dip zinc: trays, brackets, shelving"
-  wear: {dirt: 0.35, stains: 0.12}
+  wear: {scratches: {amount: 0.3, color: "#c6c8c6"}, crevices: 0.4, dirt: 0.1, stains: 0.1, watermarks: 0.15, rust: 0}
   bump: {pattern: noise, mm: 6, amount: 0.08}
   vary:
     - {pattern: cells, mm: 14, shade: 1.18, rough: 0.1, amount: 0.35}
     - {pattern: clouds, mm: 180, shade: 0.8, rough: 0.12, amount: 0.4}
 chrome:
   what: "plated and polished"
-  wear: {dirt: 0.2}
+  wear: {scratches: 0.15, crevices: 0.25, watermarks: 0.2, rust: 0}
   vary:
     - {pattern: smudges, mm: 90, shade: 0.92, rough: 0.15, amount: 0.4}
 brass:
   what: "brass and bronze fittings"
-  wear: {dirt: 0.45, grime: 0.2}
+  wear: {scratches: {amount: 0.35, color: "#e0bd72"}, crevices: 0.6, dirt: 0.15, grime: 0.2}
   vary:
     - {pattern: clouds, mm: 40, shade: 0.6, rough: 0.2, amount: 0.5}
 wood:
   what: "planks and handles, grain along the piece"
-  wear: {dirt: 0.35, grime: 0.35}
+  wear: {scratches: {amount: 0.5, mm: 130, color: "#c89a63"}, crevices: 0.4, dirt: 0.2, grime: 0.3, watermarks: 0.25, oil: 0.2, stains: 0}
   bump: {pattern: woodGrain, mm: 90, amount: 0.25}
   vary:
     - {pattern: woodGrain, mm: 120, shade: 0.55, amount: 0.6}
@@ -89,40 +91,40 @@ wood:
 cardboard:
   what: "cartons"
   under: "#8a6a45"
-  wear: {edges: 0.25, dirt: 0.2}
+  wear: {edges: 0.25, crevices: 0.2, dirt: 0.1, watermarks: 0.1}
   bump: {pattern: stripes, mm: 8, amount: 0.08}
   vary:
     - {pattern: noise, mm: 3, shade: 0.8, amount: 0.3}
     - {pattern: clouds, mm: 180, shade: 0.85, amount: 0.4}
 plastic:
   what: "moulded plastic: totes, handles, housings"
-  wear: {dirt: 0.35, dust: 0.12}
+  wear: {scratches: {amount: 0.35, mm: 80}, crevices: 0.4, dirt: 0.1, dust: 0.1, watermarks: 0}
   bump: {pattern: noise, mm: 0.8, amount: 0.1}
   vary:
     - {pattern: scratches, mm: 110, shade: 1.25, rough: 0.12, amount: 0.3}
     - {pattern: clouds, mm: 200, shade: 0.88, amount: 0.35}
 rubber:
   what: "cables, hoses, gaskets, feet"
-  wear: {dirt: 0.3, dust: 0.25}
+  wear: {scratches: 0.1, crevices: 0.3, dust: 0.25}
   bump: {pattern: noise, mm: 1, amount: 0.15}
   vary:
     - {pattern: clouds, mm: 60, shade: 1.6, rough: 0.08, amount: 0.35}
 cloth:
   what: "rags and folded cloth"
-  wear: {dirt: 0.3}
+  wear: {dirt: 0.2, oil: 0.3}
   bump: {pattern: weave, mm: 4, amount: 0.4}
   vary:
     - {pattern: weave, mm: 4, shade: 0.75, amount: 0.4}
     - {pattern: grunge, mm: 120, shade: 0.6, amount: 0.35}
 print:
   what: "labels, signs and printed plates"
-  wear: {dirt: 0.2}
+  wear: {scratches: 0.1, crevices: 0.2, watermarks: 0}
   vary:
     - {pattern: smudges, mm: 90, shade: 0.9, rough: 0.1, amount: 0.3}
 concrete:
   what: "cast concrete: plinths, bare floors"
   base: concrete
-  wear: {dirt: 0.4, stains: 0.2}
+  wear: {crevices: 0.4, dirt: 0.3, stains: 0.2, watermarks: 0.3, oil: 0.1}
   bump: {pattern: noise, mm: 5, amount: 0.4}
   vary:
     - {pattern: clouds, mm: 500, shade: 0.78, amount: 0.5}
@@ -130,7 +132,7 @@ concrete:
 floor_paint:
   what: "painted concrete floor and its lines"
   under: "#77756f"
-  wear: {grime: 0.3, dirt: 0.4}
+  wear: {edges: 0, scratches: {amount: 0.3, mm: 500, color: "#6d6b64"}, crevices: 0.45, dirt: {amount: 0.25, mm: 700, color: "#241c13", rough: 0.75}, watermarks: {amount: 0.15, mm: 450}, oil: {amount: 0.12, mm: 260}}
   bump: {pattern: noise, mm: 7, amount: 0.15}
   vary:
     - {pattern: clouds, mm: 900, shade: 0.8, rough: 0.12, amount: 0.5}
@@ -138,7 +140,7 @@ floor_paint:
     - {pattern: grunge, mm: 700, shade: 0.6, rough: -0.15, amount: 0.35}
 wall_paint:
   what: "rolled paint on plaster"
-  wear: {dirt: 0.3, stains: 0.2}
+  wear: {scratches: {amount: 0.05, mm: 250}, crevices: 0.35, dirt: {amount: 0.12, mm: 450, color: "#55524a", rough: 0.95}, stains: 0.15, watermarks: {amount: 0.1, mm: 700}}
   bump: {pattern: noise, mm: 4, amount: 0.25}
   vary:
     - {pattern: clouds, mm: 900, shade: 0.88, amount: 0.45}

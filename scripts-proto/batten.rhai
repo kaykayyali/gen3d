@@ -3,7 +3,7 @@ import "_dress" as d;
 fn help() {
     #{ makes: "PROTOTYPE: a linear LED or fluorescent batten lamp",
        fits: #{ kind: "lamp", min: [620, 180, 100], max: [2200, 500, 1500], clear: 0, styles: ["industrial"], ports: [] },
-       fields: #{ box: "[width, depth, height]", style: "industrial", seed: "another number, another lamp" },
+       fields: #{ box: "[width, depth, height]", style: "industrial", seed: "another number, another lamp", unit: "optional: the same lamp wired up differently" },
        example: #{ box: [1300, 300, 450], seed: 2 } }
 }
 fn make(s) {
@@ -69,12 +69,26 @@ fn make(s) {
                 m.add(rod(`hanger${x}`, d::zinc(), [x, 0.0, top + 8.0], [x, 0.0, h - 10.0], 7.0));
             }
         }
-        // the feed hangs in a loose bow from the lamp's back to the ceiling, longer than the gap it crosses
-        let a = [xr - 40.0, 0.0, top + 2.0]; let b = [xr - 0.14 * l + 24.0, 0.0, h - 4.0]; let path = [[a[0], 0.0, top - 8.0]];
-        let gap = b[2] - a[2]; let bow = if gap < 260.0 { 0.16 * gap } else { 42.0 };
-        for i in 0..11 { let t = i / 10.0; let s = 4.0 * t * (1.0 - t);
-            path.push([a[0] + (b[0] - a[0]) * t * t * (3.0 - 2.0 * t) + 0.12 * gap * s, bow * (2.0 * PI() * t * 0.5).sin(), a[2] + gap * t - 0.2 * gap * s]); }
+        // the feed hangs in a loose bow from the lamp to the ceiling, longer than the gap it crosses. Every fitter does it
+        // differently: `unit` picks the end, where it leaves the lamp, where it meets the ceiling and how much slack it has
+        let unit = if s.contains("unit") { num(s.unit) } else { seed };
+        let e = if dice(unit, 21) < 0.5 { 1.0 } else { -1.0 };               // which end of the lamp
+        let from = (dice(unit, 22) * 4.0).to_int() % 4;                        // 0 out of the end cap, 1 the back near the end, 2 by the hanger, 3 the middle of the back
+        let ex = if e > 0.0 { xr } else { xl }; let hx = ex - e * 0.14 * l;    // that end, and its hanger
+        let ax = [ex - e * 22.0, ex - e * (60.0 + 50.0 * dice(unit, 23)), hx - e * 45.0, (xl + xr) / 2.0 + 0.1 * l * (dice(unit, 23) - 0.5)][from];
+        let ay = if from == 0 { 0.0 } else { 34.0 * (dice(unit, 24) - 0.5) };
+        let gap = h - 4.0 - (top + 2.0);
+        let bx = if from == 3 { ax + 0.5 * gap * (dice(unit, 25) - 0.5) } else { hx + e * (30.0 + 40.0 * dice(unit, 25)) * if dice(unit, 26) < 0.4 { -1.0 } else { 1.0 } };
+        let by = 60.0 * (dice(unit, 27) - 0.5);
+        let slack = 0.08 + 0.2 * dice(unit, 28);
+        let bow = (if dice(unit, 29) < 0.5 { -1.0 } else { 1.0 }) * pr_min(0.2 * gap, 60.0) * (0.4 + dice(unit, 30));
+        let path = [[ax, ay, top - 8.0]];
+        for i in 0..13 { let t = i / 12.0; let sag = 4.0 * t * (1.0 - t); let ease = t * t * (3.0 - 2.0 * t);
+            path.push([ax + (bx - ax) * ease + e * 0.6 * slack * gap * sag, ay + (by - ay) * ease + bow * sag * (1.0 - 0.5 * t), top + 2.0 + gap * t - slack * gap * sag]); }
         m.add(tube("feed", d::black(), path, 4.0));
+        m.add(rod("feed_gland", d::black(), [ax, ay, top - 4.0], [ax, ay, top + 9.0], 8.0));
+        m.add(rod("feed_rose", body, [bx, by, h - 12.0], [bx, by, h], 24.0));
     }
     m
 }
+fn pr_min(a, b) { if a < b { a } else { b } }

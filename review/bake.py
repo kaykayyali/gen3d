@@ -37,7 +37,12 @@ def finishes(mats, scene_mats):
         n = m["name"]
         s = scene_mats.get(n[2:]) if n.startswith("M_") else None
         if s and "finish" in s: out[n] = s["finish"]
-        elif (m.get("extras") or {}).get("finish"): out[n] = m["extras"]["finish"]
+        elif (m.get("extras") or {}).get("finish"):
+            # tc.py works out where paint is knocked off and needs a number for it; the other marks are laid by grained()
+            f = dict(m["extras"]["finish"]); w = f.get("wear", {})
+            f["marks"] = {k: v for k, v in w.items() if k not in ("edges", "chips")}
+            f["wear"] = {k: w[k]["amount"] for k in ("edges", "chips") if k in w}
+            out[n] = f
     return out
 
 
@@ -61,8 +66,26 @@ def grained(reach):
             out += [("layer.add.fill", {"name": f"{p['pattern']} {i + 1}", "color": c, "roughness": r, "metallic": f["metallic"]}),
                     ("_mask", [("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.35, **pattern(p)})]),
                     ("layer.blend", {"channel": "all", "opacity": p.get("amount", 0.3)})]
-        # the wear goes on last: what plain() makes of it, without its base
-        return out + plain(f, base_dir, work, scraped)[len(plain(bare, base_dir, work)):]
+        out += plain(f, base_dir, work, scraped)[len(plain(bare, base_dir, work)):]   # paint gone from the edges
+        ao = {"generator": "ambientOcclusion", "sectionInvert": True}
+        def cut(at): return ("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": at, "contrast": 0.7})
+        for kind, w in (f.get("marks") or {}).items():
+            a = w["amount"]
+            def grain(p, mm=None): return ("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.3, **pattern({"pattern": p, "mm": mm or w["mm"]})})
+            mask = {"scratches": [grain("scratches")],
+                    "crevices": [("effect.add.generator", {**ao, "sectionContrast": 0.5})],
+                    "grime": [("effect.add.generator", {**ao, "sectionContrast": 0.15})],
+                    "dirt": [grain("grunge"), cut(0.35 + 0.3 * a)],
+                    "dust": [("effect.add.generator", {"generator": "direction"})],
+                    "stains": [("effect.add.generator", {"generator": "drippingRust", "dripsAxis": "y", "rustSpreading": 0.15, "dripsIntensity": 0.8})],
+                    "rust": [("effect.add.generator", {"generator": "drippingRust", "dripsAxis": "y", "rustSpreading": round(0.15 + 0.4 * a, 3), "dripsIntensity": 1.0})],
+                    "watermarks": [grain("clouds"), cut(0.5), ("effect.add.filter", {"target": "mask", "filter": "edgeDetect"})],
+                    "oil": [grain("clouds"), cut(0.15 + 0.25 * a)]}[kind]
+            c = w.get("color", "under")
+            col, rough, met = (tc.METALS.get(f.get("under", "steel"), (f.get("under"), 0.5, 0.0))) if c == "under" else (c, w.get("rough", 0.8), f["metallic"] if kind == "scratches" else 0.0)
+            out += [("layer.add.fill", {"name": kind, "color": col, "roughness": rough, "metallic": met}), ("_mask", mask),
+                    ("layer.blend", {"channel": "all", "opacity": round(min(1.0, a * (1.0 if kind in ("rust", "oil", "scratches") else 0.85)), 3)})]
+        return out
     return steps
 
 

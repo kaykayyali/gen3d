@@ -71,10 +71,10 @@ pub fn make(b: &Block, top: Option<f64>) -> Vec<Part> {
             lamps.push((k, j, at(a, c)));
         } }
         // the same lamp all over the room, along the short way
-        let lamp = crate::compose::fit(&serde_json::json!({"kind": "lamp", "box": [1300.0, 300.0, (h - 2300.0).clamp(150.0, 900.0)], "style": b.style, "seed": b.seed}));
+        // but each was wired up on its own: `unit` moves its feed and its slack, not its design
         for (k, j, p) in lamps {
             let x = Xf::shift([p[0], p[1], 0.0]).after(&Xf::turn([0.0, 0.0, if long_x { 90.0 } else { 0.0 }]));
-            let Ok(m) = &lamp else { continue };
+            let Ok(m) = &crate::compose::fit(&serde_json::json!({"kind": "lamp", "box": [1300.0, 300.0, (h - 2300.0).clamp(150.0, 900.0)], "style": b.style, "seed": b.seed, "with": {"unit": 1 + k * 10 + j}})) else { continue };
             let up = h - bounds(&m.parts).1[2];
             for q in &m.parts { let mut q = q.clone(); for v in &mut q.v { *v = x.p(add(*v, [0.0, 0.0, up])); } q.name = format!("room.lamp{k}_{j}.{}", q.name); out.push(q); }
         }
@@ -82,28 +82,56 @@ pub fn make(b: &Block, top: Option<f64>) -> Vec<Part> {
     out
 }
 
-/// A yellow line on the floor round what needs room in front of it: neighbours share one outline, the wall side stays open.
-fn lines(b: &Block, out: &mut Vec<Part>) {
-    let [w, d, _] = b.room;
-    let near = |a: &Rect, c: &Rect| a[0] < c[2] + 250.0 && c[0] < a[2] + 250.0 && a[1] < c[3] + 250.0 && c[1] < a[3] + 250.0;
-    let mut zones: Vec<Rect> = b.boxes.iter().filter(|s| s.at[2] < 1.0 && s.kind != "door").map(|s| { let f = s.foot(); [f[0] - 150.0, f[1] - 150.0, f[2] + 150.0, f[3] + 150.0] }).collect();
-    while let Some((i, j)) = (0..zones.len()).flat_map(|i| (i + 1..zones.len()).map(move |j| (i, j))).find(|&(i, j)| near(&zones[i], &zones[j]) && {
-        // two become one only when that adds little floor: a corner pair would fence off the middle of the room
-        let (a, c) = (zones[i], zones[j]);
-        let area = |r: Rect| (r[2] - r[0]) * (r[3] - r[1]);
-        area([a[0].min(c[0]), a[1].min(c[1]), a[2].max(c[2]), a[3].max(c[3])]) < 1.25 * (area(a) + area(c))
-    }) {
-        let c = zones.swap_remove(j); let a = zones[i];
-        zones[i] = [a[0].min(c[0]), a[1].min(c[1]), a[2].max(c[2]), a[3].max(c[3])];
-    }
+/// A yellow line on the floor round what needs room in front of it. The line follows the outline of all the zones together, so
+/// where two zones meet there is one line and never a crossing; the wall side stays open.
+pub fn lines(b: &Block, out: &mut Vec<Part>) {
     const W: f64 = 60.0;
-    for (k, z) in zones.iter().enumerate() {
-        let r = [z[0].max(-w / 2.0), z[1].max(-d / 2.0), z[2].min(w / 2.0), z[3].min(d / 2.0)];
-        let mut bar = |n: &str, a: Rect| if a[2] - a[0] > 1.0 && a[3] - a[1] > 1.0 { out.push(cuboid(&format!("room.line{k}{n}"), LINE, [a[0], a[1], -1.0], [a[2], a[3], 1.2])); };
-        if z[1] > -d / 2.0 { bar("s", [r[0], r[1], r[2], r[1] + W]); }
-        if z[3] < d / 2.0 { bar("n", [r[0], r[3] - W, r[2], r[3]]); }
-        let (y0, y1) = (r[1] + if z[1] > -d / 2.0 { W } else { 15.0 }, r[3] - if z[3] < d / 2.0 { W } else { 15.0 });
-        if z[0] > -w / 2.0 { bar("w", [r[0], y0, r[0] + W, y1]); }
-        if z[2] < w / 2.0 { bar("e", [r[2] - W, y0, r[2], y1]); }
+    const GAP: f64 = 300.0;   // zones closer than this are one: nobody walks in between
+    let [w, d, _] = b.room;
+    let (x1, y1) = (w / 2.0, d / 2.0);
+    let mut zones: Vec<Rect> = b.boxes.iter().filter(|s| s.at[2] < 1.0 && s.kind != "door").map(|s| { let f = s.foot(); [f[0] - 150.0, f[1] - 150.0, f[2] + 150.0, f[3] + 150.0] }).collect();
+    for i in 0..zones.len() { for j in 0..i {
+        let (a, c) = (zones[i], zones[j]);
+        let mid = |k: usize| (a[k].max(c[k]), a[k + 2].min(c[k + 2]));   // where they overlap on this axis, or the gap, back to front
+        let (x, y) = (mid(0), mid(1));
+        if x.0 > x.1 && x.0 - x.1 < GAP && y.1 - y.0 > 2.0 * W { zones.push([x.1, y.0, x.0, y.1]); }
+        if y.0 > y.1 && y.0 - y.1 < GAP && x.1 - x.0 > 2.0 * W { zones.push([x.0, y.1, x.1, y.0]); }
+    } }
+    // neighbours along a wall get one straight front, not a step for every machine: the deepest of them sets it
+    const STEP: f64 = 600.0;
+    for k in 0..4usize {
+        let wall = [-x1, -y1, x1, y1][k];                                     // zones standing at this wall ...
+        let (front, s) = ((k + 2) % 4, if k < 2 { 1.0 } else { -1.0 });       // ... and the side of theirs away from it
+        for _ in 0..zones.len() { for i in 0..zones.len() { for j in 0..zones.len() {
+            let (a, c) = (zones[i], zones[j]);
+            let o = 1 - k % 2;
+            let near = a[o] < c[o + 2] + GAP && c[o] < a[o + 2] + GAP;
+            let step = s * (c[front] - a[front]);
+            if (a[k] - wall) * s < GAP && (c[k] - wall) * s < GAP && near && step > 0.0 && step < STEP { zones[i][front] = c[front]; }
+        } } }
     }
+    // a corner of the room, or a sliver at the wall, too narrow to stand in belongs to the zone as well
+    for z in &mut zones { if z[0] + x1 < GAP { z[0] = -x1; } if z[1] + y1 < GAP { z[1] = -y1; } if x1 - z[2] < GAP { z[2] = x1; } if y1 - z[3] < GAP { z[3] = y1; } }
+    let inside = |x: f64, y: f64| { let (x, y) = (x.clamp(-x1 + 0.1, x1 - 0.1), y.clamp(-y1 + 0.1, y1 - 0.1)); zones.iter().any(|z| x > z[0] && x < z[2] && y > z[1] && y < z[3]) };
+    let cuts = |k: usize, e: f64| { let mut v: Vec<f64> = zones.iter().flat_map(|z| [z[k], z[k + 2]]).flat_map(|c| [c - W, c, c + W]).map(|c| c.clamp(-e, e)).chain([-e, e]).collect(); v.sort_by(f64::total_cmp); v.dedup_by(|a, b| (*a - *b).abs() < 0.5); v };
+    let (xs, ys) = (cuts(0, x1), cuts(1, y1));
+    // painted: in a zone, with the outside less than a line's width away
+    let paint: Vec<Vec<bool>> = ys.windows(2).map(|y| xs.windows(2).map(|x| {
+        let (u, v) = ((x[0] + x[1]) / 2.0, (y[0] + y[1]) / 2.0);
+        inside(u, v) && (-1..=1).any(|i| (-1..=1).any(|j| !inside(u + i as f64 * W, v + j as f64 * W)))
+    }).collect()).collect();
+    // the cells as few long strips: across first, what is left upwards
+    let mut done = vec![vec![false; xs.len()]; ys.len()];
+    let mut n = 0;
+    for across in [true, false] { for r in 0..paint.len() { for c in 0..paint[0].len() {
+        let free = |r: usize, c: usize, done: &Vec<Vec<bool>>| r < paint.len() && c < paint[0].len() && paint[r][c] && !done[r][c];
+        if !free(r, c, &done) { continue; }
+        let (mut re, mut ce) = (r + 1, c + 1);
+        if across { while free(r, ce, &done) { ce += 1; } if xs[ce] - xs[c] < 1.5 * W { continue; } } else { while free(re, c, &done) { re += 1; } }
+        for row in &mut done[r..re] { for x in &mut row[c..ce] { *x = true; } }
+        let skirt = 15.0;
+        out.push(cuboid(&format!("room.line{n}"), LINE, [xs[c].max(-x1 + skirt), ys[r].max(-y1 + skirt), -1.0], [xs[ce].min(x1 - skirt), ys[re].min(y1 - skirt), 1.2]));
+        n += 1;
+    } } }
 }
+

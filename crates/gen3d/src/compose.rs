@@ -67,7 +67,7 @@ pub fn fit(ask: &Value) -> Result<Made, Vec<String>> {
     for k in 0..can.len() {
         let d = can[(first + k) % can.len()];
         let inner = [bx[0].min(d.max[0]), bx[1].min(d.max[1]), bx[2].min(d.max[2])];
-        let made = if d.kit { kit_panel(&d.name, inner, seed) } else { crate::scene::call(&d.name, &json!({"box": inner, "style": style, "seed": seed})) };
+        let made = if d.kit { kit_panel(&d.name, inner, seed) } else { { let mut spec = json!({"box": inner, "style": style, "seed": seed}); for (k, v) in ask["with"].as_object().into_iter().flatten() { spec[k] = v.clone(); } crate::scene::call(&d.name, &spec) } };
         let mut m = match made { Ok(m) => m, Err(e) => { why.extend(e.into_iter().map(|x| format!("{}: {x}", d.name))); continue; } };
         // the parent knows nothing of the child, so it measures it: nothing may leave the box (but what swings, to the front)
         let (lo, hi) = bounds(&m.parts);
@@ -353,7 +353,16 @@ pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
 mod tests {
     use super::*;
     /// the prototype's scripts and topics are not in `scripts/` (no briefs): the tests name both folders
-    fn proto() { let r = concat!(env!("CARGO_MANIFEST_DIR"), "/../.."); std::env::set_var("GEN3D_SCRIPTS", format!("{r}/scripts-proto;{r}/scripts")); gen_script::hooks(crate::scene::call, fit); }
+    /// (one setting for all of them, set once: they run at the same time)
+    fn proto() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let d = std::env::temp_dir().join("gen3d_compose_loop"); std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("ouroboros.rhai"), "fn help() { #{ makes: \"itself\" } }\nfn make(s) { let m = model(); m.place(\"again\", gen(\"ouroboros\", #{})); m }\n").unwrap();
+            let r = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+            std::env::set_var("GEN3D_SCRIPTS", format!("{r}/scripts-proto;{r}/scripts;{}", d.display())); gen_script::hooks(crate::scene::call, fit);
+        });
+    }
     fn ask(seed: u64) -> Ask { Ask { room: [7000.0, 5000.0, 2800.0], topic: "maintenance".into(), seed, condition: Value::Null } }
     #[test]
     fn a_seed_gives_the_same_room_again_and_another_seed_another() {
@@ -407,14 +416,18 @@ mod tests {
         assert!(r["boxes"].as_array().unwrap().iter().any(|x| x["kind"] == "throne" && x["gray"][0].as_str().unwrap().contains("no generator makes a throne")), "{r}");
     }
     #[test]
+    fn safety_lines_never_lie_on_each_other() {
+        proto();
+        for seed in 1..=40 {
+            let mut l = vec![]; crate::shell::lines(&block(&ask(seed)).unwrap(), &mut l);
+            let r: Vec<(V3, V3)> = l.iter().map(|p| bounds(std::slice::from_ref(p))).collect();
+            for i in 0..r.len() { for j in 0..i { assert!((0..2).any(|k| r[i].1[k] <= r[j].0[k] + 0.5 || r[j].1[k] <= r[i].0[k] + 0.5), "seed {seed}: {:?} {:?}", r[i], r[j]); } }
+        }
+    }
+    #[test]
     fn a_generator_that_calls_itself_is_stopped_with_the_reason() {
-        let d = std::env::temp_dir().join("gen3d_compose_loop"); std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("ouroboros.rhai"), "fn help() { #{ makes: \"itself\" } }\nfn make(s) { let m = model(); m.place(\"again\", gen(\"ouroboros\", #{})); m }\n").unwrap();
-        // its own folder first: the other tests' folders stay findable
-        let r = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-        std::env::set_var("GEN3D_SCRIPTS", format!("{r}/scripts-proto;{r}/scripts;{}", d.display())); gen_script::hooks(crate::scene::call, fit);
+        proto();
         let e = crate::scene::call("ouroboros", &json!({})).err().unwrap();
         assert!(e[0].contains("the limit is 5"), "{e:?}");
-        std::fs::remove_dir_all(&d).ok();
     }
 }
