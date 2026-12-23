@@ -36,6 +36,14 @@ draws every pipe, joint, support and cable from the plan, so a look changes with
   laid, at a few places along the wall; one that finds no free path is not drawn and the report says what was in the way.
 - **The first bend of a branch is outside its own machine's box**: only the straight piece on the port's axis may be
   inside.
+- **Room at a machine's ends** (`beside` in topics.json, kept by the block-out): a pump's suction and a vessel's side
+  nozzles point along the wall; without 450 to 500 mm of free wall there no riser can stand. The riser stands where its
+  bend is clear of the machine's own box, and further out by a pipe's width at a time when nozzles are one above the other.
+- **A port keeps the space in front of it** until its own pipe is laid (one that points up: the air above it as far as
+  the headers). **A branch crosses under another header; it does not run along under it** for more than 1.5 m.
+- **A safety valve** (`relief`) blows off through its own pipe to a floor gully, with no valve in it. The fall of a
+  drain or a relief pipe stands outside its machine's box.
+- **A conduit across from the tray never comes down through the tray**: one that would is given up with the reason.
 - **Nothing left open**: a flange port nobody joins gets a blind flange and a line in the report saying why and what
   change would let it be joined.
 

@@ -196,7 +196,11 @@ impl Plan<'_> {
         let mut pre: Vec<Vec<V3>> = vec![];
         if dir[2] > 0.5 { pre.push(vec![p.pos]); } else if dir[2] < -0.5 { return Err("it points down; a line port must point up or sideways".into()); } else {
             let out = exit(p.pos, dir, own.lo, own.hi);
-            for v in [0.0, sz.valve + 30.0] { let s = (l0 + v + bend + 15.0).max(out + rb + GAP + 10.0); let q = add(p.pos, mul(dir, s)); if !pre.iter().any(|x: &Vec<V3>| len(sub(x[1], q)) < 1.0) { pre.push(vec![p.pos, q]); } }
+            // the riser stands where its bend is clear of the machine's own box; then further out by a valve's length, and
+            // by a pipe's width at a time, so that nozzles one above the other get risers side by side
+            let near = (l0 + bend + 15.0).max(out + rb + bend + 5.0);
+            let step = 2.0 * rb + GAP + 20.0;
+            for v in [0.0, sz.valve + 30.0, step, 2.0 * step, 3.0 * step, sz.valve + 30.0 + step, 4.0 * step, sz.valve + 30.0 + 2.0 * step] { let s = near + v; let q = add(p.pos, mul(dir, s)); if !pre.iter().any(|x: &Vec<V3>| len(sub(x[1], q)) < 1.0) { pre.push(vec![p.pos, q]); } }
         }
         let zb0 = zc - rt - 30.0 - bend;
         let cover = |extra: f64| -> f64 { let mut ss: Vec<f64> = tees.iter().copied().chain([extra]).collect(); ss.sort_by(|a, b| a.total_cmp(b)); let n = ss.len(); if n < 2 { 0.0 } else { ring.total() - (1..n).map(|k| ss[k] - ss[k - 1]).fold(ss[0] + ring.total() - ss[n - 1], f64::max) } };
@@ -230,6 +234,13 @@ impl Plan<'_> {
                     } else if dn_ == 0.0 { cands.push((vec![up(zb), tb, tz], 600.0)); } else {
                         let m1 = add(up(zb), mul(N[j], dn_)); let m2 = add(up(zb), mul(U[j], da));
                         cands.push((vec![up(zb), m1, tb, tz], 0.0)); cands.push((vec![up(zb), m2, tb, tz], 0.0));
+                        // a port a little off its header's line: along the wall beside the line, then a slanted piece up into it
+                        if dn_.abs() <= 500.0 { for deg in [45.0f64, 30.0, 22.5, 15.0, 10.0] {
+                            let th = deg.to_radians(); let t_ = bend * (th / 2.0).tan(); let zu = zc - rt - 25.0 - t_;
+                            if dn_.abs() / th.sin() < 2.0 * t_ + 10.0 { continue; }
+                            let zj = zu - dn_.abs() / th.tan();
+                            cands.push((vec![up(zj), add(up(zj), mul(U[j], da)), [tp[0], tp[1], zu], tz], 150.0)); break;
+                        } }
                     }
                     for (tail, extra) in cands {
                         let mut pts = pr.clone(); pts.extend(tail);
@@ -262,6 +273,17 @@ impl Plan<'_> {
         let own_id = format!("box:{}", p.owner); let near_id = format!("near:{}", p.owner); let keep = format!("keep:{}", p.name); let lane_id = format!("lane:{lane}");
         let ok = |i: usize| { let (o, ne, k, l) = (own_id.clone(), near_id.clone(), keep.clone(), lane_id.clone()); move |id: &str| id == k || id == ne || (i == 0 && id == o) || (i + 2 >= legs && id == l) };
         for i in 0..legs { if let Some(x) = self.hit(pts[i], if i == legs - 1 { sub(pts[i + 1], [0.0, 0.0, rt + rb]) } else { pts[i + 1] }, rb, &ok(i)) { return Err(format!("{} is in the way", self.who(&x))); } }
+        // a branch crosses under another header, it does not run along under it: every tee from that header would be shut
+        for i in 0..legs {
+            let (a, b) = (pts[i], pts[i + 1]);
+            if (a[2] - b[2]).abs() > 1.0 || len(sub(b, a)) < 1500.0 { continue; }
+            let k = if (a[0] - b[0]).abs() > (a[1] - b[1]).abs() { 0 } else { 1 };
+            for o in self.obs.iter().filter(|o| o.id.starts_with("lane:") && o.id != lane_id && o.lo[2] > a[2]) {
+                if o.hi[k] - o.lo[k] < o.hi[1 - k] - o.lo[1 - k] { continue; }
+                let along = a[k].max(b[k]).min(o.hi[k]) - a[k].min(b[k]).max(o.lo[k]);
+                if along > 1500.0 && a[1 - k] > o.lo[1 - k] - rb - 60.0 && a[1 - k] < o.hi[1 - k] + rb + 60.0 { return Err("it would run along under another header".into()); }
+            }
+        }
         // the valve: on an upright stretch at hand height if there is one, else on a level stretch low down, else high up
         let lv = sz.valve + 30.0;
         let mut valve: Option<(f64, Valve)> = None;
@@ -352,12 +374,13 @@ pub fn systems(b: &Block, ports: &[Port], parts: &mut Vec<Part>) -> Value {
     let pts: Vec<Pt> = ports.iter().filter(|q| !q.kind.is_empty()).map(|q| Pt { name: q.name.clone(), owner: q.name.split('.').next().unwrap_or("").into(), pname: q.name.rsplit('.').next().unwrap_or("").into(), pos: q.pos, dir: unit(q.dir), kind: q.kind.clone(), size: q.size }).collect();
     let has = |owner: &str, n: &str| pts.iter().any(|q| q.owner == owner && q.pname == n);
     // every flange keeps the space in front of it free for its own pipe
-    for q in pts.iter().filter(|q| q.kind == "flange") { let e = add(q.pos, mul(q.dir, 320.0)); let (lo, hi) = grow(lo3(q.pos, e), hi3(q.pos, e), 60.0); p.obs.push(Ob { lo, hi, id: format!("keep:{}", q.name) }); }
+    // (one that points up keeps the air above it as far as the headers: a neighbour's branch must not cross over it)
+    for q in pts.iter().filter(|q| q.kind == "flange") { let e = add(q.pos, mul(q.dir, if q.dir[2] > 0.9 { (p.zbop - 200.0 - q.pos[2]).max(320.0) } else { 320.0 })); let (lo, hi) = grow(lo3(q.pos, e), hi3(q.pos, e), 60.0); p.obs.push(Ob { lo, hi, id: format!("keep:{}", q.name) }); }
 
     // ---- the lines
     let dn_of = |p: &Plan, q: &Pt| p.sz.iter().position(|s| s.dn == q.size);
     let mut lines: Vec<Line> = vec![];
-    let mut drains = vec![];
+    let (mut drains, mut reliefs) = (vec![], vec![]);
     let mut left: Vec<(usize, String, String)> = vec![];
     let mut groups: [Vec<(usize, bool)>; 3] = [vec![], vec![], vec![]];
     for (i, q) in pts.iter().enumerate().filter(|(_, q)| q.kind == "flange") {
@@ -369,7 +392,8 @@ pub fn systems(b: &Block, ports: &[Port], parts: &mut Vec<Part>) -> Value {
             "in" | "top" => groups[1].push((i, true)),
             "out" if pump => groups[1].push((i, false)),
             "out" => groups[2].push((i, false)),
-            n => left.push((i, format!("no rule says what a port named {n} is for"), "name it in, out or drain".into())),
+            "relief" => reliefs.push(i),
+            n => left.push((i, format!("no rule says what a port named {n} is for"), "name it in, out, drain or relief".into())),
         }
     }
     for (k, name) in ["supply", "discharge", "outlet"].into_iter().enumerate() {
@@ -406,6 +430,8 @@ pub fn systems(b: &Block, ports: &[Port], parts: &mut Vec<Part>) -> Value {
                     for k in 0..r.pts.len() - 1 { let e = if k == r.pts.len() - 2 { sub(r.pts[k + 1], [0.0, 0.0, rt + rb + GAP + 5.0]) } else { r.pts[k + 1] }; p.block(&id, r.pts[k], e, rb); }
                     if let Some(v) = &r.valve { let s = p.sz[dn].clone(); let (a, e, t) = (sub(v.c, mul(v.d, s.valve / 2.0)), add(v.c, mul(v.d, s.valve / 2.0)), add(v.c, mul(v.w, 2.3 * s.od + 20.0))); p.block(&id, a, e, s.big / 2.0); p.block(&id, v.c, t, 1.15 * s.dn); }
                     lines[li].routes.push((i, to, r));
+                    // its own pipe stands there now: the space that was kept for it is given up
+                    let keep = format!("keep:{}", q.name); p.obs.retain(|o| o.id != keep);
                 }
                 Err(e) => left.push((i, e.clone(), fix_for(&e))),
             }
@@ -535,7 +561,12 @@ pub fn systems(b: &Block, ports: &[Port], parts: &mut Vec<Part>) -> Value {
     // ---- drains: each to a gully of its own
     for i in drains {
         let q = &pts[i];
-        match drain(&mut p, q) { Ok(()) => {}, Err(e) => left.push((i, e.clone(), fix_for(&e))) }
+        match drain(&mut p, q, false) { Ok(()) => {}, Err(e) => left.push((i, e.clone(), fix_for(&e))) }
+    }
+    // ---- a safety valve blows off through its own pipe to a gully
+    for i in reliefs {
+        let q = &pts[i];
+        match drain(&mut p, q, true) { Ok(()) => {}, Err(e) => left.push((i, e.clone(), fix_for(&e))) }
     }
 
     // ---- what nothing joins gets a blind flange
@@ -600,10 +631,13 @@ fn fix_for(e: &str) -> String {
     if e.contains("no room for the bends") { "move the machine so that the port is 300 mm or more off the header's line, or lower the port".into() }
     else if e.contains("is in the way") { format!("move {} or this machine by 300 mm", e.trim_end_matches(" is in the way")) }
     else if e.contains("a wall, the floor or the ceiling") { "move the machine 300 mm off the wall, or turn the port into the room".into() }
+    else if e.contains("run along under another header") { "move the machine nearer to the middle of its wall, so that its branch reaches its own header without a long run".into() }
     else { "see the reason".into() }
 }
 
-fn drain(p: &mut Plan, q: &Pt) -> Result<(), String> {
+/// A drain, or the discharge of a safety valve, down to its own floor gully. A safety valve's pipe has no valve in it:
+/// nothing may be able to shut it.
+fn drain(p: &mut Plan, q: &Pt, relief: bool) -> Result<(), String> {
     let s = p.sz.iter().find(|s| s.dn == q.size).cloned().unwrap();
     let dir = axis(q.dir).ok_or("it points askew")?;
     let own = p.bx(&q.owner).cloned().ok_or("its machine is not a box of the room")?;
@@ -611,20 +645,25 @@ fn drain(p: &mut Plan, q: &Pt) -> Result<(), String> {
     let ok = |id: &str| id == own_id || id == near || id == keep;
     let end = 26.0;
     let id = format!("run:{}", q.name);
-    if dir[2] > 0.5 { return Err("a drain that points up cannot run dry".into()); }
+    if dir[2] > 0.5 { return Err(if relief { "a safety valve's outlet that points up fills with water" } else { "a drain that points up cannot run dry" }.into()); }
+    let floor_free = |p: &Plan, g: V3| { let gl = ([g[0] - 120.0, g[1] - 120.0, 0.0], [g[0] + 120.0, g[1] + 120.0, 12.0]); !(p.obs.iter().any(|o| o.id.starts_with("box:") && o.id != own_id && overlap(&gl, o.lo, o.hi)) || p.fixtures.iter().any(|o| o.id.starts_with("gully:") && overlap(&gl, o.lo, o.hi)) || g[0].abs() > p.w / 2.0 - 130.0 || g[1].abs() > p.d / 2.0 - 130.0) };
     let (pts, valve): (Vec<V3>, Option<Valve>) = if dir[2] < -0.5 {
         (vec![q.pos, [q.pos[0], q.pos[1], end]], None)
     } else {
         let out = exit(q.pos, dir, own.lo, own.hi);
         let mut got = None;
-        for v in [s.valve + 30.0, 0.0] {
-            let st = (s.len + 15.0 + v + s.bend + 10.0).max(out + s.r() + GAP + 10.0);
+        // with a valve on the stub, then without; then further out, where the floor or the way down may be free
+        let step = 2.0 * s.r() + GAP + 250.0;
+        for (v, more) in if relief { vec![(0.0, 0.0), (0.0, step), (0.0, 2.0 * step)] } else { vec![(s.valve + 30.0, 0.0), (0.0, 0.0), (s.valve + 30.0, step), (0.0, step), (0.0, 2.0 * step)] } {
+            // the elbow down begins outside the machine's own box: only the straight piece on the port's axis may be inside
+            let st = (s.len + 15.0 + v + s.bend + 10.0).max(out + s.r() + s.bend + 5.0) + more;
             let e = add(q.pos, mul(dir, st));
             if q.pos[2] - end < s.bend + 30.0 { return Err(format!("it is {:.0} mm above the floor; an elbow down needs {:.0}", q.pos[2], s.bend + 30.0 + end)); }
-            if let Some(x) = p.hit(add(q.pos, mul(dir, 2.0)), e, s.r(), &ok).or_else(|| p.hit(e, [e[0], e[1], end + s.r() + 6.0], s.r(), &ok)) { got = Some(Err(format!("{} is in the way", p.who(&x)))); continue; }
+            if let Some(x) = p.hit(add(q.pos, mul(dir, 2.0)), e, s.r(), &ok).or_else(|| p.hit(e, [e[0], e[1], end + s.r() + 6.0], s.r(), &|id: &str| id == near || id == keep)) { got = Some(Err(format!("{} is in the way", p.who(&x)))); continue; }
             let c = add(q.pos, mul(dir, s.len + 15.0 + v / 2.0));
             let valve = (v > 0.0 && p.hit(c, add(c, [0.0, 0.0, 2.3 * s.od + 20.0]), 1.15 * s.dn, &ok).is_none()).then(|| Valve { c, d: dir, w: UP, reach: true, leg: 0 });
             if v > 0.0 && valve.is_none() { continue; }
+            if !floor_free(p, [e[0], e[1], end]) { got = Some(Err("there is no floor free for its gully".into())); continue; }
             got = Some(Ok((vec![q.pos, e, [e[0], e[1], end]], valve)));
             break;
         }
@@ -632,7 +671,7 @@ fn drain(p: &mut Plan, q: &Pt) -> Result<(), String> {
     };
     let g = *pts.last().unwrap();
     let gl = ([g[0] - 120.0, g[1] - 120.0, 0.0], [g[0] + 120.0, g[1] + 120.0, 12.0]);
-    if p.obs.iter().any(|o| o.id.starts_with("box:") && o.id != own_id && overlap(&gl, o.lo, o.hi)) || g[0].abs() > p.w / 2.0 - 130.0 || g[1].abs() > p.d / 2.0 - 130.0 { return Err("there is no floor free for its gully".into()); }
+    if !floor_free(p, g) { return Err("there is no floor free for its gully".into()); }
     p.item("drain", json!({"t": "gully", "o": [g[0], g[1], 0.0]}));
     p.fixtures.push(Ob { lo: gl.0, hi: gl.1, id: format!("gully:{}", q.name) });
     let d0 = unit(sub(pts[1], pts[0]));
@@ -651,7 +690,7 @@ fn drain(p: &mut Plan, q: &Pt) -> Result<(), String> {
             p.block(&id, v.c, add(v.c, mul(v.w, 2.3 * s.od + 20.0)), 1.15 * s.dn);
         }
     }
-    p.conns.push(json!({"from": q.name, "to": "floor gully", "what": if length > 0.0 { "drain" } else { "drain, an open fall into the gully under it" }, "size": format!("DN{}", s.dn), "length_mm": if length > 0.0 { length.round() } else { fall.round() }, "bends": pts.len() - 2, "valve": if valve.is_some() { "gate valve on the stub" } else { "none" }}));
+    p.conns.push(json!({"from": q.name, "to": "floor gully", "what": if relief { "safety valve's discharge, open over the gully, no valve in it" } else if length > 0.0 { "drain" } else { "drain, an open fall into the gully under it" }, "size": format!("DN{}", s.dn), "length_mm": if length > 0.0 { length.round() } else { fall.round() }, "bends": pts.len() - 2, "valve": if valve.is_some() { "gate valve on the stub" } else { "none" }}));
     Ok(())
 }
 
@@ -757,6 +796,8 @@ fn cables(p: &mut Plan, pts: &[Pt]) {
         let mut why = String::from("no wall is near and nothing is free above it");
         let mut got: Option<Drop> = None;
         let e = sub(q.pos, mul(q.dir, 6.0));
+        // a port that faces a near wall: the slack cable's bend is no deeper than the room in front of the port
+        let ahead = (0..3).filter(|&i| q.dir[i].abs() > 0.05).map(|i| (if q.dir[i] > 0.0 { [w / 2.0, d / 2.0, h][i] - e[i] } else { e[i] + [w / 2.0, d / 2.0, 0.0][i] }) / q.dir[i].abs()).fold(f64::MAX, f64::min) - r - 10.0;
         if let Some(j) = own.wall {
             let jb = boxes.entry(q.size as u64).or_insert_with(|| crate::scene::call("cable_junction", &json!({"entries": {"top": [q.size], "bottom": [q.size]}})).map(|m| (m.parts, m.ports)).unwrap_or_default()).clone();
             let (u0, u1) = { let (a, e) = (dot(own.lo, U[j]), dot(own.hi, U[j])); (a.min(e), a.max(e)) };
@@ -777,7 +818,7 @@ fn cables(p: &mut Plan, pts: &[Pt]) {
                 let top = [gt[0], gt[1], zt + TRAY_H + r + 10.0];
                 let conduit = vec![[gt[0], gt[1], zt - 40.0], add(gt, [0.0, 0.0, 22.0])];
                 if let Some(o) = touch(p, &none, &[top, conduit[1]], 12.5, &space) { why = format!("{} is in the way of the conduit down the wall", who(p, &o)); continue; }
-                let slack = bezier(gb, gbd, e, mul(q.dir, -1.0), (len(sub(e, gb)) * 0.45).clamp(70.0, 420.0), 18);
+                let slack = bezier(gb, gbd, e, mul(q.dir, -1.0), (len(sub(e, gb)) * 0.45).clamp(70.0, 420.0).min(ahead.max(30.0)), 18);
                 if let Some(o) = touch(p, &none, &slack, r, &mine) { why = format!("{} is between its junction box and the port", who(p, &o)); continue; }
                 let mut tail = vec![add(gt, [0.0, 0.0, -8.0]), add(gb, [0.0, 0.0, 8.0])];
                 tail.extend(slack);
@@ -799,7 +840,7 @@ fn cables(p: &mut Plan, pts: &[Pt]) {
                 let cq = [over[0], over[1], (q.pos[2] + 380.0).min(zx - 200.0)];
                 let (path, _, l) = fillet(&[a, bq, cq], 70.0);
                 if let Some(o) = touch(p, &none, &path, 12.5, &mine) { why = format!("{} is in the way of the conduit across from the tray", who(p, &o)); continue; }
-                let slack = bezier(cq, [0.0, 0.0, -1.0], e, mul(q.dir, -1.0), (len(sub(e, cq)) * 0.4).clamp(60.0, 300.0), 14);
+                let slack = bezier(cq, [0.0, 0.0, -1.0], e, mul(q.dir, -1.0), (len(sub(e, cq)) * 0.4).clamp(60.0, 300.0).min(ahead.max(30.0)), 14);
                 if let Some(o) = touch(p, &none, &slack, r, &mine) { why = format!("{} is between the drop and the port", who(p, &o)); continue; }
                 let l = l + 4.0 * len(sh);
                 if best.as_ref().is_none_or(|x| l < x.0) { let mut tail = path.clone(); tail.extend(slack.into_iter().skip(1)); best = Some((l, Drop { port: i, wall: j, t, top: a, across: true, conduit: path, tail, parts: vec![], bx: None, src: None, x: 0.0 })); }
@@ -860,6 +901,17 @@ fn cables(p: &mut Plan, pts: &[Pt]) {
     let xof = |s: f64| ((s - s0) * sg).rem_euclid(total);
     let x_out = -(toff + p.b.wall + 60.0);
     let x_first = if out_wall.is_some() { -(toff + 10.0) } else { 0.0 };
+    // a conduit across was planned before the tray's extent was known: one that would come down through the tray is given up
+    let tray: Vec<(V3, V3)> = tray_line(&ring, s0, sg, x_first, far, 0.0, zt).windows(2).map(|s| { let (lo, hi) = grow(lo3(s[0], s[1]), hi3(s[0], s[1]), tw / 2.0 + 3.0); ([lo[0], lo[1], zt], [hi[0], hi[1], zt + TRAY_H]) }).collect();
+    let mut k = 0;
+    while k < drops.len() {
+        if drops[k].across && drops[k].conduit.windows(2).any(|s| tray.iter().any(|t| seg_hits(s[0], s[1], 12.5, t.0, t.1))) {
+            let dr = drops.remove(k);
+            let id = format!("cable:{}", pts[dr.port].name);
+            p.obs.retain(|o| o.id != id);
+            p.open.push(open(&pts[dr.port], "the tray runs over the place where its conduit from the other wall would come down".into(), "free 200 mm of wall beside the machine for its junction box"));
+        } else { k += 1; }
+    }
     // the cables, each in its own lane of the tray
     for dr in &mut drops { dr.x = xof(ring.s(dr.wall, dr.t)); }
     drops.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.port.cmp(&b.port)));

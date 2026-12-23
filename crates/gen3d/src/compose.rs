@@ -115,7 +115,10 @@ pub struct Slot {
     pub seed: u64,
     /// name one generator instead of letting the fit choose
     #[serde(default, skip_serializing_if = "Option::is_none")] pub gen: Option<String>,
+    /// free wall kept at each of its ends, for the pipes of ports that point along the wall
+    #[serde(default, skip_serializing_if = "is_zero")] pub beside: f64,
 }
+fn is_zero(v: &f64) -> bool { *v == 0.0 }
 #[derive(Clone, Debug, Deserialize)]
 struct Entry { kind: String, #[serde(default = "onef")] weight: f64, w: [f64; 2], d: [f64; 2], h: [f64; 2], #[serde(default)] z: [f64; 2], #[serde(default)] clear: f64,
     /// one generator by name, and how many of them a room has at least and at most
@@ -123,7 +126,9 @@ struct Entry { kind: String, #[serde(default = "onef")] weight: f64, w: [f64; 2]
     /// things of one zone stand together: `plant` gets the longest wall without a door and the wall next to it, the rest gets the others
     #[serde(default)] zone: String,
     /// `door`: next to a door, as a fire extinguisher is
-    #[serde(default)] by: String }
+    #[serde(default)] by: String,
+    /// free wall kept at each of its ends: a pump's suction points along the wall and its pipe needs room to turn up
+    #[serde(default)] beside: f64 }
 fn many() -> usize { 99 }
 fn onef() -> f64 { 1.0 }
 #[derive(Clone, Debug, Deserialize)]
@@ -141,6 +146,8 @@ impl Slot {
         [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
     }
     pub fn foot(&self) -> Rect { self.rect_of(-self.size[1] / 2.0, self.size[1] / 2.0) }
+    /// its footprint with the free wall at its ends
+    fn wide(&self) -> Rect { let x = self.xf(); let (a, b) = (x.p([-self.size[0] / 2.0 - self.beside, -self.size[1] / 2.0, 0.0]), x.p([self.size[0] / 2.0 + self.beside, self.size[1] / 2.0, 0.0])); [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])] }
     fn space(&self) -> Rect { self.rect_of(-self.size[1] / 2.0 - self.clear, -self.size[1] / 2.0) }
     /// where someone stands to use it
     fn stand(&self) -> V3 { add(self.at, mul(self.front(), self.size[1] / 2.0 + 450.0)) }
@@ -179,9 +186,9 @@ pub fn block(a: &Ask) -> Result<Block, Vec<String>> {
         let u = dice.size([-(len(i) / 2.0 - 700.0 - dw / 2.0), len(i) / 2.0 - 700.0 - dw / 2.0]);
         let size = [dw, wall, 2100.0];
         let (at, turn) = on_wall(i, u, size, 0.0, wall);
-        out.boxes.push(Slot { id: format!("door{}", k + 1), kind: "door".into(), wall: Some(WALLS[i].0.into()), at, turn, size, clear: 1200.0, seed: Dice::of(a.seed, 100 + k as u64).0 % 100000, gen: None });
+        out.boxes.push(Slot { id: format!("door{}", k + 1), kind: "door".into(), wall: Some(WALLS[i].0.into()), at, turn, size, clear: 1200.0, seed: Dice::of(a.seed, 100 + k as u64).0 % 100000, gen: None, beside: 0.0 });
     }
-    let free = |boxes: &[Slot], s: &Slot| -> bool { boxes.iter().all(|o| !hits(&grown(&s.foot(), 50.0), &o.foot()) && !hits(&s.foot(), &o.space()) && !hits(&s.space(), &o.foot())) };
+    let free = |boxes: &[Slot], s: &Slot| -> bool { boxes.iter().all(|o| !hits(&grown(&s.foot(), 50.0), &o.foot()) && !hits(&s.foot(), &o.space()) && !hits(&s.space(), &o.foot()) && !hits(&s.wide(), &o.foot()) && !hits(&s.foot(), &o.wide())) };
     let mut count = std::collections::HashMap::<String, usize>::new();
     let mut name = |kind: &str| { let c = count.entry(kind.to_string()).or_insert(0); *c += 1; format!("{kind}{c}") };
     let mut had = vec![0usize; t.wall.len()];
@@ -197,7 +204,7 @@ pub fn block(a: &Ask) -> Result<Block, Vec<String>> {
                 let u = du + side * (door.size[0] / 2.0 + 200.0 + size[0] / 2.0);
                 if u.abs() + size[0] / 2.0 > len(i) / 2.0 - 50.0 { continue; }
                 let (at, turn) = on_wall(i, u, size, z, 0.0);
-                let s = Slot { id: String::new(), kind: e.kind.clone(), wall: Some(WALLS[i].0.into()), at, turn, size, clear: e.clear, seed: Dice::of(a.seed, 900 + k as u64).0 % 100000, gen: e.gen.clone() };
+                let s = Slot { id: String::new(), kind: e.kind.clone(), wall: Some(WALLS[i].0.into()), at, turn, size, clear: e.clear, seed: Dice::of(a.seed, 900 + k as u64).0 % 100000, gen: e.gen.clone(), beside: e.beside };
                 if free(&out.boxes, &s) { had[n] += 1; out.boxes.push(Slot { id: name(&e.kind), ..s }); break; }
             }
         }
@@ -224,10 +231,12 @@ pub fn block(a: &Ask) -> Result<Block, Vec<String>> {
             let n = open.iter().copied().find(|&n| { pick -= t.wall[n].weight; pick <= 0.0 }).unwrap_or(open[0]);
             let e = &t.wall[n];
             let mut size = [dice.size(e.w), dice.size(e.d), dice.size(e.h).min(h - 100.0)];
-            if u + size[0] > l / 2.0 - 50.0 { size[0] = ((l / 2.0 - 50.0 - u) / 50.0).floor() * 50.0; if size[0] < e.w[0] { u += 200.0; continue; } }
+            u = u.max(-l / 2.0 + e.beside);
+            let end = l / 2.0 - 50.0f64.max(e.beside);
+            if u + size[0] > end { size[0] = ((end - u) / 50.0).floor() * 50.0; if size[0] < e.w[0] { u += 200.0; continue; } }
             let z = if e.z[1] > 0.0 { dice.size(e.z).min(h - size[2] - 100.0) } else { 0.0 };
             let (at, turn) = on_wall(i, u + size[0] / 2.0, size, z, 0.0);
-            let s = Slot { id: String::new(), kind: e.kind.clone(), wall: Some(WALLS[i].0.into()), at, turn, size, clear: e.clear, seed: Dice::of(a.seed, 1000 + 100 * i as u64 + tries).0 % 100000, gen: e.gen.clone() };
+            let s = Slot { id: String::new(), kind: e.kind.clone(), wall: Some(WALLS[i].0.into()), at, turn, size, clear: e.clear, seed: Dice::of(a.seed, 1000 + 100 * i as u64 + tries).0 % 100000, gen: e.gen.clone(), beside: e.beside };
             if !free(&out.boxes, &s) { u += 200.0; continue; }
             u += size[0] + dice.between(100.0, if e.zone == "plant" { 400.0 } else { 700.0 });
             had[n] += 1;
@@ -245,7 +254,7 @@ pub fn block(a: &Ask) -> Result<Block, Vec<String>> {
             let size = [dice.size(e.w), dice.size(e.d), dice.size(e.h).min(h - 100.0)];
             let turn = [0.0, 90.0, 180.0, -90.0][dice.pick(4)];
             let at = [dice.size([-w / 2.0, w / 2.0]), dice.size([-d / 2.0, d / 2.0]), 0.0];
-            let s = Slot { id: String::new(), kind: e.kind.clone(), wall: None, at, turn, size, clear: AISLE, seed: Dice::of(a.seed, 5000 + tries).0 % 100000, gen: e.gen.clone() };
+            let s = Slot { id: String::new(), kind: e.kind.clone(), wall: None, at, turn, size, clear: AISLE, seed: Dice::of(a.seed, 5000 + tries).0 % 100000, gen: e.gen.clone(), beside: 0.0 };
             let r = grown(&s.foot(), AISLE);
             if r[0] < -w / 2.0 || r[1] < -d / 2.0 || r[2] > w / 2.0 || r[3] > d / 2.0 || out.boxes.iter().any(|o| hits(&r, &o.foot()) || hits(&s.foot(), &o.space())) { continue; }
             got += 1;
