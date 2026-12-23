@@ -1,0 +1,20 @@
+{
+  "maintenance": {
+    "style": "industrial", "doors": [1, 2], "fill": 0.8, "islands": [0, 2],
+    "wall": [
+      {"kind": "machine", "weight": 4, "w": [900, 1600], "d": [600, 900], "h": [1300, 2000], "clear": 800},
+      {"kind": "cabinet", "weight": 2, "w": [600, 1000], "d": [400, 600], "h": [1600, 2100], "clear": 800},
+      {"kind": "panel", "weight": 2, "w": [500, 1100], "d": [150, 150], "h": [500, 900], "z": [900, 1300], "clear": 600},
+      {"kind": "locker", "weight": 1, "w": [600, 900], "d": [450, 500], "h": [1800, 1900], "clear": 700}
+    ],
+    "island": [{"kind": "machine", "w": [1000, 1500], "d": [700, 900], "h": [1200, 1700]}]
+  },
+  "control": {
+    "style": "industrial", "doors": [1, 1], "fill": 0.9, "islands": [0, 1],
+    "wall": [
+      {"kind": "cabinet", "weight": 4, "w": [600, 1100], "d": [400, 600], "h": [1700, 2100], "clear": 800},
+      {"kind": "panel", "weight": 3, "w": [600, 1400], "d": [150, 150], "h": [500, 1000], "z": [900, 1200], "clear": 600}
+    ],
+    "island": [{"kind": "cabinet", "w": [900, 1200], "d": [500, 600], "h": [1200, 1400]}]
+  }
+}
