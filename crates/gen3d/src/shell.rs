@@ -23,6 +23,7 @@ pub fn make(b: &Block, top: Option<f64>) -> Vec<Part> {
     let mut out = vec![cuboid("room.floor", FLOOR, [-w / 2.0 - t, -d / 2.0 - t, -100.0], [w / 2.0 + t, d / 2.0 + t, 0.0])];
     let high = top.unwrap_or(h).min(h);
     for (i, (wn, turn)) in WALLS.iter().enumerate() {
+        if crate::connect::open_wall(wn) { continue; }                // the router's pictures leave walls out (GEN3D_OPEN)
         // in the wall's own frame: along u, its inside face at y = half, outwards from there
         let (l, half) = if i % 2 == 0 { (w + 2.0 * t, d / 2.0) } else { (d, w / 2.0) };
         let x = Xf::turn([0.0, 0.0, *turn]);

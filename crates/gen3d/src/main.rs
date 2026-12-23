@@ -11,6 +11,7 @@ mod scene;
 mod slots;
 mod cuts;
 mod compose;
+mod connect;
 mod shell;
 mod measure;
 use serde_json::{json, Value};
