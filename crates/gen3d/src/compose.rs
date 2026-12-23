@@ -283,6 +283,7 @@ pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
         parts.push(cuboid("room.floor", FLOOR, [-w / 2.0 - t, -d / 2.0 - t, -100.0], [w / 2.0 + t, d / 2.0 + t, 0.0]));
         let top = how.walls.unwrap_or(h).min(h);
         for (i, (wn, turn)) in WALLS.iter().enumerate() {
+            if crate::connect::open_wall(wn) { continue; }
             // in the wall's own frame: along u, from the inside face (half) outwards by t
             let (l, half) = if i % 2 == 0 { (w + 2.0 * t, d / 2.0) } else { (d, w / 2.0) };
             let x = Xf::turn([0.0, 0.0, *turn]);
@@ -321,6 +322,8 @@ pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
         for mut q in m.sites { q.name = format!("{}.{}", s.id, q.name); sites.push(q); }
         for mut q in m.ports { q.name = format!("{}.{}", s.id, q.name); ports.push(q); }
     }
+    // the systems layer: pipes and cables between the ports of what was just made (connect.rs)
+    let systems = (!how.gray && how.only.is_none()).then(|| crate::connect::systems(b, &ports, &mut parts));
     let grays = rows.iter().filter(|r| r.get("gray").is_some()).count();
     let mut made = finish(parts, ports, vec![])?.with(sites);
     made.report["parts"] = json!(made.parts.len());
@@ -328,6 +331,7 @@ pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
     made.report["filled"] = json!(if how.gray { 0 } else { rows.len() - grays });
     made.report["left_gray"] = json!(if how.gray { rows.len() } else { grays });
     made.report["notes"] = json!(b.notes);
+    if let Some(s) = systems { made.report["systems"] = s; }
     Ok(made)
 }
 

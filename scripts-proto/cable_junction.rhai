@@ -7,14 +7,14 @@ fn help() {
     #{
         makes: "PROTOTYPE: a junction box that sizes itself to the cables arriving on each side; every entry gets a metric gland (EN 62444) on a spanner-clear pitch",
         units: "mm; the box hangs on the wall y = 0 and its lid faces -y",
-        fields: #{ entries: "side -> list of cable diameters, sides left, right, top, bottom, as in {left: [8, 8, 12], bottom: [20]} (needed)", lead: "length of cable drawn out of each gland; default 220" },
+        fields: #{ entries: "side -> list of cable diameters, sides left, right, top, bottom, as in {left: [8, 8, 12], bottom: [20]} (needed)", lead: "length of cable drawn out of each gland; default 0: none, the port is the gland's mouth and a run brings the cable" },
         places: #{ lid: "the lid" },
         example: #{ entries: #{ left: [8, 8, 12], right: [6, 6, 6, 6], bottom: [20, 20], top: [14] }, lead: 220 }
     }
 }
 fn make(s) {
     lib::only(s, ["entries", "lead"]);
-    let e = lib::need(s, "entries"); let lead = lib::or(s, "lead", 220.0);
+    let e = lib::need(s, "entries"); let lead = lib::or(s, "lead", 0.0);
     let dirs = #{ left: [-1.0, 0.0, 0.0], right: [1.0, 0.0, 0.0], top: [0.0, 0.0, 1.0], bottom: [0.0, 0.0, -1.0] };
     let need = #{ left: 0.0, right: 0.0, top: 0.0, bottom: 0.0 }; let pitch = #{}; let gl = #{}; let big = 24.0;
     for side in e.keys() {
@@ -31,6 +31,12 @@ fn make(s) {
     let m = model(); let f = [0.0, -1.0, 0.0];
     m.add(c::aim(slab("box", grey, w, h, dep, 10.0, 3.0), [0.0, 0.0, 0.0], f));
     m.add(c::aim(slab("lid", lidm, w + 6.0, h + 6.0, 7.0, 12.0, 2.0), [0.0, -dep + 1.0, 0.0], f));
+    // four lugs behind the corners, each screwed to the wall
+    for sx in [-1.0, 1.0] { for sz in [-1.0, 1.0] {
+        let lx = sx * (w / 2.0 - 15.0); let lz = sz * (h / 2.0 + 9.0);
+        m.add(c::aim(slab(`lug${sx}${sz}`, grey, 26.0, 34.0, 5.0, 6.0, 1.0), [lx, 0.0, lz], f));
+        m.add(lathe(`lug_screw${sx}${sz}`, screw_steel(), [lx, -5.0, lz + sz * 4.0], f, [[0.0, 0.0], [5.5, 0.0], [5.5, 1.5], [3.5, 3.6], [0.0, 3.6]]));
+    } }
     let k = 0;
     for sx in [-1.0, 1.0] { for sz in [-1.0, 1.0] {
         m.add(lathe(`lid_screw${k}`, screw_steel(), [sx * (w / 2.0 - 9.0), -dep - 5.5, sz * (h / 2.0 - 9.0)], f, [[0.0, 0.0], [4.5, 0.0], [4.5, 1.5], [3.0, 3.2], [0.0, 3.2]])); k += 1;
@@ -43,8 +49,8 @@ fn make(s) {
             let o = if side == "left" || side == "right" { [d[0] * w / 2.0, -dep / 2.0, -t] } else { [t, -dep / 2.0, d[2] * h / 2.0] };
             let cd = e[side][i]; let g = gs[i]; let tag = `${side}_${i + 1}`;
             m.add(c::gland(tag, o, d, g, cd, brass, black));
-            m.add(tube(`${tag}_cable`, black, [c::at(o, d, g.len - 2.0), c::at(o, d, lead)], cd / 2.0));
-            m.port(tag, c::at(o, d, lead), d, #{ kind: "cable", size: cd, gender: "sym" });
+            if lead > g.len + 1.0 { m.add(tube(`${tag}_cable`, black, [c::at(o, d, g.len - 2.0), c::at(o, d, lead)], cd / 2.0)); }
+            m.port(tag, c::at(o, d, lib::hi(lead, g.len)), d, #{ kind: "cable", size: cd, gender: "sym" });
             chosen.push(`${tag}: ${cd} mm cable, gland M${g.M.to_int()} (${g.lo}-${g.hi})`);
         }
     }
