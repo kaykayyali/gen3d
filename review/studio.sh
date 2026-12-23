@@ -1,5 +1,5 @@
 #!/bin/bash
-# studio.sh [--bake scene.json|-] [--exact-uv] [--full-check] [--preview] <model.glb> <out_dir> [close-up names] [shots.json]
+# studio.sh [--bake scene.json|-] [--exact-uv] [--full-check] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]
 # Review pictures (studio.py): six sides, close-ups, every join from two sides, big faces square-on
 # and on a UV grid; then sheet.png, sheet_close.png, sheet_joins.png, sheet_faces.png and sheet_uv.png. shots.json holds
 # points to see as joins and cameras of your own (studio.py says how). Every picture is stamped: BAKED and its map size, or PREVIEW. A picture more than 30% near-black
@@ -7,12 +7,15 @@
 # finishes, or - for the defaults); --preview renders an unbaked model.
 # --exact-uv bakes with the original, slower UV packing, for a picture-perfect model; without it the bake warns.
 # --full-check also proves the mesh before the bake, slowly: for a new or changed generator, not for every model it makes.
+# --room: the light of the soft pictures. pale (the default) is even, for shapes and paint; dark is a dark room with bright lamps, for
+# bare metal and glass; auto takes dark when over a tenth of the surface is one of these. The square-on faces are lit the same in every room.
 # blender.sh says where it renders: on a graphics card, of this machine unless LOOK_HOST names another.
 set -e
-HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; FULL=""; ARGS=()
-while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --exact-uv) EXACT=--exact-uv; shift;; --full-check) FULL=--full-check; shift;; --preview) PREVIEW=1; shift;; *) ARGS+=("$1"); shift;; esac; done
+HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; FULL=""; ROOM=pale; ARGS=()
+while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --exact-uv) EXACT=--exact-uv; shift;; --full-check) FULL=--full-check; shift;; --preview) PREVIEW=1; shift;; --room) ROOM="$2"; shift 2;; *) ARGS+=("$1"); shift;; esac; done
 set -- "${ARGS[@]}"
-[ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--exact-uv] [--full-check] [--preview] <model.glb> <out_dir> [close-up names] [shots.json]" >&2; exit 2; }
+case "$ROOM" in pale|dark|auto) ;; *) echo "--room is pale, dark or auto" >&2; exit 2;; esac
+[ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--exact-uv] [--full-check] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]" >&2; exit 2; }
 M="$1"; mkdir -p "$2"
 rm -f "$2"/{front,back,left,right,top,bottom}.png "$2"/{close,join,face,uv,sheet}*.png   # an older run's pictures are not this model's
 if [ -n "$BAKE" ]; then
@@ -31,7 +34,7 @@ if [ -z "$BAKED" ] && [ -z "$PREVIEW" ]; then
   echo "For a shape-only look, --preview stamps every picture PREVIEW - not baked." >&2
   exit 1
 fi
-bash "$HERE/blender.sh" studio.py "$M" "$2" "$3" "$4"
+bash "$HERE/blender.sh" studio.py "$M" "$2" "$3" "$4" "room=$ROOM"
 python - "$2" "${BAKED:-PREVIEW - not baked}" <<'PY'
 import sys, pathlib
 from PIL import Image, ImageDraw, ImageFont

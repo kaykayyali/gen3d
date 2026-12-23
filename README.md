@@ -31,5 +31,5 @@ gen3d measure thing.glb --against fine.glb    # triangles, size, walls, sharp ed
 | `crates/gen3d` | the program, scenes, slots and cuts |
 | `scripts/` | the generators in Rhai |
 | `crates/gen3d/tests/proto/` | stand-in machines and room topics that only the compose tests use (no briefs, not generators of the program) |
-| `review/` | bake a model and take its review pictures |
+| `review/` | bake a model and take its review pictures. `studio.sh --room dark` (or `auto`) lights bare metal and glass; `pale` is the default. `test_metal.py` checks that metal and glass come through the bake |
 | `docs/slots.md` | design of slots, joins, runs and struts |
