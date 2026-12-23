@@ -1,6 +1,7 @@
 //! What things are made of (materials.yaml) and the state they are in (conditions.yaml). A generator names a material and a
 //! colour; the recipe, with the condition laid over it, is written into the glb with each material, so that the bake and the
 //! pictures read the file and nothing else.
+use crate::Material;
 use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 
@@ -25,12 +26,13 @@ fn laid(old: &Value, new: &Value, much: f64) -> Value {
     Value::Object(o)
 }
 const PATTERNS: [&str; 11] = ["noise", "clouds", "grunge", "scratches", "smudges", "brushed", "cells", "stripes", "weave", "woodGrain", "hammered"];
-const KEYS: [&str; 8] = ["what", "from", "base", "under", "wear", "bump", "vary", "also_vary"];
+const KEYS: [&str; 9] = ["what", "from", "base", "under", "clear", "wear", "bump", "vary", "also_vary"];
 
 fn check(name: &str, m: &Value) -> Vec<String> {
     let mut bad = vec![];
     let Some(o) = m.as_object() else { return vec![format!("{name}: it is a list of settings, such as from, wear and vary")] };
     for k in o.keys() { if !KEYS.contains(&k.as_str()) { bad.push(format!("{name}: there is no {k}; there are {}", KEYS.join(", "))); } }
+    if !m["clear"].is_null() && !m["clear"].as_f64().is_some_and(|x| (0.0..=1.0).contains(&x)) { bad.push(format!("{name}: clear is a number from 0 to 1, how much light goes through")); }
     for (k, v) in m["wear"].as_object().into_iter().flatten() {
         if !WEAR.contains(&k.as_str()) { bad.push(format!("{name}: there is no wear {k}; there are {}", WEAR.join(", "))); }
         else if !amount(v).is_some_and(|x| (-1.0..=1.0).contains(&x)) { bad.push(format!("{name}: wear {k} is a number from 0 to 1, or {{amount: 0.5, mm: 100, color: \"#403020\", rough: 0.8}}")); }
@@ -97,10 +99,16 @@ pub fn condition(c: &Value) -> Result<(), Vec<String>> {
     with(|b| b.now = now);
     Ok(())
 }
+/// What a material is made of when nobody said: a yellow bare metal is brass, another one steel; something glossy is glass if it is
+/// called so, else a print; the rest is painted steel.
+fn guess(m: &Material) -> &'static str {
+    if m.metallic > 0.5 { if m.color[0] > 2.0 * m.color[2] && m.color[1] > 1.3 * m.color[2] { "brass" } else { "steel" } }
+    else if m.roughness < 0.2 { if m.name.to_ascii_lowercase().contains("glass") { "glass" } else { "print" } }
+    else { "powder_coat" }
+}
 /// What goes into the file for one material.
-pub fn finished(of: &str, metallic: f64, roughness: f64) -> Value {
-    // nobody said what it is made of: bare metal, something glossy, or painted steel
-    let name = if !of.is_empty() { of } else if metallic > 0.5 { "steel" } else if roughness < 0.2 { "print" } else { "powder_coat" };
+pub fn finished(m: &Material) -> Value {
+    let name = if m.of.is_empty() { guess(m) } else { m.of };
     let Ok(mut r) = recipe(name) else { return Value::Null };
     r["made_of"] = json!(name);
     if let Some(c) = with(|b| b.now.clone()) {
@@ -125,6 +133,16 @@ pub fn finished(of: &str, metallic: f64, roughness: f64) -> Value {
 mod tests {
     use super::*;
     // one test: the condition is one for the whole program
+    fn finished(of: &'static str, metallic: f64, roughness: f64) -> Value { super::finished(&Material::new("M_T", [0.5; 3], metallic, roughness).of(of)) }
+    #[test]
+    fn a_material_nobody_described_is_guessed_from_its_numbers() {
+        let made = |n, c, m, r| super::finished(&Material::new(n, c, m, r))["made_of"].as_str().unwrap().to_string();
+        assert_eq!(made("M_A", [0.62, 0.45, 0.16], 1.0, 0.35), "brass");
+        assert_eq!(made("M_A", [0.55, 0.56, 0.57], 1.0, 0.3), "steel");
+        assert_eq!(made("M_A", [0.62, 0.45, 0.16], 0.0, 0.35), "powder_coat");
+        assert_eq!((made("M_Sight_Glass", [0.75, 0.8, 0.78], 0.0, 0.08), made("M_Dial", [0.9; 3], 0.0, 0.1)), ("glass".into(), "print".into()));
+        assert!(check("x", &json!({"clear": 2})).len() == 1);
+    }
     #[test]
     fn a_recipe_builds_on_another_and_a_condition_lies_over_it() {
         for n in names() { let r = recipe(&n).unwrap(); assert!(check(&n, &r).is_empty(), "{:?}", check(&n, &r)); }

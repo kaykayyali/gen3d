@@ -1,4 +1,4 @@
-"""blender -b --python studio.py -- model.glb out_dir [close-up names, comma separated starts] [shots.json]
+"""blender -b --python studio.py -- model.glb out_dir [close-up names, comma separated starts] [shots.json] [room=pale|dark|auto]
 Review pictures for people: soft studio light with reflections so metal and roughness read, all six sides, and close-ups.
 Writes front, back, left, right, top, bottom, close_<name>.png, and join_<k>_a/b.png: every place two parts touch, and
 every point in shots.json ([x, y, z] in the engine's mm, z up), seen close from two sides, where a seam or a gap
@@ -21,6 +21,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from render_device import device  # noqa: E402
 
 a = sys.argv[sys.argv.index("--") + 1:]
+want = next((x[5:] for x in a if x.startswith("room=")), "pale"); a = [x for x in a if not x.startswith("room=")]
+# The soft-light rooms. floor: its grey; sky: the colour at the horizon and above; look and stop: contrast and exposure.
+# pale: even light, for shapes and paint. dark: a dark room with bright lamps, for metal and glass: metal shows itself by
+# what it mirrors, and in an evenly pale room brass looks dull and flat. auto: dark when
+# over a tenth of the surface is bare metal or glass.
+ROOMS = {"pale": {"floor": (.36, .37, .39), "sky": ((.18, .19, .21), (.95, .97, 1)), "look": "None", "stop": 0},
+         "dark": {"floor": (.2, .205, .215), "sky": ((.035, .036, .04), (.62, .63, .65)), "look": "AgX - Medium High Contrast", "stop": 0.4}}
 glb, out, focus = a[0], a[1], [x for x in (a[2].split(",") if len(a) > 2 else []) if x]
 given = json.load(open(a[3])) if len(a) > 3 and a[3] else []
 marks, own = [m for m in given if isinstance(m, list)], [m for m in given if isinstance(m, dict)]
@@ -29,6 +36,12 @@ marks += doc["asset"].get("extras", {}).get("joins", [])   # where the engine we
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene
 bpy.ops.import_scene.gltf(filepath=glb)
 obs = [o for o in sc.objects if o.type == "MESH"]
+if want == "auto":
+    # what mirrors or lets light through: bake.py names it in the file, for the maps hide it; an unbaked file shows it itself
+    bare = set(doc["asset"].get("extras", {}).get("bare") or [m["name"] for m in doc["materials"] if m.get("pbrMetallicRoughness", {}).get("metallicFactor", 1) > .5 or "KHR_materials_transmission" in m.get("extensions", {})])
+    area = [(p.area, o.material_slots[p.material_index].name.split(".")[0] in bare) for o in obs if o.material_slots for p in o.data.polygons]
+    want = "dark" if sum(x for x, b in area if b) > .1 * sum(x for x, _ in area) else "pale"
+R = ROOMS[want]; print("RENDER room:", want)
 bpy.context.view_layer.update()
 
 
@@ -38,6 +51,9 @@ def node(t, kind): return next(n for n in t.nodes if n.type == kind)
 for m in {s.material for o in obs for s in o.material_slots if s.material}:
     b = node(m.node_tree, "BSDF_PRINCIPLED"); e = b.inputs["Emission Strength"]
     if e.default_value > 0 and max(b.inputs["Emission Color"].default_value[:3]) > 0: e.default_value = min(e.default_value, 2.0)
+    if b.inputs["Transmission Weight"].default_value > 0:   # a pane throws no black shadow: Cycles would keep the lamps off what stands behind it
+        t = m.node_tree; o = node(t, "OUTPUT_MATERIAL"); ray, clear, mix = (t.nodes.new("ShaderNode" + k) for k in ("LightPath", "BsdfTransparent", "MixShader"))
+        t.links.new(ray.outputs["Is Shadow Ray"], mix.inputs[0]); t.links.new(b.outputs[0], mix.inputs[1]); t.links.new(clear.outputs[0], mix.inputs[2]); t.links.new(mix.outputs[0], o.inputs["Surface"])
 
 
 def hull(os):
@@ -47,19 +63,19 @@ def hull(os):
 
 lo, hi = hull(obs); mid, size = (lo + hi) / 2, (hi - lo).length
 bpy.ops.mesh.primitive_plane_add(size=size * 30, location=(mid.x, mid.y, lo.z - size * 0.001)); fl = bpy.context.object
-m = bpy.data.materials.new("floor"); m.use_nodes = True; b = node(m.node_tree, "BSDF_PRINCIPLED"); b.inputs["Base Color"].default_value = (.36, .37, .39, 1); b.inputs["Roughness"].default_value = .9; fl.data.materials.append(m)
+m = bpy.data.materials.new("floor"); m.use_nodes = True; b = node(m.node_tree, "BSDF_PRINCIPLED"); b.inputs["Base Color"].default_value = (*R["floor"], 1); b.inputs["Roughness"].default_value = .9; fl.data.materials.append(m)
 # a sky that is lighter above than at the horizon, so metal has something to mirror
 w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; t = w.node_tree
 g = node(t, "BACKGROUND"); ramp = t.nodes.new("ShaderNodeValToRGB"); geo = t.nodes.new("ShaderNodeTexCoord"); sep = t.nodes.new("ShaderNodeSeparateXYZ")
 t.links.new(geo.outputs["Generated"], sep.inputs[0]); t.links.new(sep.outputs["Z"], ramp.inputs[0]); t.links.new(ramp.outputs[0], g.inputs[0])
-ramp.color_ramp.elements[0].color = (.18, .19, .21, 1); ramp.color_ramp.elements[1].color = (.95, .97, 1, 1); ramp.color_ramp.elements[0].position = .45; g.inputs[1].default_value = 0.8
+ramp.color_ramp.elements[0].color = (*R["sky"][0], 1); ramp.color_ramp.elements[1].color = (*R["sky"][1], 1); ramp.color_ramp.elements[0].position = .45; g.inputs[1].default_value = 0.8
 for d, e, s in (((-1, -1.3, 1.4), 900, 1.4), ((1.4, -0.4, 0.8), 350, 1.8), ((0.6, 1.4, 1.2), 600, 1.0), ((0, 0, 1), 400, 2.5)):
     l = bpy.data.lights.new("a", "AREA"); l.energy = e * 0.03 * size ** 2; l.size = s * size; o = bpy.data.objects.new("a", l)
     o.location = mid + Vector(d).normalized() * size * 1.6; o.rotation_euler = (mid - o.location).to_track_quat("-Z", "Y").to_euler(); sc.collection.objects.link(o)
 cd = bpy.data.cameras.new("c"); cam = bpy.data.objects.new("c", cd); sc.collection.objects.link(cam); sc.camera = cam; cd.lens = 50; cd.clip_start = size * 0.002; cd.clip_end = size * 60
 sc.render.engine = "CYCLES"; sc.cycles.device = device(); sc.cycles.samples = 24; sc.cycles.use_denoising = True; sc.cycles.denoising_prefilter = "FAST"; sc.cycles.max_bounces = 6
 sc.render.use_persistent_data = True   # the model and its 4096 maps are loaded once, not for each of fifty pictures
-sc.render.resolution_x, sc.render.resolution_y = 1100, 825; sc.view_settings.view_transform = "AgX"
+sc.render.resolution_x, sc.render.resolution_y = 1100, 825; sc.view_settings.view_transform = "AgX"; sc.view_settings.look = R["look"]; sc.view_settings.exposure = R["stop"]
 
 
 def shot(name, d, box, floor=True):
@@ -158,7 +174,7 @@ for o in big:
         if abs(d.z) > 0.99: d = (d + Vector((0, -0.02, 0))).normalized()  # a hair off the pole so the camera has an up
         views.append((o, d))
 views = views[:12]
-sc.view_settings.view_transform = "Standard"; sc.cycles.samples = 24
+sc.view_settings.view_transform = "Standard"; sc.view_settings.look = "None"; sc.view_settings.exposure = 0; sc.cycles.samples = 24
 for l in [o for o in sc.objects if o.type == "LIGHT"]: l.hide_render = True
 node(w.node_tree, "BACKGROUND").inputs[1].default_value = 0.35  # sun 2 + sky 0.35: a lit face shows about its own albedo
 head = bpy.data.objects.new("head", bpy.data.lights.new("head", "SUN")); head.data.energy = 2.0; head.data.angle = 0.3; sc.collection.objects.link(head)

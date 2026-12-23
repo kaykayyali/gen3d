@@ -609,7 +609,7 @@ pub fn glb_with(parts: &[Part], ports: &[Port], joins: &[V3], recipe: Value) -> 
             let tile = json!({"KHR_texture_transform": {"scale": [UV_TILE_MM / WEAR_MM, UV_TILE_MM / WEAR_MM]}});
             // no surface is one flat colour: a faint wear in colour and a stronger one in roughness, the same tile for every material
             if p.material.strength == 0.0 { v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": 0, "extensions": tile}); v["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index": 1, "extensions": tile}); }
-            if p.material.strength == 0.0 { v["extras"] = json!({"finish": materials::finished(p.material.of, p.material.metallic, p.material.roughness)}); }
+            if p.material.strength == 0.0 { let f = materials::finished(&p.material); if let Some(c) = f["clear"].as_f64() { v["extensions"] = json!({"KHR_materials_transmission": {"transmissionFactor": c}}); } v["extras"] = json!({"finish": f}); }
             if p.material.strength > 0.0 { v["emissiveFactor"] = json!(p.material.emissive); v["extensions"] = json!({"KHR_materials_emissive_strength": {"emissiveStrength": p.material.strength}}); }
             mats.push(v);
             mats.len() - 1
@@ -621,7 +621,7 @@ pub fn glb_with(parts: &[Part], ports: &[Port], joins: &[V3], recipe: Value) -> 
     let all: Vec<usize> = (0..nodes.len()).collect();
     let mut images = vec![];
     for img in wear() { let at = bin.len(); let l = img.len(); bin.extend(img); while bin.len() % 4 != 0 { bin.push(0); } views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": l})); images.push(json!({"bufferView": views.len() - 1, "mimeType": "image/png"})); }
-    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d", "extras": {"joins": joins, "recipe": recipe}}, "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_texture_transform"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
+    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d", "extras": {"joins": joins, "recipe": recipe}}, "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_materials_transmission", "KHR_texture_transform"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
         "materials": mats, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": bin.len()}], "images": images, "samplers": [{"wrapS": 10497, "wrapT": 10497}],
         "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 0}]})).unwrap();
     while j.len() % 4 != 0 { j.push(b' '); }

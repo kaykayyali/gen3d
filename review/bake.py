@@ -36,13 +36,18 @@ def finishes(mats, scene_mats):
     for m in mats:
         n = m["name"]
         s = scene_mats.get(n[2:]) if n.startswith("M_") else None
-        if s and "finish" in s: out[n] = s["finish"]
+        if s and "finish" in s: out[n] = dict(s["finish"])
         elif (m.get("extras") or {}).get("finish"):
             # tc.py works out where paint is knocked off and needs a number for it; the other marks are laid by grained()
             f = dict(m["extras"]["finish"]); w = f.get("wear", {})
             f["marks"] = {k: v for k, v in w.items() if k not in ("edges", "chips")}
             f["wear"] = {k: w[k]["amount"] for k in ("edges", "chips") if k in w}
             out[n] = f
+        # The numbers come from the engine's own file. The UV step goes through Blender, which leaves out a value that is glTF's
+        # default (metallicFactor 1.0), and the skill takes a missing one for 0: every bare metal was baked as paint.
+        pbr = m.get("pbrMetallicRoughness", {})
+        f = out.setdefault(n, {"wear": {"dirt": 0.35, "grime": 0.2} if pbr.get("metallicFactor", 1.0) > 0.5 else {"edges": 0.4, "dirt": 0.4}})
+        for k, v in (("color", pbr.get("baseColorFactor", [1.0] * 4)[:3]), ("roughness", pbr.get("roughnessFactor", 1.0)), ("metallic", pbr.get("metallicFactor", 1.0))): f.setdefault(k, v)
     return out
 
 
@@ -64,7 +69,8 @@ def grained(reach):
             c = [max(0.0, min(1.0, x * p.get("shade", 1.0))) for x in f["color"]]
             r = max(0.04, min(1.0, f["roughness"] + p.get("rough", 0.0)))
             out += [("layer.add.fill", {"name": f"{p['pattern']} {i + 1}", "color": c, "roughness": r, "metallic": f["metallic"]}),
-                    ("_mask", [("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.35, **pattern(p)})]),
+                    ("_mask", [("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.35, **pattern(p)}),
+                               *([("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": 0.6, "contrast": p["patchy"]})] if p.get("patchy") else [])]),
                     ("layer.blend", {"channel": "all", "opacity": p.get("amount", 0.3)})]
         out += plain(f, base_dir, work, scraped)[len(plain(bare, base_dir, work)):]   # paint gone from the edges
         ao = {"generator": "ambientOcclusion", "sectionInvert": True}
@@ -158,7 +164,7 @@ def retarget(engine_glb, tc_glb, out, size):
             q["indices"] = put(ind.tobytes(), 34963, 5125, "SCALAR", len(idx))
             prims.append(q)
         meshes.append({**mesh, "primitives": prims})
-    # TextureCraft's materials and pictures; a glow the engine gave a material stays
+    # TextureCraft's materials and pictures; the glow or the clearness the engine gave a material stays
     images = []
     for im in jo.get("images", []):
         v = jo["bufferViews"][im["bufferView"]]
@@ -174,6 +180,7 @@ def retarget(engine_glb, tc_glb, out, size):
         if any(mt.get("emissiveFactor", [0, 0, 0])):
             t["emissiveFactor"] = mt["emissiveFactor"]
             if "extensions" in mt: t.setdefault("extensions", {}).update({k: v for k, v in mt["extensions"].items() if k == "KHR_materials_emissive_strength"})
+        if "KHR_materials_transmission" in mt.get("extensions", {}): t.setdefault("extensions", {})["KHR_materials_transmission"] = mt["extensions"]["KHR_materials_transmission"]
         mats.append(t)
     j = dict(ji)
     j["meshes"], j["materials"], j["images"] = meshes, mats, images
@@ -184,7 +191,8 @@ def retarget(engine_glb, tc_glb, out, size):
     else: j.pop("extensionsUsed", None)
     j.pop("extensionsRequired", None)
     # the mark studio.sh looks for: only a model that went through the texture-bake route is shown as a result
-    j.setdefault("asset", {}).setdefault("extras", {}).update(baked="texture-bake", baked_size=size)
+    j.setdefault("asset", {}).setdefault("extras", {}).update(baked="texture-bake", baked_size=size,
+        bare=[m["name"] for m in ji["materials"] if m.get("pbrMetallicRoughness", {}).get("metallicFactor", 1.0) > 0.5 or "KHR_materials_transmission" in m.get("extensions", {})])   # for studio.py room=auto
     glb.write(out, j, bytes(new))
     return missing
 
