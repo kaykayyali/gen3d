@@ -144,6 +144,33 @@ fn engine() -> Engine {
         let sides = (std::f64::consts::PI / (1.0 - 0.15 / big.max(0.2)).clamp(-1.0, 1.0).acos()).ceil() as usize;
         Ok(Part::ring(n, m, Frame::at(v3(&o)?, v3(&axis)?), &o2, sides.clamp(16, 192)))
     });
+    // the same solids with the number of sides said by the script: a room's pipework is seen from metres away and is made of
+    // hundreds of round things, so its scripts ask for fewer sides than a part seen close needs
+    e.register_fn("rod", |n: &str, m: Material, a: Array, b: Array, r: Dynamic, sides: i64| -> Result<Part, Box<EvalAltResult>> {
+        let (a, b, r) = (v3(&a)?, v3(&b)?, f(&r)?);
+        let l = len(sub(b, a));
+        if l < 1e-6 || r <= 0.0 { return Err(format!("rod {n}: its ends must differ and its radius be above 0").into()); }
+        Ok(Part::rod(n, m, Frame::at(a, sub(b, a)), r, 0.0, l, sides.clamp(3, 192) as usize))
+    });
+    e.register_fn("lathe", |n: &str, m: Material, o: Array, axis: Array, outline: Array, sides: i64| -> Result<Part, Box<EvalAltResult>> {
+        let o2: Vec<(f64, f64)> = pts2(&outline)?.into_iter().map(|p| (p[0], p[1])).collect();
+        if o2.len() < 3 || o2.iter().any(|p| p.0 < 0.0) { return Err(format!("lathe {n}: an outline of 3 or more [radius, height], radius 0 or more").into()); }
+        let big = o2.iter().map(|p| p.0).fold(0.0, f64::max);
+        let o2: Vec<(f64, f64)> = o2.into_iter().map(|p| (p.0.max((0.03 * big).max(0.2)), p.1)).collect();
+        Ok(Part::ring(n, m, Frame::at(v3(&o)?, v3(&axis)?), &o2, sides.clamp(3, 192) as usize))
+    });
+    e.register_fn("tube", |n: &str, m: Material, p: Array, r: Dynamic, sides: i64| -> Result<Part, Box<EvalAltResult>> {
+        let (p, r) = (pts3(&p)?, f(&r)?);
+        if p.len() < 2 || r <= 0.0 { return Err(format!("tube {n}: two or more points and a radius above 0").into()); }
+        if p.windows(2).any(|w| len(sub(w[1], w[0])) < 1e-6) { return Err(format!("tube {n}: two points in a row are the same").into()); }
+        Ok(Part::sweep(n, m, &frames(&p), sides.clamp(3, 192) as usize, None, |_, _| r))
+    });
+    e.register_fn("loop_tube", |n: &str, m: Material, p: Array, r: Dynamic, sides: i64| -> Result<Part, Box<EvalAltResult>> {
+        let (p, r) = (pts3(&p)?, f(&r)?);
+        if p.len() < 3 || r <= 0.0 { return Err(format!("loop_tube {n}: three or more points round a loop and a radius above 0").into()); }
+        if (0..p.len()).any(|i| len(sub(p[(i + 1) % p.len()], p[i])) < 1e-6) { return Err(format!("loop_tube {n}: two points in a row are the same (the first is not repeated at the end)").into()); }
+        Ok(Part::loop_tube(n, m, &p, sides.clamp(3, 192) as usize, r))
+    });
     e.register_fn("ball", |n: &str, m: Material, c: Array, r: Dynamic| -> Result<Part, Box<EvalAltResult>> {
         let r = f(&r)?;
         if r <= 0.0 { return Err(format!("ball {n}: radius must be above 0").into()); }
