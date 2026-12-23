@@ -48,7 +48,7 @@ fn make(s) {
     m.add(lathe("cover", ox, [xc - bv / 2.0, 0.0, za], B, [[0.0, 0.0], [0.78 * R0, 0.0], [0.78 * R0, 14.0], [0.5 * R0, 20.0], [rs + 16.0, 0.3 * sn], [rs + 10.0, sn - 20.0], [0.0, sn - 20.0]], 28));
     m.add(n::ring("cover_nut", bs, [xc - bv / 2.0 - 14.0, 0.0, za], B, 0.68 * R0, 10, 0.1 * R0 + 8.0, 0.05 * R0 + 5.0));
     m.add(n::flange("suction_flange", ox, [x0, 0.0, za], B, rs, if dns < 90.0 { 4 } else { 8 })); m.port("in", [x0, 0.0, za], B, #{ kind: "flange", size: dns });
-    m.add(lathe("stuffing_box", ox, [xc + bv / 2.0, 0.0, za], X, [[0.0, 0.0], [0.6 * R0, 0.0], [0.6 * R0, 12.0], [0.3 * R0, 22.0], [0.24 * R0, 0.32 * pz], [0.0, 0.32 * pz]], 20));
+    m.add(lathe("stuffing_box", ox, [xc + bv / 2.0 - 3.0, 0.0, za], X, [[0.0, 0.0], [0.6 * R0, 0.0], [0.6 * R0, 15.0], [0.3 * R0, 25.0], [0.24 * R0, 0.32 * pz + 3.0], [0.0, 0.32 * pz + 3.0]], 20));
     m.add(lathe("gland", tr, [xc + bv / 2.0 + 0.32 * pz - 2.0, 0.0, za], X, [[0.0, 0.0], [0.3 * R0, 0.0], [0.3 * R0, 10.0], [0.17 * R0, 14.0], [0.17 * R0, 26.0], [0.0, 26.0]], 16));
     for g in [-1.0, 1.0] { m.add(n::stud(`gland_stud${g}`, bs, [xc + bv / 2.0 + 0.32 * pz + 8.0, g * 0.235 * R0, za], X, 0.07 * R0 + 8.0, 6.0)); }
     // feet of the casing: two cast webs down to the baseplate
@@ -65,7 +65,7 @@ fn make(s) {
     m.add(n::gauge("gauge", vadd(gp, [0.0, -30.0, 46.0 + 0.11 * R + 10.0]), F, 0.11 * R + 12.0));
     m.add(c::bar("nameplate", tr, [bx - 0.12 * bl, -bw / 2.0 - 1.0, ph + bh / 2.0 + 6.0], X, F, 0.62 * R, 30.0, 4.0));
     // ---- shaft, pedestal bearing, coupling, motor
-    m.add(rod("shaft", bs, [xc + bv / 2.0, 0.0, za], [xk, 0.0, za], 0.105 * R, 14));
+    m.add(rod("pump_shaft", bs, [xc, 0.0, za], [xk, 0.0, za], 0.105 * R, 14));
     m.place("pedestal", gen("pedestal_bearing", #{ axis: a, shell: 0.27 * R, length: 0.5 * pz }).moved([xp, 0.0, ph + bh]));
     m.place("coupling", gen("shaft_coupling", #{ radius: 0.42 * dr, bolts: 6 }).moved([xk, 0.0, za]));
     m.place("motor", gen("dynamo", #{ radius: dr, length: dl, axis: a, shaft: cz / 2.0 + 10.0, paint: n::opt(s, "paint", "oxblood") }).moved([xm, 0.0, za]));
