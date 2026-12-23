@@ -1,5 +1,6 @@
 // PROTOTYPE filler: an upright pressure tank on legs with a gauge panel (a Rust generator) on its front.
 import "_proto" as pr;
+import "_conn" as c;
 fn help() {
     #{ makes: "PROTOTYPE: an upright tank that fits a box",
        fits: #{ kind: "machine", min: [700, 600, 1200], max: [1300, 1300, 2400], clear: 700, styles: ["industrial"], ports: ["top", "drain"] },
@@ -22,9 +23,9 @@ fn make(s) {
     m.add(lathe("shell", paint, [0.0, 0.0, leg], [0.0, 0.0, 1.0], o));
     for k in 0..4 { let c = turn_point([0.72 * r, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 45.0 + 90.0 * k); m.add(rod(`leg${k}`, steel, [c[0], c[1], 0.0], [c[0], c[1], leg + 0.7 * dome], 0.05 * r + 8.0)); }
     m.add(rod("top_pipe", steel, [0.0, 0.0, top - 0.5 * dome], [0.0, 0.0, a.h - 4.0], 0.12 * r));
-    m.port("top", [0.0, 0.0, a.h - 4.0], [0.0, 0.0, 1.0], 0.12 * r);
+    m.port("top", [0.0, 0.0, a.h - 4.0], [0.0, 0.0, 1.0], #{ kind: "flange", size: c::dn_within(0.12 * r) });
     m.add(rod("drain_pipe", steel, [0.0, 0.0, leg + 0.3 * dome], [0.0, 0.0, 0.3 * leg], 0.08 * r));
-    m.port("drain", [0.0, 0.0, 0.3 * leg], [0.0, 0.0, -1.0], 0.08 * r);
+    m.port("drain", [0.0, 0.0, 0.3 * leg], [0.0, 0.0, -1.0], #{ kind: "flange", size: 25.0 });
     // gauges on a bracket at the front, at eye height when the tank is tall enough
     let gw = 0.7 * r; let gz = pr::lo(1500.0, leg + 0.6 * body);
     let n = 1 + (dice(a.seed, 4) * 2.0).to_int();

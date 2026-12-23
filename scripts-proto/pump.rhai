@@ -1,8 +1,9 @@
 // PROTOTYPE filler, not a finished generator: a motor and pump on a base, with a handwheel (another generator) and two pipe ports.
 import "_proto" as pr;
+import "_conn" as c;
 fn help() {
     #{ makes: "PROTOTYPE: a pump set that fits a box",
-       fits: #{ kind: "machine", min: [800, 500, 700], max: [1600, 900, 1400], clear: 800, styles: ["industrial"], ports: ["in", "out"] },
+       fits: #{ kind: "machine", min: [800, 500, 700], max: [1600, 900, 1400], clear: 800, styles: ["industrial"], ports: ["in", "out", "power"] },
        fields: #{ box: "[width, depth, height]", style: "industrial", seed: "another number, another pump" },
        example: #{ box: [1200, 700, 1200], seed: 3 } }
 }
@@ -37,11 +38,12 @@ fn make(s) {
     let pr_ = 0.3 * r; let top = a.h - 10.0;
     m.add(rod("outlet", paint, [xv, 0.0, zc], [xv, 0.0, top - 20.0], pr_));
     m.add(lathe("outlet_flange", steel, [xv, 0.0, top - 24.0], [0.0, 0.0, 1.0], [[0.0, 0.0], [1.7 * pr_, 0.0], [1.7 * pr_, 24.0], [0.0, 24.0]]));
-    m.port("out", [xv, 0.0, top], [0.0, 0.0, 1.0], pr_);
+    m.port("out", [xv, 0.0, top], [0.0, 0.0, 1.0], #{ kind: "flange", size: c::dn_within(pr_) });
     let xe = flip * (a.w / 2.0 - 6.0);
     m.add(rod("inlet", paint, [xv, 0.0, zc], [xe - flip * 20.0, 0.0, zc], 1.2 * pr_));
     m.add(lathe("inlet_flange", steel, [xe - flip * 24.0, 0.0, zc], ax, [[0.0, 0.0], [2.0 * pr_, 0.0], [2.0 * pr_, 24.0], [0.0, 24.0]]));
-    m.port("in", [xe, 0.0, zc], ax, 1.2 * pr_);
+    m.port("in", [xe, 0.0, zc], ax, #{ kind: "flange", size: c::dn_within(1.2 * pr_) });
+    m.port("power", [x0 + flip * 0.5 * ml, 0.0, zc + r], [0.0, 0.0, 1.0], #{ kind: "cable", size: 14.0 });
     // a valve handwheel on the front of the volute: another generator, called by name
     let wr = pr::lo(0.55 * r, a.d / 2.0 - vr + 0.5 * r);
     let yw = -pr::lo(a.d / 2.0 - 20.0, vr + 0.5 * r);

@@ -84,7 +84,15 @@ fn flange_half(n, m, o, d, f, blind) {
 // What it takes from the pipe on each side: flange_len(f).
 fn flange_len(f) { f.g / 2.0 + f.C + f.hub }
 fn flange_joint(tag, o, d, f, steel, bolt, rubber, cover) {
-    let ps = [flange_half(`${tag}_fl_a`, steel, o, vmul(d, -1.0), f, false), flange_half(`${tag}_fl_b`, steel, o, d, f, cover)];
+    let ps = flange_mate(tag, o, d, f, steel, bolt, rubber, cover);
+    ps.push(flange_own(`${tag}_fl_a`, steel, o, d, f));
+    ps
+}
+// The half that belongs to the thing with the port: it draws it itself, in its own paint. o: the mating plane, d: the way out.
+fn flange_own(n, paint, o, d, f) { flange_half(n, paint, o, vmul(d, -1.0), f, false) }
+// What a connection adds to a port whose owner has drawn its own half: the other flange, the gasket and the bolts through both.
+fn flange_mate(tag, o, d, f, steel, bolt, rubber, cover) {
+    let ps = [flange_half(`${tag}_fl_b`, steel, o, d, f, cover)];
     ps.push(lathe(`${tag}_gasket`, rubber, o, d, [[0.0, -f.g / 2.0 - 0.3], [(f.K - f.M) / 2.0, -f.g / 2.0 - 0.3], [(f.K - f.M) / 2.0, f.g / 2.0 + 0.3], [0.0, f.g / 2.0 + 0.3]]));
     let uv = perp(d); let n = f.n.to_int(); let back = f.g / 2.0 + f.C;
     let hh = 0.64 * f.M; let nh = 0.84 * f.M;
@@ -213,3 +221,5 @@ fn supports(tag, pts, r, span, boxes, steel, bolt) {
     }
     ps
 }
+// The biggest pipe size whose pipe is no thicker than radius r (DN25 at least).
+fn dn_within(r) { let b = 25.0; for d in dns() { if flange(d).od / 2.0 <= r { b = d; } } b }

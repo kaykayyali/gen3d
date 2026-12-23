@@ -17,7 +17,7 @@ fn make(s) {
     m.add(slab("plinth", dark, 0.94 * a.w, 0.9 * bd, 100.0, 6.0, 0.0).moved([0.0, by, 0.0]));
     m.add(slab("body", paint, a.w - 4.0, bd, a.h - 100.0 - 30.0, 14.0, 6.0).moved([0.0, by, 98.0]));
     m.add(rod("gland", fitting(), [0.25 * a.w, by, a.h - 34.0], [0.25 * a.w, by, a.h - 2.0], 28.0));
-    m.port("cable", [0.25 * a.w, by, a.h - 2.0], [0.0, 0.0, 1.0], 28.0);
+    m.port("cable", [0.25 * a.w, by, a.h - 2.0], [0.0, 0.0, 1.0], #{ kind: "cable", size: 28.0 });
     let fy = by - bd / 2.0 + 1.0;                     // the front face
     let fw = 0.8 * a.w; let hh = a.h - 130.0;
     let z0 = 100.0;
