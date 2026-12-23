@@ -1,7 +1,7 @@
 """Bake a gen3d model: the shared texture-bake skill (Blender UVs, TextureCraft bake and wear), then the textures go
 back on the model the engine made (its parts, names, ports and places are kept).
 
-  python bake.py scene.json model.glb out.glb [--size N] [--exact-uv] [--full-check] [--keep work_dir]
+  python bake.py scene.json model.glb out.glb [--size N] [--exact-uv] [--full-check] [--keep work_dir] [--worn 0..1]
 
 UVs are packed the fast way, with a warning; --exact-uv packs them the original way, for a picture-perfect model.
 
@@ -12,7 +12,10 @@ overlapping UVs): run it when a generator is new or has changed, not for every m
 
 The finish of each material comes from the scene ("finish" on a material), else from the recipe gen3d wrote into the model:
 what it is made of (crates/shape/src/materials.yaml) and the condition it is in (conditions.yaml). The skill is found at TEXTURE_BAKE, else in the installed
-skills (~/.claude/skills/texture-bake), else in the agent-base checkout. Python 3 stdlib only.
+skills (~/.claude/skills/texture-bake), else in the agent-base checkout. Needs numpy, scipy and
+Pillow, as the skill's scrape.py does.
+
+Wear is painted from the shape of the part, with one setting, --worn: wear.py, described in WEAR.md.
 """
 import argparse, array, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -28,8 +31,12 @@ def skill_dir():
 SKILL = skill_dir()
 sys.path.insert(0, str(SKILL))
 import glb, tc  # noqa: E402
+import scrape, wear  # noqa: E402  (numpy and scipy, as the skill's own scrape.py)
 
-def finishes(mats, scene_mats):
+KEPT = ("scratches", "oil", "dust", "stains", "watermarks")   # marks of the material, not of the shape
+
+
+def finishes(mats, scene_mats, worn):
     """A finish per glTF material: the scene's own (M_<name>), else the recipe the model carries (materials.yaml, with the
     room's condition worked in); the skill fills the rest."""
     out = {}
@@ -38,17 +45,42 @@ def finishes(mats, scene_mats):
         s = scene_mats.get(n[2:]) if n.startswith("M_") else None
         if s and "finish" in s: out[n] = dict(s["finish"])
         elif (m.get("extras") or {}).get("finish"):
-            # tc.py works out where paint is knocked off and needs a number for it; the other marks are laid by grained()
             f = dict(m["extras"]["finish"]); w = f.get("wear", {})
-            f["marks"] = {k: v for k, v in w.items() if k not in ("edges", "chips")}
-            f["wear"] = {k: w[k]["amount"] for k in ("edges", "chips") if k in w}
+            # wear.py lays chips, rust, dirt and grime by the shape; of the recipe's own marks the rest stays
+            f["marks"] = {k: v for k, v in w.items() if k in KEPT and not (k == "scratches" and f.get("under"))}
             out[n] = f
         # The numbers come from the engine's own file. The UV step goes through Blender, which leaves out a value that is glTF's
         # default (metallicFactor 1.0), and the skill takes a missing one for 0: every bare metal was baked as paint.
         pbr = m.get("pbrMetallicRoughness", {})
-        f = out.setdefault(n, {"wear": {"dirt": 0.35, "grime": 0.2} if pbr.get("metallicFactor", 1.0) > 0.5 else {"edges": 0.4, "dirt": 0.4}})
+        f = out.setdefault(n, {"under": "steel"})
         for k, v in (("color", pbr.get("baseColorFactor", [1.0] * 4)[:3]), ("roughness", pbr.get("roughnessFactor", 1.0)), ("metallic", pbr.get("metallicFactor", 1.0))): f.setdefault(k, v)
+        f["wear"] = {k: 1.0 for k in LAYERS[stuff(f)]} if worn > 0 else {}
     return out
+
+
+# what the engine's conditions (conditions.yaml) stand for here
+WORN = {"new": 0.0, "kept": 0.2, "dusty": 0.3, "greasy": 0.4, "worn": 0.5, "wet": 0.6, "filthy": 0.8, "rusted_out": 1.0}
+
+
+def how_worn(asked, scene):
+    c = scene.get("condition"); c = c.get("like") if isinstance(c, dict) else c
+    return max(0.0, min(1.0, float(next(v for v in (asked, scene.get("worn"), WORN.get(c), 0.5) if v is not None))))
+
+
+def stuff(f):
+    """What wear can do to a material: paint chips, metal rubs bright and rusts or tarnishes, anything else only gets dirty."""
+    if f["metallic"] > 0.5: return "steel" if f.get("made_of", "steel") in ("steel", "cast_iron", "iron") else "metal"
+    return "paint" if f.get("under") else "other"
+
+
+# kind of wear -> colour, roughness, metalness, opacity, step in the surface; bottom layer first
+BARE, RUST, DIRT = ("#3a342f", 0.6, 0.55, 1.0, -0.004), ("#80491f", 0.88, 0.0, 0.95, -0.004), ("#241c13", 0.9, 0.0, 0.8, 0.0)
+FILM = (*DIRT[:3], 0.45, 0.0)      # on bare metal dirt is a film: the metal still shows through (test_metal.py)
+STAIN = ("stained", 0.75, 0.0, 0.75, 0.0)      # the paint itself, browned: tan on cream, dark on red
+LAYERS = {"paint": {"stain": STAIN, "rim": ("#a58a62", 0.8, 0.0, 0.8, -0.002), "rust": RUST, "bare": BARE, "dirt": ("#3a2614", 0.9, 0.0, 0.75, 0.0)},
+          "steel": {"polish": ("#a4a6a8", 0.3, 1.0, 0.6, 0.0), "rust": RUST, "dirt": FILM},
+          "metal": {"polish": (None, 0.25, 1.0, 0.7, 0.0), "dirt": FILM},
+          "other": {"dirt": DIRT}}
 
 
 def grained(reach):
@@ -72,7 +104,13 @@ def grained(reach):
                     ("_mask", [("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.35, **pattern(p)}),
                                *([("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": 0.6, "contrast": p["patchy"]})] if p.get("patchy") else [])]),
                     ("layer.blend", {"channel": "all", "opacity": p.get("amount", 0.3)})]
-        out += plain(f, base_dir, work, scraped)[len(plain(bare, base_dir, work)):]   # paint gone from the edges
+        for kind, (color, rough, metal, opacity, step) in LAYERS[stuff(f)].items():      # wear.py's pictures
+            if kind not in (scraped or {}): continue
+            if color == "stained": color = [round(0.55 * x * k + 0.45 * r, 4) for x, k, r in zip(f["color"], (0.75, 0.55, 0.32), (0.36, 0.13, 0.035))]
+            color = color or [min(1.0, 1.25 * x) for x in f["color"]]
+            out += [("layer.add.fill", {"name": kind, "color": color, "roughness": rough, "metallic": metal}),
+                    *([("layer.fill.set", {"channel": "height", "value": step})] if step else []),
+                    ("_mask", [("effect.add.fill", {"target": "mask", "image": scraped[kind]})]), ("layer.blend", {"channel": "all", "opacity": opacity})]
         ao = {"generator": "ambientOcclusion", "sectionInvert": True}
         def cut(at): return ("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": at, "contrast": 0.7})
         for kind, w in (f.get("marks") or {}).items():
@@ -234,6 +272,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("scene"); ap.add_argument("glb"); ap.add_argument("out")
     ap.add_argument("--size", type=int, default=0, help="texels a side; by default as many as give every material DENSITY, 1024 to 4096"); ap.add_argument("--keep")
+    ap.add_argument("--worn", type=float, help="how worn: 0 new, 0.5 years of use, 1 neglected; else the scene's \"worn\", else what its \"condition\" stands for, else 0.5")
     ap.add_argument("--exact-uv", action="store_true", help="the original, slower UV packing, for a picture-perfect model")
     ap.add_argument("--full-check", action="store_true", help="also prove the mesh, slowly: for a new or changed generator")
     A = ap.parse_args()
@@ -270,8 +309,13 @@ def main():
                           "mesh_gate": ("pass" if A.full_check else "not run") if proven else {k: (mesh.get(k) if not isinstance(mesh.get(k), list) else mesh[k][:8]) for k in keys if mesh.get(k)},
                           "uv_glb": str(uv)}, indent=1))
         sys.exit(1)
-    tc.layer_steps = grained(half_diagonal(uv))
-    rep = tc.bake(uv, finishes(ji["materials"], scene.get("materials", {})), work / "tc", A.size,
+    worn = how_worn(A.worn, scene)
+    tc.layer_steps, seen, pictures = grained(half_diagonal(uv)), {}, {}
+    def shaped(path, out_dir, size, amounts, seed=7):      # the skill asks kind by kind; the shape is read once
+        if not pictures: pictures.update(wear.masks(path, out_dir, size, worn, report=seen))
+        return {m: pictures[Path(out_dir).name][m] for m in amounts}
+    tc.UNDER, scrape.masks = set(wear.KINDS), shaped
+    rep = tc.bake(uv, finishes(ji["materials"], scene.get("materials", {}), worn), work / "tc", A.size,
                   base_dir=Path(A.scene).parent if A.scene != "-" else Path("."))
     t1 = time.time()
     missing = retarget(A.glb, rep["textured_glb"], A.out, A.size)
@@ -279,7 +323,7 @@ def main():
     ok = rep["ok"] and missing == 0
     print(json.dumps({"ok": ok, "out": A.out, "texture_sets": rep["texture_sets"], "triangles_without_uv": missing,
                       "uv_gate": "pass", "mesh_gate": "pass" if A.full_check else "not run: --full-check", "size": A.size, "texels_per_mm": have, "too_coarse": {m: d for m, d in have.items() if d < DENSITY},
-                      "uv_packing": packed.get("packing"), **({"warning": warning} if warning else {}), "stalls": rep["stalls"],
+                      "uv_packing": packed.get("packing"), **({"warning": warning} if warning else {}), "stalls": rep["stalls"], "worn": {"setting": worn, **seen, "share": rep["worn"]},
                       "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},
                       "project": rep["project"]}, indent=1))
     if not A.keep: shutil.rmtree(work, ignore_errors=True)
