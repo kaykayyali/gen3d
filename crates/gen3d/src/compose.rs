@@ -133,12 +133,12 @@ impl Slot {
         let (a, b) = (x.p([-self.size[0] / 2.0, y0, 0.0]), x.p([self.size[0] / 2.0, y1, 0.0]));
         [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
     }
-    fn foot(&self) -> Rect { self.rect_of(-self.size[1] / 2.0, self.size[1] / 2.0) }
+    pub fn foot(&self) -> Rect { self.rect_of(-self.size[1] / 2.0, self.size[1] / 2.0) }
     fn space(&self) -> Rect { self.rect_of(-self.size[1] / 2.0 - self.clear, -self.size[1] / 2.0) }
     /// where someone stands to use it
     fn stand(&self) -> V3 { add(self.at, mul(self.front(), self.size[1] / 2.0 + 450.0)) }
 }
-const WALLS: [(&str, f64); 4] = [("n", 0.0), ("e", -90.0), ("s", 180.0), ("w", 90.0)];
+pub const WALLS: [(&str, f64); 4] = [("n", 0.0), ("e", -90.0), ("s", 180.0), ("w", 90.0)];
 const AISLE: f64 = 900.0;
 
 fn topics() -> Result<serde_json::Map<String, Value>, Vec<String>> {
@@ -253,14 +253,12 @@ fn walk(b: &Block) -> (impl Fn(V3) -> bool, f64) {
 
 // ---------------------------------------------------------------- fill
 
-fn cuboid(name: &str, m: Material, lo: V3, hi: V3) -> Part {
+pub fn cuboid(name: &str, m: Material, lo: V3, hi: V3) -> Part {
     let mut p = Part::loft(name, m, &[(cut_rect(hi[0] - lo[0], hi[1] - lo[1], 2.0), 0.0), (cut_rect(hi[0] - lo[0], hi[1] - lo[1], 2.0), hi[2] - lo[2])]);
     let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, lo[2]];
     for v in &mut p.v { *v = add(*v, c); }
     p
 }
-const FLOOR: Material = Material::new("M_Room_Floor", [0.23, 0.24, 0.25], 0.0, 0.85);
-const WALL: Material = Material::new("M_Room_Wall", [0.62, 0.62, 0.58], 0.0, 0.9);
 const GRAY: Material = Material::new("M_Blockout", [0.5, 0.5, 0.52], 0.0, 0.8);
 const SPACE: Material = Material::new("M_Blockout_Clear", [0.75, 0.62, 0.2], 0.0, 0.9);
 fn tint(kind: &str) -> Material {
@@ -276,27 +274,9 @@ pub struct How { pub gray: bool, pub only: Option<String>, pub walls: Option<f64
 
 pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
     if let Some(o) = &how.only { if !b.boxes.iter().any(|s| &s.id == o) { return Err(vec![format!("there is no box {o}; there are {}", b.boxes.iter().map(|s| s.id.clone()).collect::<Vec<_>>().join(", "))]); } }
-    let [w, d, h] = b.room;
-    let t = b.wall;
     let (mut parts, mut sites, mut ports, mut rows) = (vec![], vec![], vec![], vec![]);
     if how.only.is_none() {
-        parts.push(cuboid("room.floor", FLOOR, [-w / 2.0 - t, -d / 2.0 - t, -100.0], [w / 2.0 + t, d / 2.0 + t, 0.0]));
-        let top = how.walls.unwrap_or(h).min(h);
-        for (i, (wn, turn)) in WALLS.iter().enumerate() {
-            // in the wall's own frame: along u, from the inside face (half) outwards by t
-            let (l, half) = if i % 2 == 0 { (w + 2.0 * t, d / 2.0) } else { (d, w / 2.0) };
-            let x = Xf::turn([0.0, 0.0, *turn]);
-            let mut gaps: Vec<(f64, f64, f64)> = b.boxes.iter().filter(|s| s.kind == "door" && s.wall.as_deref() == Some(*wn)).map(|s| { let u = dot(s.at, x.dir([1.0, 0.0, 0.0])); (u - s.size[0] / 2.0, u + s.size[0] / 2.0, s.size[2]) }).collect();
-            gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut u = -l / 2.0;
-            let mut piece = |k: usize, u0: f64, u1: f64, z0: f64, z1: f64| { if u1 - u0 > 1.0 && z1 - z0 > 1.0 {
-                let mut p = cuboid(&format!("room.wall_{wn}{k}"), WALL, [u0, half, z0], [u1, half + t, z1]);
-                for v in &mut p.v { *v = x.p(*v); }
-                parts.push(p);
-            } };
-            for (k, g) in gaps.iter().enumerate() { piece(2 * k, u, g.0, 0.0, top); piece(2 * k + 1, g.0, g.1, g.2, top); u = g.1; }
-            piece(99, u, l / 2.0, 0.0, top);
-        }
+        parts.extend(crate::shell::make(b, how.walls));
     }
     for s in b.boxes.iter().filter(|s| how.only.as_ref().is_none_or(|o| o == &s.id)) {
         let t0 = Instant::now();

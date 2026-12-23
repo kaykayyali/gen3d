@@ -9,6 +9,7 @@ mod scene;
 mod slots;
 mod cuts;
 mod compose;
+mod shell;
 mod measure;
 use serde_json::{json, Value};
 use shape::quality;
