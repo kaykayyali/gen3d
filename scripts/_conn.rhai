@@ -104,7 +104,7 @@ fn flange_mate(tag, o, d, f, steel, bolt, rubber, cover) {
         let c = vadd(o, vadd(vmul(uv[0], f.K / 2.0 * a.cos()), vmul(uv[1], f.K / 2.0 * a.sin())));
         ps.push(hexnut(`${tag}_head${k}`, bolt, c, d, f.af, -back - hh, -back + 0.5));
         ps.push(hexnut(`${tag}_nut${k}`, bolt, c, d, f.af, back - 0.5, back + nh));
-        if f.M >= 20.0 { ps.push(rod(`${tag}_thread${k}`, bolt, at(c, d, back + nh - 1.0), at(c, d, back + nh + 0.35 * f.M), 0.46 * f.M, 8)); }   // a small bolt's thread end is not seen in a room
+        if f.M >= 20.0 { ps.push(rod(`${tag}_thread${k}`, bolt, at(c, d, back + nh - 1.0), at(c, d, back + nh + 0.35 * f.M), 0.46 * f.M, 10)); }   // a small bolt's thread end is not seen in a room
     }
     ps
 }
@@ -253,7 +253,7 @@ fn gate_valve(tag, o, d, w, f, steel, bolt, rubber, red) {
     ps.push(rod(`${tag}_stem`, bolt, at(o, w, 1.45 * od), at(o, w, 2.3 * od + 14.0), 0.09 * od, 10));
     let wc = at(o, w, 2.3 * od); let uv = perp(w); let ring = [];
     for q in 0..20 { let t = 2.0 * PI() * q.to_float() / 20.0; ring.push(vadd(wc, vadd(vmul(uv[0], wheel / 2.0 * t.cos()), vmul(uv[1], wheel / 2.0 * t.sin())))); }
-    ps.push(loop_tube(`${tag}_wheel`, red, ring, 9.0, 8));
+    ps.push(loop_tube(`${tag}_wheel`, red, ring, 9.0, 10));
     ps.push(lathe(`${tag}_wheel_hub`, red, at(wc, w, -12.0), w, [[0.0, 0.0], [0.2 * od, 0.0], [0.2 * od, 24.0], [0.0, 24.0]], 12));
     for q in 0..4 { let t = PI() / 2.0 * q.to_float() + PI() / 4.0; ps.push(rod(`${tag}_spoke${q}`, red, wc, vadd(wc, vadd(vmul(uv[0], (wheel / 2.0 - 2.0) * t.cos()), vmul(uv[1], (wheel / 2.0 - 2.0) * t.sin()))), 6.0, 6)); }
     ps.push(weld(`${tag}_weld_a`, steel, at(o, d, -ff / 2.0 - flange_len(f)), d, od / 2.0));
@@ -291,7 +291,7 @@ fn wall_arm(tag, o, n, a, len, pipes, steel, bolt) {
         u.push(vadd(c, vadd(vmul(n, -ub), [0.0, 0.0, -r - 55.0])));
         for q in 0..9 { let t = PI() * q.to_float() / 8.0; u.push(vadd(c, vadd(vmul(n, -ub * t.cos()), [0.0, 0.0, ub * t.sin()]))); }
         u.push(vadd(c, vadd(vmul(n, ub), [0.0, 0.0, -r - 55.0])));
-        ps.push(tube(`${tag}_ubolt${k}`, bolt, u, 5.0, 8));
+        ps.push(tube(`${tag}_ubolt${k}`, bolt, u, 5.0, 10));
         for sd in [-1.0, 1.0] { ps.push(hexnut(`${tag}_unut${k}${sd}`, bolt, vadd(at(o, n, p[0] + sd * ub), [0.0, 0.0, -41.0]), [0.0, 0.0, -1.0], 16.0, -0.5, 8.0)); }
         k += 1;
     }
@@ -302,7 +302,7 @@ fn rod_hanger(tag, c, d, r, top, steel, bolt) {
     let up = [0.0, 0.0, 1.0];
     [lathe(`${tag}_band`, steel, at(c, d, -16.0), d, [[r + 0.5, 0.0], [r + 5.0, 0.0], [r + 5.0, 32.0], [r + 0.5, 32.0]], ns(r)),
      hexnut(`${tag}_yoke`, steel, vadd(c, [0.0, 0.0, r + 3.0]), up, 26.0, 0.0, 30.0),
-     rod(`${tag}_rod`, bolt, vadd(c, [0.0, 0.0, r + 28.0]), [c[0], c[1], top - 5.0], 6.0, 8),
+     rod(`${tag}_rod`, bolt, vadd(c, [0.0, 0.0, r + 28.0]), [c[0], c[1], top - 5.0], 6.0, 10),
      bar(`${tag}_plate`, steel, [c[0], c[1], top - 4.0], d, up, 90.0, 90.0, 8.0),
      hexnut(`${tag}_nut`, bolt, [c[0], c[1], top - 8.0], [0.0, 0.0, -1.0], 19.0, -0.5, 10.0)]
 }

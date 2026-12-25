@@ -74,3 +74,58 @@ swept! {
         for f in ["front", "back", "left", "right"] { let shape = d.of(&["recess", "hole", "vent", "groove"]); items.push(json!({"name": format!("c_{f}"), "gen": "cut", "spec": {"shape": shape}, "to": format!("b.{f}:2,2"), "fill": 0.3 + 0.5 * d.next()})); }
         json!({"items": items}) };
 }
+
+// The old-works family (NAGER): parts of machines, the machines made of them, service runs, and a room put together from a plan.
+swept! {
+    poured_floor "poured_floor" |d| { let (l, w) = (d.f(2400.0, 14000.0), d.f(2400.0, 12000.0)); let t = d.f(150.0, 300.0); let a = d.f(-0.4, 0.1) * l;
+        let bridges = if d.n(0, 1) == 1 { json!([[d.of(&["front", "back"]), a.round(), (a + d.f(700.0, 1600.0)).round()]]) } else { json!([]) };
+        json!({"size": [l, w], "bay": d.f(2000.0, 3000.0), "skirt": d.of(&[0.0, 200.0, 400.0]), "thick": t, "joint": d.f(6.0, 25.0), "bevel": d.of(&[0.0, 4.0, 8.0]), "gutter": if d.n(0, 3) == 0 { json!(false) } else { json!({"from": d.f(80.0, 300.0), "width": d.f(150.0, 300.0), "depth": d.f(80.0, t - 40.0), "ledge": d.f(15.0, 35.0), "rebate": d.f(20.0, 40.0)}) }, "bridges": bridges}) };
+    foundation_block "foundation_block" |d| { let pit = json!([0, 0, d.f(100.0, 300.0), d.f(100.0, 350.0), d.f(50.0, 140.0)]); json!({"size": [d.f(600.0, 3000.0), d.f(400.0, 1400.0), d.f(150.0, 600.0)], "pits": if d.n(0, 1) == 1 { json!([pit]) } else { json!([]) }}) };
+    spring_mount "spring_mount" |d| json!({"height": d.f(70.0, 200.0), "radius": d.f(25.0, 60.0), "turns": d.n(3, 6), "carries": d.f(40.0, 140.0)});
+    bed_frame "bed_frame" |d| json!({"length": d.f(1200.0, 3200.0), "gauge": d.f(400.0, 800.0), "plates": [[0, d.f(200.0, 900.0)]], "mounts": if d.n(1, 2) == 1 { json!([-500]) } else { json!([-500, 500]) }});
+    crankcase "crankcase" |d| json!({"length": d.f(500.0, 1400.0), "depth": d.f(400.0, 600.0), "height": d.f(380.0, 520.0), "cylinders": if d.n(0, 1) == 0 { json!([0]) } else { json!([-215, 215]) }});
+    engine_cylinder "engine_cylinder" |d| json!({"radius": d.f(110.0, 190.0), "height": d.f(320.0, 560.0), "head": d.f(90.0, 140.0)});
+    camshaft_housing "camshaft_housing" |d| json!({"length": d.f(400.0, 1300.0), "depth": d.f(90.0, 140.0), "height": d.f(100.0, 160.0)});
+    flyball_governor "flyball_governor" |d| json!({"height": d.f(180.0, 360.0), "reach": d.f(55.0, 100.0), "ball": d.f(20.0, 38.0)});
+    lubricator "lubricator" |d| json!({"feeds": d.n(1, 6)});
+    silencer "silencer" |d| json!({"radius": d.f(110.0, 180.0), "length": d.f(380.0, 900.0), "inlet": d.f(40.0, 60.0), "outlet": d.f(60.0, 100.0)});
+    day_tank "day_tank" |d| json!({"radius": d.f(80.0, 160.0), "length": d.f(300.0, 600.0), "height": d.f(700.0, 1500.0), "paint": d.of(&["bone", "oxblood", "steel"])});
+    flywheel "flywheel" |d| json!({"radius": d.f(350.0, 900.0), "width": d.f(110.0, 220.0), "arms": d.of(&[4, 6, 8]), "hub": d.f(90.0, 130.0)});
+    pedestal_bearing "pedestal_bearing" |d| json!({"axis": d.f(200.0, 420.0), "shell": d.f(70.0, 100.0), "length": d.f(120.0, 200.0)});
+    shaft_coupling "shaft_coupling" |d| json!({"radius": d.f(90.0, 200.0), "bolts": d.of(&[4, 6, 8])});
+    // a dynamo is at least 1.2 times as long as its radius: shorter it is a disc, which no maker built (the generator still makes one, with shorter end bells)
+    dynamo "dynamo" |d| { let r = d.f(100.0, 320.0); json!({"radius": r, "length": d.f((1.2 * r).max(240.0), 700.0), "terminal": d.of(&["back", "top"]), "gland": d.of(&["x", "-x", "up"])}) };
+    hand_winch "hand_winch" |d| json!({"width": d.f(300.0, 700.0), "drum": d.f(70.0, 120.0), "wraps": d.n(3, 12)});
+    drip_tray "drip_tray" |d| json!({"size": [d.f(250.0, 900.0), d.f(250.0, 700.0)], "rim": d.f(25.0, 70.0)});
+    valve_chest "valve_chest" |d| json!({"size": [d.f(160.0, 300.0), d.f(150.0, 260.0), d.f(250.0, 520.0)], "covers": d.n(1, 3)});
+    air_vessel "air_vessel" |d| json!({"radius": d.f(60.0, 120.0), "height": d.f(500.0, 1300.0), "gauge": d.of(&[true, false])});
+    plunger_drive "plunger_drive" |d| json!({"radius": d.f(70.0, 120.0), "height": d.f(380.0, 650.0), "frame": d.f(260.0, 420.0), "pulley": d.f(120.0, 200.0), "pulley_side": d.of(&[1, -1])});
+    fan_ring "fan_ring" |d| json!({"radius": d.f(200.0, 500.0), "depth": d.f(320.0, 600.0), "blades": d.n(4, 8), "guard": d.of(&[true, false])});
+    riveted_tank "riveted_tank" |d| { let all = [json!(["hot", 1150, d.of(&[1, -1]), d.of(&[25, 40, 50])]), json!(["cold", 700, 1, 40])]; let k = d.n(0, 2) as usize; json!({"radius": d.f(250.0, 600.0), "height": d.f(1400.0, 2600.0), "legs": d.f(200.0, 450.0), "seams": d.n(2, 4), "nozzles": all[..k]}) };
+    knife_switch "knife_switch" |d| json!({"open": d.f(0.0, 80.0), "length": d.f(100.0, 180.0)});
+    panel_meter "panel_meter" |d| json!({"radius": d.f(40.0, 100.0)});
+    cartridge_fuse "cartridge_fuse" |d| json!({"length": d.f(50.0, 110.0), "radius": d.f(9.0, 16.0)});
+    oil_engine_set "oil_engine_set" |d| json!({"box": [d.f(2400.0, 3000.0), d.f(1300.0, 1600.0), d.f(2000.0, 2400.0)], "cylinders": d.of(&[2, 2, 3]), "flywheel": d.f(560.0, 660.0)});
+    borehole_pump "borehole_pump" |d| json!({"box": [d.f(760.0, 1000.0), d.f(600.0, 800.0), d.f(1700.0, 2000.0)], "suction": [d.of(&[-200, 200]), d.f(-60.0, 0.0)], "delivery": [d.f(-40.0, 40.0), d.f(-250.0, -200.0)], "dn": d.of(&[50, 80, 100])});
+    extract_fan "extract_fan" |d| json!({"box": [d.f(760.0, 1100.0), d.f(600.0, 900.0), d.f(1450.0, 2000.0)], "plinth": d.f(250.0, 450.0)});
+    slate_switchboard "slate_switchboard" |d| json!({"box": [d.f(550.0, 1300.0), 120, d.f(850.0, 1200.0)], "meters": d.n(1, 4), "switches": d.n(2, 6), "open": [d.n(1, 4)], "top": [[0, -20]], "feed": [d.f(-200.0, 200.0), 20]});
+    gate_valve "gate_valve" |d| json!({"size": d.f(30.0, 220.0), "paint": d.of(&["oxblood", "steel", "brass"])});
+    service_run "service_run" |d| match d.n(0, 3) {
+        0 => json!({"kind": "pipe", "size": d.f(30.0, 160.0), "points": [[0, 0, 0], [0, 0, d.f(900.0, 1500.0)], [d.f(1200.0, 3000.0), 0, 1500]], "start": d.of(&["plain", "flange", "cap"]), "end": d.of(&["plain", "flange", "cap"]), "ceiling": 2600}),
+        1 => json!({"kind": "duct", "size": d.f(200.0, 500.0), "points": [[0, 0, 2400], [d.f(2000.0, 4000.0), 0, 2400]], "start": "cone", "cone": [d.f(150.0, 200.0), 250], "end": "collar"}),
+        2 => { let all = [json!([0, 0, 1000]), json!([0, 0, 2600]), json!([0, d.f(600.0, 2000.0), 2600])]; let k = d.n(2, 3) as usize; json!({"kind": "tray", "size": [d.f(100.0, 300.0), d.f(40.0, 80.0)], "points": all[..k], "cables": d.n(1, 5)}) }
+        _ => json!({"kind": "conduit", "size": d.f(16.0, 50.0), "points": [[0, 0, 0], [0, 0, 1200], [d.f(500.0, 1500.0), 0, 1200]]}) };
+    grease_can "grease_can" |d| json!({"radius": d.f(40.0, 110.0), "height": d.f(90.0, 260.0)});
+    rag "rag" |d| json!({"size": d.f(150.0, 400.0), "hang": d.of(&[true, false]), "seed": d.n(1, 9)});
+    tool_board "tool_board" |d| json!({"size": [d.f(600.0, 1200.0), d.f(450.0, 800.0)], "spanners": d.n(1, 4), "rag": d.of(&[true, false])});
+    floor_duct_cover "floor_duct_cover" |d| json!({"length": d.f(500.0, 3000.0), "width": d.f(120.0, 300.0)});
+    hydrant "hydrant" |d| json!({"pipe": d.f(50.0, 160.0)});
+    hose_box "hose_box" |d| json!({"size": [d.f(220.0, 500.0), d.f(110.0, 300.0), d.f(350.0, 900.0)]});
+    column_radiator "column_radiator" |d| json!({"length": d.f(200.0, 1400.0), "height": d.f(450.0, 1100.0), "depth": d.f(100.0, 260.0)});
+    valve_tag "valve_tag" |d| json!({"size": [d.f(40.0, 120.0), d.f(25.0, 80.0)], "pipe": d.f(20.0, 80.0), "drop": d.f(60.0, 140.0)});
+    niche_frame "niche_frame" |d| json!({"size": [d.f(400.0, 2400.0), d.f(350.0, 1200.0)], "depth": d.f(100.0, 300.0)});
+    lane_frame "lane_frame" |d| json!({"span": d.f(800.0, 2400.0), "height": d.f(2200.0, 3600.0), "width": d.f(80.0, 160.0), "depth": d.f(60.0, 120.0)});
+    works_room "works_room" |d| { let all = [json!([900, 0, 0]), json!([900, 0, d.f(800.0, 1600.0)])]; json!({"machines": [{"name": "w", "gen": "hand_winch", "spec": {}, "at": [0, 0, 0], "turn": d.f(0.0, 360.0)}], "runs": [{"name": "p", "kind": "pipe", "size": 60, "points": all}]}) };
+    // every part once, side by side: it takes no dice, so each of its runs is the same one
+    works_catalogue "works_catalogue" |_| json!({});
+}
