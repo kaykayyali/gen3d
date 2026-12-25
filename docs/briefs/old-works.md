@@ -19,8 +19,8 @@ Real ones, for the four machines:
 - Switchboard: a [slate switchboard with knife switches and meters, about 1930, Science Museum Group](https://collection.sciencemuseumgroup.org.uk/objects/co8566964/switchboard); a [Westinghouse knife switch on slate, The Henry Ford](https://www.thehenryford.org/collections/explore/artifact/156879).
 
 Not in this brief: riveted_tank, column_radiator, hydrant, hose_box, tool_board, grease_can, rag, valve_tag,
-floor_duct_cover, niche_frame, lane_frame. They were built beside it and Kay has not been asked about them
-(`docs/decisions/D-9-one-brief-per-thing-kay-looked-at.md`).
+floor_duct_cover, niche_frame, lane_frame. They were built beside it and Kay was asked about them later, by
+their own pictures: `docs/briefs/bunker-fittings.md`.
 
 ## Why build it
 
