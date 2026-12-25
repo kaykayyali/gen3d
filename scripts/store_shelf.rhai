@@ -41,7 +41,7 @@ fn make(s) {
                     x += cw + 26.0;
                 } else {                                                        // folded cloths in a pile
                     let cw = 260.0 + 80.0 * r; if x + cw > xc + iw / 2.0 - 15.0 { break; } let nn = n::lo(5.0, ((room - 20.0) / 34.0).floor()).to_int();
-                    for q in 0..nn { m.add(n::block(`cloth${k}_${j}_${q}`, if q % 2 == 0 { n::bone() } else { n::cloth() }, [x + cw / 2.0, yc - 30.0 + 8.0 * (dice(seed, 10 * k + j + q) - 0.5), zs + 34.0 * (q.to_float() + 0.5)], cw - 8.0 * dice(seed, 7 * q + j), 280.0, 32.0, 10.0)); }
+                    for q in 0..nn { m.add(n::block(`cloth${k}_${j}_${q}`, if q % 2 == 0 { n::lagging() } else { n::cloth() }, [x + cw / 2.0, yc - 30.0 + 8.0 * (dice(seed, 10 * k + j + q) - 0.5), zs + 34.0 * (q.to_float() + 0.5)], cw - 8.0 * dice(seed, 7 * q + j), 280.0, 32.0, 10.0)); }
                     x += cw + 30.0;
                 } } } }
     m.report("design", #{ bays: nb, shelves: nl });
