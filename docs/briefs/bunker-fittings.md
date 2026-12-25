@@ -116,8 +116,9 @@ A portal of steel channel across a narrow passage: two legs and a beam. Shown in
 
 ## Kay's answer
 
-Asked, over one numbered sheet with a baked picture of each: "Do they go into gen3d's main?" He chose this answer:
-
 > "Yes, all 19" (2026-12-25, with the baked sheet bunker-fittings.jpg)
 
 For: casemate_door, locker_row, work_bench, tool_board, store_shelf, pump_set, riveted_tank, column_radiator, oil_drums, caged_lamp, hydrant, hose_box, cone_extinguisher, grease_can, rag, valve_tag, floor_duct_cover, niche_frame, lane_frame.
+
+The question was "Do they go into gen3d's main?", over one numbered sheet with a baked picture of each; the quote is
+the answer he picked from three.
