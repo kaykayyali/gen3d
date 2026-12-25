@@ -7,13 +7,13 @@ fn steel() { mat("M_NIND_DarkSteel", [0.10, 0.105, 0.11], 0.9, 0.5) }
 fn iron() { mat("M_NIND_CastIron", [0.06, 0.06, 0.065], 0.6, 0.7) }
 fn copper() { mat("M_NIND_Copper", [0.55, 0.27, 0.14], 1.0, 0.4) }
 fn bright() { mat("M_NIND_BrightSteel", [0.55, 0.56, 0.57], 1.0, 0.3) }
-fn concrete() { mat("M_NIND_Concrete", [0.36, 0.35, 0.33], 0.0, 0.9) }
-fn slate() { mat("M_NIND_Slate", [0.035, 0.04, 0.045], 0.0, 0.55) }
-fn rubber() { mat("M_NIND_Rubber", [0.03, 0.03, 0.03], 0.0, 0.85) }
+fn concrete() { mat("M_NIND_Concrete", [0.36, 0.35, 0.33], 0.0, 0.9, "concrete") }
+fn slate() { mat("M_NIND_Slate", [0.035, 0.04, 0.045], 0.0, 0.55, "print") }
+fn rubber() { mat("M_NIND_Rubber", [0.03, 0.03, 0.03], 0.0, 0.85, "rubber") }
 fn glass() { mat("M_NIND_Glass", [0.75, 0.8, 0.78], 0.0, 0.08, "glass") }
-fn cloth() { mat("M_NIND_Rag", [0.36, 0.31, 0.22], 0.0, 0.95) }
-fn lagging() { mat("M_NIND_Lagging", [0.44, 0.41, 0.34], 0.0, 0.9) }
-fn wood() { mat("M_NIND_OiledWood", [0.16, 0.1, 0.055], 0.0, 0.7) }
+fn cloth() { mat("M_NIND_Rag", [0.36, 0.31, 0.22], 0.0, 0.95, "cloth") }
+fn lagging() { mat("M_NIND_Lagging", [0.44, 0.41, 0.34], 0.0, 0.9, "cloth") }
+fn wood() { mat("M_NIND_OiledWood", [0.16, 0.1, 0.055], 0.0, 0.7, "wood") }
 fn galv() { mat("M_NIND_Galvanised", [0.42, 0.44, 0.45], 0.9, 0.45) }
 
 fn lo(a, b) { if a < b { a } else { b } }
