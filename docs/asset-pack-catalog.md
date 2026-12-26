@@ -1,12 +1,14 @@
 ﻿---
-purpose: Complete 18-pack Godot 4 mega polygon asset catalog mapped to gen3d generators, kernels, and remake waves
+purpose: 18-pack Godot 4 mega polygon capability benchmark mapping real-world genres to gen3d kernels, reusable sub-assemblies, and pipeline waves
 owner: kaykayyali
 issue: "#1"
 last-reviewed: 2026-12-26
 ---
-# Best of GODOT 4 Mega Polygon Assets Bundle â€” `gen3d` Catalog & Remake Roadmap
+# Best of GODOT 4 Mega Polygon Assets Bundle — `gen3d` Capability & Decomposition Benchmark
 
-Source: Humble Bundle **"Best of GODOT 4 Mega Polygon Assets Bundle"** (18 Animpic Studio packs, ~4,400+ low-poly models) mapped against `c:\Users\kayka\projects\gen3d` (`agent/whiteboi/asset-pack-foundation`, commit `8da5987`).
+> **Role of this document (`docs/decisions/D-14-agent-asset-pipeline-vision.md`)**: This catalog is a **requirements and decomposition benchmark**, *not* a list of 400 bespoke scripts to hand-code into `gen3d`. Its job is to surface the minimal set of **geometry kernels, reusable sub-assemblies, construction knowledge, stylization rules, and pack/export capabilities** needed so any agent can compose AAA assets across all 18 genres on demand.
+
+Source: Humble Bundle **"Best of GODOT 4 Mega Polygon Assets Bundle"** (18 Animpic Studio packs, ~4,400+ low-poly models) mapped against `c:\Users\kayka\projects\gen3d`.
 
 ## Summary Scoreboard
 

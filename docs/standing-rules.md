@@ -2,11 +2,12 @@
 purpose: Rules for gen3d that no tool enforces (so they are not ADRs)
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-22
+last-reviewed: 2026-12-26
 ---
 
 # Standing rules
 
+- **Build the pipeline and reusable sub-assemblies, not bespoke one-off asset catalogs** (`docs/decisions/D-14-agent-asset-pipeline-vision.md`, `D-10`, `D-11`; Kay, 2026-12-26: "what i want is a system that agents can use to build anything thats needed for a 3d project... the sub assemblies and scripting allow projects to build what they need when they need it, but the code base is purely focused on building and curating an asset pipeline system that any agent can use and build AAA assets for their needs"). Before writing a new public generator, decompose it into reusable sub-assemblies, mounts, and construction kits (`scripts/_*.rhai` or general sub-generators exposing `Site`s / `Port`s) that pay off across multiple asset types. Keep project-specific one-offs in the consuming project's `GEN3D_SCRIPTS` rather than core `gen3d`.
 - Before a new generator, or a rework to make one look more real, answer the questions of `docs/briefs/README.md` and put them to Kay (Kay, 2026-12-22: "I think the core problem here is that you built it without asking me what makes that generator good"). `cargo test --test briefs` refuses a new generator without his answer; nothing checks a rework, so that one is on you.
 - Look in the sim (agent-base G27; Kay, 2026-12-18: "leave notes in the system about LOOKING IN THE SIM for each project"). The sim here is `review/studio.sh --bake <scene.json|-> <model.glb> <dir>`: the bake refuses a model that fails the UV check (and, with `--full-check`, the mesh proof), and a near-black picture fails the run. It stamps every picture BAKED and its map size, or PREVIEW: Kay is sent only stamped BAKED pictures. For a view it does not take, give it a camera (`shots.json`), never a renderer of your own. Open `sheet.png`, `sheet_close.png`, `sheet_joins.png`, `sheet_faces.png` and `sheet_uv.png` yourself and say what you saw before calling a generator done.
 - A generator proves itself when it is built or changed; the models it makes get a quick check only. The slow mesh proof (`--full-check` on `studio.sh` and `bake.py`) runs for a new or changed generator (Kay, 2026-12-22: "when we're iterating and building the system that more validations and tests are needed to make sure that the system is reliable. But if it's truly reliable, then we shouldn't have to worry about these things, right?").

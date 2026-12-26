@@ -7,9 +7,16 @@ last-reviewed: 2026-12-26
 
 # gen3d
 
-Procedural 3D generators. A spec goes in as JSON; a closed mesh with UVs and PBR materials comes out as `.glb` or `.stl`,
-or a reason why the spec cannot work. The kernels, the checks and the older generators are Rust; the newer generators are
-Rhai scripts, read on every call, so a rule changes without a rebuild.
+An **agent-usable procedural 3D asset pipeline**. `gen3d` curates the geometry kernels, construction knowledge
+(`Site`/`Slot`/`Port` assembly, fasteners, kinematics, physical checks), reusable sub-assemblies, and multi-style
+material/export tooling (`realistic` / `styled` / `cartoony`, PBR bakes, shared palette atlases, LODs, collision) so
+any agent can build AAA game-ready assets on demand (`docs/decisions/D-14-agent-asset-pipeline-vision.md`).
+
+Consuming projects compose the specific assets they need via scenes, `gen()`, pack manifests, and project-local
+`GEN3D_SCRIPTS`; this codebase stays focused on the reusable pipeline and sub-assembly library rather than hand-coding
+one-off asset catalogs. A JSON spec goes in; a closed, validated mesh with UVs and PBR/atlas materials comes out as
+`.glb` or `.stl`, or a reason why the spec cannot work. Kernels and validators are Rust; sub-assemblies and generators
+are Rhai scripts, read on every call, so a construction rule changes without a rebuild.
 
 ```
 cargo build --release
