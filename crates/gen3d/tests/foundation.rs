@@ -205,3 +205,100 @@ fn vertical_slice_36_matrix_passes_cleanly() {
     }
     assert_eq!(count, 36);
 }
+
+#[test]
+fn pack_check_and_build_emit_shared_atlas_themes_shader_and_catalog() {
+    let dir = std::env::temp_dir().join(format!("gen3d_pack_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = dir.join("mini_pack.yaml");
+    let out_dir = dir.join("dist");
+    let yaml = r#"
+name: mini_test
+version: "0.1.0"
+grid_mm: [4000, 250, 3600]
+atlas_size: 256
+default_theme: industrial
+themes:
+  industrial:
+    saturation: 1.0
+    brightness: 1.0
+  toon_pop:
+    saturation: 1.25
+    brightness: 1.08
+    overrides:
+      M_NIND_Oxblood: [0.55, 0.10, 0.08]
+assets:
+  - id: valve
+    category: utilities
+    gen: gate_valve
+    base_spec:
+      dn: 50
+    variants:
+      red: { paint: oxblood }
+      steel: { paint: steel }
+  - id: door
+    category: openings
+    gen: casemate_door
+    spec:
+      box: [900, 200, 2050]
+      open: 20
+"#;
+    std::fs::write(&manifest, yaml).unwrap();
+
+    let (cc, crep) = run_gen3d(&["pack", "check", manifest.to_str().unwrap()], None);
+    assert_eq!(cc, 0, "{crep}");
+    assert_eq!(crep["assets"], json!(3));
+
+    let (bc, brep) = run_gen3d(&[
+        "pack", "build", manifest.to_str().unwrap(),
+        "--out", out_dir.to_str().unwrap(),
+        "--art-style", "styled",
+        "--godot",
+        "--collision",
+    ], None);
+    assert_eq!(bc, 0, "{brep}");
+    assert_eq!(brep["assets"], json!(3));
+    assert_eq!(brep["atlas_material"], json!("M_Pack_mini_test_styled"));
+
+    // Verify both themes' shared textures, shader, materials, and catalog exist
+    for rel in [
+        "textures/palette_industrial_albedo.png",
+        "textures/palette_industrial_mr.png",
+        "textures/palette_toon_pop_albedo.png",
+        "textures/palette_toon_pop_mr.png",
+        "shaders/gen3d_pack.gdshader",
+        "materials/mini_test_styled_industrial.tres",
+        "materials/mini_test_styled_toon_pop.tres",
+        "materials/mini_test_glass.tres",
+        "catalog.json",
+    ] {
+        assert!(out_dir.join(rel).is_file(), "missing {rel}");
+    }
+
+    // Verify external relative URIs and shared material name across two different asset GLBs
+    let j_valve = parse_glb_json(&out_dir.join("models/valve_red.glb"));
+    let j_door = parse_glb_json(&out_dir.join("models/door.glb"));
+    for j in [&j_valve, &j_door] {
+        assert_eq!(j["materials"][0]["name"], json!("M_Pack_mini_test_styled"));
+        assert_eq!(j["images"][0]["uri"], json!("../textures/palette_industrial_albedo.png"));
+        assert_eq!(j["images"][1]["uri"], json!("../textures/palette_industrial_mr.png"));
+        assert_eq!(j["asset"]["extras"]["atlas"], json!("palette"));
+    }
+
+    // Verify shader reads CUSTOM0 (TEXCOORD_2 / TEXCOORD_3) and stays valid
+    let shader = std::fs::read_to_string(out_dir.join("shaders/gen3d_pack.gdshader")).unwrap();
+    assert!(shader.contains("CUSTOM0") && shader.contains("shader_type spatial;"));
+
+    // Verify catalog JSON structure
+    let cat: Value = serde_json::from_str(&std::fs::read_to_string(out_dir.join("catalog.json")).unwrap()).unwrap();
+    assert_eq!(cat["asset_count"], json!(3));
+    assert_eq!(cat["assets"].as_array().unwrap().len(), 3);
+
+    // Verify measure reads external-URI GLBs cleanly with 0 open parts
+    let (mc, mrep) = run_gen3d(&["measure", out_dir.join("models/door.glb").to_str().unwrap()], None);
+    assert_eq!(mc, 0, "{mrep}");
+    assert_eq!(mrep["open_parts"], json!(0), "{mrep}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

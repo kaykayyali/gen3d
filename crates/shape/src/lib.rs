@@ -578,7 +578,7 @@ pub fn stl(parts: &[Part]) -> Vec<u8> {
 }
 
 /// Export configuration for GLB output.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct ExportOpts {
     pub recipe: Value,
     pub art_style: style::ArtStyle,
@@ -590,6 +590,12 @@ pub struct ExportOpts {
     pub collision: bool,
     /// Rigid-group motions (hinges/slides) exported as pivoted glTF nodes.
     pub motions: Vec<csg::Motion>,
+    /// Optional pre-built shared pack atlas (replaces per-asset atlas generation so every GLB shares one UV layout).
+    pub shared_atlas: Option<std::sync::Arc<atlas::PaletteAtlas>>,
+    /// Override glTF material name for the shared atlas material (default `"M_Atlas"`).
+    pub atlas_mat_name: Option<String>,
+    /// Optional external relative URIs `(albedo_uri, mr_uri)` instead of embedding atlas PNGs inside the GLB binary.
+    pub external_atlas_uris: Option<(String, String)>,
 }
 
 /// GLB in metres, y up, one node and one PBR material per part; ports travel as node extras.
@@ -816,7 +822,13 @@ impl<'a> GlbBuilder<'a> {
 pub fn glb_export(parts: &[Part], ports: &[Port], joins: &[V3], opts: &ExportOpts) -> Vec<u8> {
     let (all_lo, all_hi) = if parts.is_empty() { ([0.0; 3], [0.0; 3]) } else { bounds(parts) };
     let masks = if opts.godot { Some(atlas::compute_vertex_masks(parts)) } else { None };
-    let palette = if opts.atlas { atlas::build_palette_atlas(parts, opts.art_style, 512) } else { None };
+    let palette = if let Some(ref shared) = opts.shared_atlas {
+        Some((**shared).clone())
+    } else if opts.atlas {
+        atlas::build_palette_atlas(parts, opts.art_style, 512)
+    } else {
+        None
+    };
 
     let mut b = GlbBuilder {
         parts,
@@ -845,16 +857,22 @@ pub fn glb_export(parts: &[Part], ports: &[Port], joins: &[V3], opts: &ExportOpt
         let ents = pa.entries.iter().map(|(n, m, r)| json!({"name": n, "made_of": m.of, "rect": [r.u0, r.v0, r.u1, r.v1]})).collect::<Vec<_>>();
         (pa.albedo_png.clone(), pa.mr_png.clone(), ents)
     }) {
-        let va = b.push_view(&albedo_png, None);
-        let vm = b.push_view(&mr_png, None);
-        b.images.push(json!({"bufferView": va, "mimeType": "image/png"}));
-        b.images.push(json!({"bufferView": vm, "mimeType": "image/png"}));
+        if let Some((ref a_uri, ref mr_uri)) = opts.external_atlas_uris {
+            b.images.push(json!({"uri": a_uri}));
+            b.images.push(json!({"uri": mr_uri}));
+        } else {
+            let va = b.push_view(&albedo_png, None);
+            let vm = b.push_view(&mr_png, None);
+            b.images.push(json!({"bufferView": va, "mimeType": "image/png"}));
+            b.images.push(json!({"bufferView": vm, "mimeType": "image/png"}));
+        }
         b.samplers.push(json!({"wrapS": 33071, "wrapT": 33071, "magFilter": 9729, "minFilter": 9729}));
         b.textures.push(json!({"source": 0, "sampler": 0}));
         b.textures.push(json!({"source": 1, "sampler": 0}));
         let m_idx = b.mats.len();
+        let mat_name = opts.atlas_mat_name.as_deref().unwrap_or("M_Atlas");
         b.mats.push(json!({
-            "name": "M_Atlas",
+            "name": mat_name,
             "pbrMetallicRoughness": {
                 "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
                 "metallicFactor": 1.0,

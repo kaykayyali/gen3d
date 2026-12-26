@@ -14,6 +14,7 @@ mod compose;
 mod connect;
 mod shell;
 mod measure;
+mod pack;
 use serde_json::{json, Value};
 use shape::quality;
 use std::io::Read;
@@ -88,6 +89,7 @@ fn parse_cond(c: &str) -> Value { serde_json::from_str(c).unwrap_or_else(|_| jso
 
 fn main() {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
+    if a.first().map(String::as_str) == Some("pack") { pack::run(&a[1..]); return; }
     let mut opt = |name: &str| a.iter().position(|x| x == name).map(|i| { if i + 1 >= a.len() { no(2, vec![format!("{name} needs a value")]) } let v = a.remove(i + 1); a.remove(i); v });
     let (out, qual, tris, soft, ref_, levels) = (opt("--out"), opt("--quality"), opt("--triangles"), opt("--soften"), opt("--against"), opt("--levels"));
     let (state, art_arg) = (opt("--condition"), opt("--art-style"));
@@ -129,7 +131,7 @@ fn main() {
         t
     };
     let make_opts = |art: shape::style::ArtStyle, atlas: bool, godot: bool, collision: bool| shape::ExportOpts {
-        recipe: Value::Null, art_style: art, atlas, godot, collision, motions: vec![],
+        art_style: art, atlas, godot, collision, ..Default::default()
     };
     let atlas_default = atlas_cli.unwrap_or_else(|| art_default.default_atlas());
     let run = |g: &str, spec: &str| {
@@ -223,6 +225,6 @@ fn main() {
             if let Some(o) = m.report.as_object_mut() { o.remove("sites"); }
             stop(0, m.report)
         }
-        _ => no(2, vec!["use: gen3d list | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--no-atlas] [--godot] [--collision] | check <g> <spec> | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
+        _ => no(2, vec!["use: gen3d list | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--no-atlas] [--godot] [--collision] | check <g> <spec> | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] | pack check|build <manifest.yaml> [--out dir] [--art-style s] [--quality q] [--godot] [--collision] [--lods] [--theme t] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
     }
 }

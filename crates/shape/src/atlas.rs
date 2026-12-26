@@ -83,6 +83,18 @@ pub struct CellRect {
     pub v1: f64,
 }
 
+/// Optional colorway theme override applied when generating a shared pack Palette Gradient Atlas.
+/// Every theme built from the same material list keeps identical UV `CellRect`s so a single mesh set
+/// can swap themes purely by changing texture/material.
+#[derive(Clone, Debug, Default)]
+pub struct ThemeSpec {
+    pub saturation: Option<f64>,
+    pub brightness: Option<f64>,
+    /// Linear RGB overrides keyed by material name (`M_NIND_Oxblood`) or substance (`concrete`, `wood`).
+    pub overrides: HashMap<String, [f64; 3]>,
+}
+
+#[derive(Clone)]
 pub struct PaletteAtlas {
     pub size: usize,
     pub albedo_png: Vec<u8>,
@@ -91,21 +103,32 @@ pub struct PaletteAtlas {
     pub entries: Vec<(String, Material, CellRect)>,
 }
 
-/// Build an embedded Palette Gradient Atlas (512x512 RGB PNGs for baseColor and metallicRoughness)
-/// from all opaque materials present in `parts`. Each material gets a padded vertical gradient cell
-/// with 4-pixel clamped gutters on all sides so linear filtering never bleeds across cells.
-pub fn build_palette_atlas(parts: &[Part], art: ArtStyle, size: usize) -> Option<PaletteAtlas> {
+/// Build a Palette Gradient Atlas from an explicit slice of materials (deduplicated & sorted
+/// deterministically so multiple themes share identical UV `CellRect` coordinates).
+pub fn build_palette_atlas_from_materials(
+    mats: &[Material],
+    art: ArtStyle,
+    size: usize,
+    theme: Option<&ThemeSpec>,
+) -> Option<PaletteAtlas> {
     let mut keys: Vec<(MatKey, Material)> = vec![];
     let mut seen: HashMap<MatKey, usize> = HashMap::new();
-    for p in parts {
-        if is_special(&p.material) { continue; }
-        let k = MatKey::of(&p.material);
+    for &m in mats {
+        if is_special(&m) { continue; }
+        let k = MatKey::of(&m);
         if !seen.contains_key(&k) {
             seen.insert(k.clone(), keys.len());
-            keys.push((k, p.material));
+            keys.push((k, m));
         }
     }
     if keys.is_empty() { return None; }
+    keys.sort_by(|(ka, ma), (kb, mb)| {
+        ma.name.cmp(mb.name)
+            .then_with(|| ma.of.cmp(mb.of))
+            .then_with(|| ka.color.cmp(&kb.color))
+            .then_with(|| ka.metallic.cmp(&kb.metallic))
+            .then_with(|| ka.roughness.cmp(&kb.roughness))
+    });
     let cols = (keys.len() as f64).sqrt().ceil().max(1.0) as usize;
     let rows = (keys.len() + cols - 1) / cols;
     let cw = (size / cols).max(12);
@@ -117,6 +140,9 @@ pub fn build_palette_atlas(parts: &[Part], art: ArtStyle, size: usize) -> Option
     let mut cells = HashMap::new();
     let mut entries = Vec::new();
     let mut names = MatNames::default();
+
+    let sat_mul = theme.and_then(|t| t.saturation).unwrap_or(1.0);
+    let bri_mul = theme.and_then(|t| t.brightness).unwrap_or(1.0);
 
     for (idx, (k, m)) in keys.into_iter().enumerate() {
         let col = idx % cols;
@@ -134,19 +160,24 @@ pub fn build_palette_atlas(parts: &[Part], art: ArtStyle, size: usize) -> Option
         let r_u8 = (rough.clamp(0.0, 1.0) * 255.0).round() as u8;
         let m_u8 = (m.metallic.clamp(0.0, 1.0) * 255.0).round() as u8;
 
+        let base_col = theme
+            .and_then(|t| t.overrides.get(m.name).or_else(|| if !m.of.is_empty() { t.overrides.get(m.of) } else { None }))
+            .copied()
+            .unwrap_or(m.color);
+
         for y in y0..y1 {
             // t = 0 at top of cell (v = v0, high z -> bright), t = 1 at bottom of cell (v = v1, low z -> grounded shadow)
             let ty = ((y.saturating_sub(inner_y0)) as f64 / (inner_y1 - inner_y0).max(1) as f64).clamp(0.0, 1.0);
             let h = 1.0 - ty; // 0 at bottom (low z), 1 at top (high z)
             let rgb = match art {
                 ArtStyle::Cartoony => {
-                    let base = saturate(m.color, 1.18);
-                    let scale = if h < 0.28 { 0.72 } else if h < 0.74 { 1.03 } else { 1.18 };
+                    let base = saturate(base_col, 1.18 * sat_mul);
+                    let scale = (if h < 0.28 { 0.72 } else if h < 0.74 { 1.03 } else { 1.18 }) * bri_mul;
                     base.map(|c| (c * scale).clamp(0.0, 1.0))
                 }
                 ArtStyle::Styled | ArtStyle::Realistic => {
-                    let base = saturate(m.color, 1.08);
-                    let scale = 0.80 + 0.34 * h;
+                    let base = saturate(base_col, 1.08 * sat_mul);
+                    let scale = (0.80 + 0.34 * h) * bri_mul;
                     base.map(|c| (c * scale).clamp(0.0, 1.0))
                 }
             };
@@ -179,6 +210,14 @@ pub fn build_palette_atlas(parts: &[Part], art: ArtStyle, size: usize) -> Option
         cells,
         entries,
     })
+}
+
+/// Build an embedded Palette Gradient Atlas (512x512 RGB PNGs for baseColor and metallicRoughness)
+/// from all opaque materials present in `parts`. Each material gets a padded vertical gradient cell
+/// with 4-pixel clamped gutters on all sides so linear filtering never bleeds across cells.
+pub fn build_palette_atlas(parts: &[Part], art: ArtStyle, size: usize) -> Option<PaletteAtlas> {
+    let mats: Vec<Material> = parts.iter().map(|p| p.material).collect();
+    build_palette_atlas_from_materials(&mats, art, size, None)
 }
 
 /// Remaps a part's UVs inside a padded PaletteAtlas cell:
