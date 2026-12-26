@@ -21,6 +21,8 @@ are Rhai scripts, read on every call, so a construction rule changes without a r
 ```
 cargo build --release
 gen3d list                                   # the generators
+gen3d catalog [--role r] [--kind k]          # structured discovery: roles, kinds, ports, sites, kit modules
+gen3d standards                              # canonical ergonomics, modular grid, and art-style proportion curves
 gen3d params hinged_panel                    # the fields of one, with an example
 gen3d make hinged_panel spec.json --out door.glb
 gen3d make scene scene.json --out thing.glb  # many generators put together so that they hold

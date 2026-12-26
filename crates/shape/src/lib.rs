@@ -75,6 +75,26 @@ impl Xf {
         let y = if z[2].abs() > 0.99 { [0.0, z[2].signum(), 0.0] } else { unit(sub([0.0, 0.0, 1.0], mul(z, z[2]))) };
         Xf { x: cross(y, z), y, z, t: [0.0; 3] }
     }
+    /// Exact inverse of a rigid orthonormal transform (R^T, -R^T * t).
+    pub fn inverse(&self) -> Xf {
+        let x = [self.x[0], self.y[0], self.z[0]];
+        let y = [self.x[1], self.y[1], self.z[1]];
+        let z = [self.x[2], self.y[2], self.z[2]];
+        let t = [-dot(self.x, self.t), -dot(self.y, self.t), -dot(self.z, self.t)];
+        Xf { x, y, z, t }
+    }
+    /// Minimum-angle right-handed rotation mapping unit direction `from` onto unit direction `to`.
+    pub fn align_dirs(from: V3, to: V3) -> Xf {
+        let a = unit(from);
+        let b = unit(to);
+        let d = dot(a, b).clamp(-1.0, 1.0);
+        if d > 1.0 - 1e-9 { return Xf::ID; }
+        if d < -1.0 + 1e-9 {
+            let perp = if a[2].abs() < 0.9 { cross(a, [0.0, 0.0, 1.0]) } else { cross(a, [1.0, 0.0, 0.0]) };
+            return Xf::about([0.0; 3], perp, 180.0);
+        }
+        Xf::about([0.0; 3], cross(a, b), d.acos().to_degrees())
+    }
 }
 
 /// A place on a surface where other things can be attached: a flat rectangle with its middle, its outward direction and what is already taken there.
@@ -1056,6 +1076,26 @@ mod shading_tests {
             let f = unit(cross(sub(b, a), sub(c, a)));
             if f[1].abs() < 0.9999 || len(cross(sub(b, a), sub(c, a))) < 1000.0 { continue; }
             for n in ns { assert!(dot(*n, f) > 2f64.to_radians().cos(), "{n:?} on a face {f:?}"); }
+        }
+    }
+    #[test]
+    fn xf_inverse_and_align_dirs_are_exact_and_right_handed() {
+        let xf = Xf { t: [120.0, -45.0, 310.0], ..Xf::turn([23.0, -41.0, 67.0]) };
+        let id = xf.after(&xf.inverse());
+        let p = [17.0, -83.0, 42.0];
+        let q = id.p(p);
+        assert!(len(sub(q, p)) < 1e-6, "roundtrip {p:?} -> {q:?}");
+        for (a, b) in [
+            ([0.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
+            ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]),
+            ([0.0, 0.0, -1.0], [1.0, 0.0, 0.0]),
+            ([0.0, -1.0, 0.0], [0.0, 0.6, 0.8]),
+        ] {
+            let r = Xf::align_dirs(a, b);
+            let mapped = r.dir(unit(a));
+            assert!(len(sub(mapped, unit(b))) < 1e-6, "{a:?} -> {mapped:?}, expected {b:?}");
+            let det = dot(r.x, cross(r.y, r.z));
+            assert!((det - 1.0).abs() < 1e-6, "determinant {det} not +1");
         }
     }
     /// a loop tube closes on itself: no open edge where the last ring meets the first

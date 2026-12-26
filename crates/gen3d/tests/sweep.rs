@@ -149,6 +149,13 @@ swept! {
     rooftop_ac_unit "rooftop_ac_unit" |d| json!({"box": [d.f(800.0, 2000.0), d.f(650.0, 1450.0), d.f(600.0, 1200.0)], "fans": d.of(&[1, 2]), "angle": d.f(0.0, 360.0), "paint": d.of(&["galv", "bone", "steel"])});
     rooftop_water_tank "rooftop_water_tank" |d| json!({"diameter": d.f(2300.0, 4000.0), "barrel_h": d.f(2300.0, 3800.0), "leg_h": d.f(1900.0, 4400.0), "hoops": d.n(5, 10), "ladder": d.of(&[true, false])});
     eaves_gutter "eaves_gutter" |d| json!({"length": d.f(1200.0, 5600.0), "width": d.f(110.0, 220.0), "depth": d.f(100.0, 180.0), "section": d.of(&["box", "half_round"]), "outlet": d.of(&["left", "center", "right", "none"]), "closed_ends": d.of(&[true, false])});
+    // Wave 0 reusable sub-assemblies (D-14, D-10, D-11)
+    louver_bank "louver_bank" |d| json!({"size": [d.f(320.0, 2200.0), d.f(220.0, 1400.0)], "depth": d.f(22.0, 72.0), "slats": d.of(&[0, 4, 6, 9, 12]), "angle": d.f(18.0, 50.0), "framed": d.of(&[true, false]), "paint": d.of(&["steel", "galv", "oxblood"]), "trim": d.of(&["iron", "steel"])});
+    axial_fan "axial_fan" |d| json!({"radius": d.f(110.0, 500.0), "shroud_h": d.f(40.0, 130.0), "blades": d.n(3, 8), "angle": d.f(0.0, 360.0), "guard": d.of(&[true, false]), "hub_drop": d.of(&[0.0, 40.0, 95.0]), "paint": d.of(&["steel", "galv", "oxblood"]), "trim": d.of(&["iron", "steel"])});
+    ladder_section "ladder_section" |d| json!({"height": d.f(1000.0, 7200.0), "width": d.f(360.0, 600.0), "standoff": d.f(100.0, 260.0), "rung_pitch": d.f(250.0, 330.0), "cage": d.of(&[true, false]), "paint": d.of(&["steel", "galv", "oxblood"])});
+    strap_hinge "strap_hinge" |d| { let kr = d.f(10.0, 22.0); json!({"leaf_len": d.f(90.0, 420.0), "leaf_w": d.f(38.0, 96.0), "knuckle_r": kr, "knuckle_w": d.f(44.0, 116.0), "reach": d.f(28.0, 110.0), "drop": d.f(kr + 22.0, 86.0), "open": d.f(0.0, 115.0), "paint": d.of(&["steel", "iron", "oxblood"])}) };
+    structural_column "structural_column" |d| json!({"height": d.f(700.0, 7200.0), "section": d.of(&["ibeam", "box", "round", "timber"]), "width": d.f(90.0, 420.0), "depth": d.f(90.0, 420.0), "baseplate": d.of(&[true, false]), "cap": d.of(&[true, false]), "bolts": d.of(&[true, false])});
+    electrical_box "electrical_box" |d| json!({"size": [d.f(100.0, 460.0), d.f(120.0, 600.0), d.f(52.0, 200.0)], "style": d.of(&["junction", "disconnect", "switch"]), "glands": d.of(&["bottom", "top", "both", "none"]), "paint": d.of(&["iron", "steel", "galv"])});
 }
 
 #[test]

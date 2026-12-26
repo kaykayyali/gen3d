@@ -317,11 +317,30 @@ fn engine() -> Engine {
     });
     // what turns or slides against the rest, and how far, counted from where it is now: refused when it would cut into anything
     let motion = |turn: bool| move |m: &mut Model, ps: Array, o: Array, axis: Array, from: Dynamic, to: Dynamic| -> Result<(), Box<EvalAltResult>> {
-        let parts = ps.into_iter().map(|p| p.try_cast::<Part>().map(|p| p.name).ok_or_else(|| "a motion takes the list of parts that move".to_string())).collect::<Result<_, _>>()?;
+        let parts = ps.into_iter().map(|p| {
+            if let Some(s) = p.clone().try_cast::<String>() { Ok(s) }
+            else if let Some(part) = p.try_cast::<Part>() { Ok(part.name) }
+            else { Err("a motion takes a list of parts or part names that move".to_string()) }
+        }).collect::<Result<_, _>>()?;
         m.motions.push(csg::Motion { parts, turn, o: v3(&o)?, axis: v3(&axis)?, from: f(&from)?, to: f(&to)? }); Ok(())
     };
     e.register_fn("turns", motion(true));
     e.register_fn("slides", motion(false));
+    // Drain any child motion groups whose parts all start with "<prefix>." and return their part names so a parent can fold them into one unified pivot.
+    e.register_fn("take_motion_parts", |m: &mut Model, prefix: &str| -> Array {
+        let pfx = format!("{prefix}.");
+        let mut drained = Vec::new();
+        let mut keep = Vec::with_capacity(m.motions.len());
+        for mo in m.motions.drain(..) {
+            if !mo.parts.is_empty() && mo.parts.iter().all(|n| n.starts_with(&pfx)) {
+                for n in mo.parts { drained.push(Dynamic::from(n)); }
+            } else {
+                keep.push(mo);
+            }
+        }
+        m.motions = keep;
+        drained
+    });
     // other generators: gen("lever", #{..}) makes one, fit(#{kind, box, style, seed}) lets the program choose one for a box
     e.register_type_with_name::<Child>("Child");
     e.register_fn("gen", |name: &str, spec: Map| -> Result<Child, Box<EvalAltResult>> {
@@ -344,13 +363,106 @@ fn engine() -> Engine {
     e.register_get("gen", |c: &mut Child| c.gen.clone());
     e.register_fn("sites", |c: &mut Child| -> Array { c.sites.iter().map(|s| Dynamic::from(s.name.clone())).collect() });
     e.register_fn("ports", |c: &mut Child| -> Array { c.ports.iter().map(|s| Dynamic::from(s.name.clone())).collect() });
-    // the child's parts, sites, ports and motions join the model as "<name>.<theirs>", so a parent's parent can still address them
-    e.register_fn("place", |m: &mut Model, n: &str, c: Child| {
+    let site_to_map = |s: &Site| -> Map {
+        let mut out = Map::new();
+        out.insert("name".into(), Dynamic::from(s.name.clone()));
+        out.insert("at".into(), Dynamic::from_array(arr(s.at.t)));
+        out.insert("x".into(), Dynamic::from_array(arr(s.at.x)));
+        out.insert("y".into(), Dynamic::from_array(arr(s.at.y)));
+        out.insert("z".into(), Dynamic::from_array(arr(s.at.z)));
+        out.insert("size".into(), Dynamic::from_array(vec![Dynamic::from_float(s.size[0]), Dynamic::from_float(s.size[1])]));
+        out
+    };
+    let port_to_map = |p: &Port| -> Map {
+        let mut out = Map::new();
+        out.insert("name".into(), Dynamic::from(p.name.clone()));
+        out.insert("pos".into(), Dynamic::from_array(arr(p.pos)));
+        out.insert("dir".into(), Dynamic::from_array(arr(p.dir)));
+        out.insert("kind".into(), Dynamic::from(p.kind.clone()));
+        out.insert("size".into(), Dynamic::from_float(p.size));
+        out.insert("gender".into(), Dynamic::from(p.gender.clone()));
+        out.insert("radius".into(), Dynamic::from_float(p.radius));
+        out
+    };
+    e.register_fn("site_info", move |m: &mut Model, name: &str| -> Result<Map, Box<EvalAltResult>> {
+        m.sites.iter().find(|s| s.name == name).map(site_to_map).ok_or_else(|| format!("model has no site {name}; sites: {:?}", m.sites.iter().map(|s| &s.name).collect::<Vec<_>>()).into())
+    });
+    e.register_fn("port_info", move |m: &mut Model, name: &str| -> Result<Map, Box<EvalAltResult>> {
+        m.ports.iter().find(|p| p.name == name).map(port_to_map).ok_or_else(|| format!("model has no port {name}; ports: {:?}", m.ports.iter().map(|p| &p.name).collect::<Vec<_>>()).into())
+    });
+    e.register_fn("site_info", move |c: &mut Child, name: &str| -> Result<Map, Box<EvalAltResult>> {
+        c.sites.iter().find(|s| s.name == name).map(site_to_map).ok_or_else(|| format!("child {} has no site {name}; sites: {:?}", c.gen, c.sites.iter().map(|s| &s.name).collect::<Vec<_>>()).into())
+    });
+    e.register_fn("port_info", move |c: &mut Child, name: &str| -> Result<Map, Box<EvalAltResult>> {
+        c.ports.iter().find(|p| p.name == name).map(port_to_map).ok_or_else(|| format!("child {} has no port {name}; ports: {:?}", c.gen, c.ports.iter().map(|p| &p.name).collect::<Vec<_>>()).into())
+    });
+    fn place_child(m: &mut Model, n: &str, c: Child) {
         for mut p in c.parts { p.name = format!("{n}.{}", p.name); m.parts.push(p); }
         for mut s in c.sites { s.name = format!("{n}.{}", s.name); m.sites.push(s); }
         for mut q in c.ports { q.name = format!("{n}.{}", q.name); m.ports.push(q); }
         for mut mo in c.motions { mo.parts = mo.parts.into_iter().map(|pn| format!("{n}.{pn}")).collect(); m.motions.push(mo); }
-    });
+    }
+    fn snap_child(m: &mut Model, n: &str, c: Child, child_port: &str, host_port: &str, roll_deg: f64) -> Result<(), Box<EvalAltResult>> {
+        let cp = c.ports.iter().find(|p| p.name == child_port).ok_or_else(|| format!("snap {n}: child {} has no port {child_port}; ports: {:?}", c.gen, c.ports.iter().map(|p| &p.name).collect::<Vec<_>>()))?.clone();
+        let hp = m.ports.iter().find(|p| p.name == host_port).ok_or_else(|| format!("snap {n}: host has no port {host_port}; ports: {:?}", m.ports.iter().map(|p| &p.name).collect::<Vec<_>>()))?.clone();
+        if !cp.kind.is_empty() && !hp.kind.is_empty() && cp.kind != hp.kind {
+            return Err(format!("snap {n}: port kind mismatch: child {child_port} is {} but host {host_port} is {}", cp.kind, hp.kind).into());
+        }
+        if (cp.gender == "male" && hp.gender == "male") || (cp.gender == "female" && hp.gender == "female") {
+            return Err(format!("snap {n}: port gender conflict: both {child_port} and {host_port} are {}", cp.gender).into());
+        }
+        let target_dir = mul(hp.dir, -1.0);
+        let mut rot = Xf::align_dirs(cp.dir, target_dir);
+        if roll_deg.abs() > 1e-9 { rot = Xf::about([0.0; 3], hp.dir, roll_deg).after(&rot); }
+        let t = sub(hp.pos, rot.dir(cp.pos));
+        let xf = Xf { t, ..rot };
+        place_child(m, n, c.apply(&xf));
+        Ok(())
+    }
+    fn on_site_child(m: &mut Model, n: &str, c: Child, host_site: &str, opts: &Map) -> Result<(), Box<EvalAltResult>> {
+        let hs = m.sites.iter().find(|s| s.name == host_site).ok_or_else(|| format!("on_site {n}: host has no site {host_site}; sites: {:?}", m.sites.iter().map(|s| &s.name).collect::<Vec<_>>()))?.clone();
+        for k in opts.keys() {
+            if !["pos", "offset", "roll", "sink", "child_site"].contains(&k.as_str()) {
+                return Err(format!("on_site {n}: unknown option {k}; takes pos, offset, roll, sink, child_site").into());
+            }
+        }
+        let pos = match opts.get("pos") {
+            None => [0.5, 0.5],
+            Some(d) => {
+                let a = d.clone().into_array().map_err(|t| format!("on_site {n}: pos is [u, v], not {t}"))?;
+                if a.len() != 2 { return Err(format!("on_site {n}: pos is [u, v]").into()); }
+                [f(&a[0])?, f(&a[1])?]
+            }
+        };
+        let offset = match opts.get("offset") {
+            None => [0.0, 0.0, 0.0],
+            Some(d) => v3(&d.clone().into_array().map_err(|t| format!("on_site {n}: offset is [dx, dy, dz], not {t}"))?)?,
+        };
+        let roll = match opts.get("roll") { None => 0.0, Some(d) => f(d)? };
+        let sink = match opts.get("sink") { None => 0.0, Some(d) => f(d)? };
+        let u = (pos[0] - 0.5) * hs.size[0] + offset[0];
+        let v = (pos[1] - 0.5) * hs.size[1] + offset[1];
+        let w = offset[2] - sink;
+        let target_t = add(hs.at.t, add(mul(hs.at.x, u), add(mul(hs.at.y, v), mul(hs.at.z, w))));
+        let mut h = Xf { t: target_t, ..hs.at };
+        if roll.abs() > 1e-9 { h = Xf::about(target_t, hs.at.z, roll).after(&h); }
+        let xf = if let Some(cs_dyn) = opts.get("child_site") {
+            let cs_name = cs_dyn.to_string();
+            let cs = c.sites.iter().find(|s| s.name == cs_name).ok_or_else(|| format!("on_site {n}: child {} has no site {cs_name}; sites: {:?}", c.gen, c.sites.iter().map(|s| &s.name).collect::<Vec<_>>()))?;
+            let h_flip = Xf { x: mul(h.x, -1.0), y: h.y, z: mul(h.z, -1.0), t: h.t };
+            h_flip.after(&cs.at.inverse())
+        } else {
+            h
+        };
+        place_child(m, n, c.apply(&xf));
+        Ok(())
+    }
+    // the child's parts, sites, ports and motions join the model as "<name>.<theirs>", so a parent's parent can still address them
+    e.register_fn("place", place_child);
+    e.register_fn("snap", |m: &mut Model, n: &str, c: Child, cp: &str, hp: &str| -> Result<(), Box<EvalAltResult>> { snap_child(m, n, c, cp, hp, 0.0) });
+    e.register_fn("snap", |m: &mut Model, n: &str, c: Child, cp: &str, hp: &str, roll: Dynamic| -> Result<(), Box<EvalAltResult>> { snap_child(m, n, c, cp, hp, f(&roll)?) });
+    e.register_fn("on_site", |m: &mut Model, n: &str, c: Child, hs: &str| -> Result<(), Box<EvalAltResult>> { on_site_child(m, n, c, hs, &Map::new()) });
+    e.register_fn("on_site", |m: &mut Model, n: &str, c: Child, hs: &str, opts: Map| -> Result<(), Box<EvalAltResult>> { on_site_child(m, n, c, hs, &opts) });
     // a number from 0 to 1 that depends only on the seed and k: the k-th throw of that seed
     e.register_fn("dice", |seed: Dynamic, k: Dynamic| -> Result<f64, Box<EvalAltResult>> {
         let mut z = ((f(&seed)? as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ (f(&k)? as u64).wrapping_mul(0xD1B54A32D192ED03)).wrapping_add(0x9E3779B97F4A7C15);
@@ -566,6 +678,72 @@ mod tests {
         assert_eq!(m.ports.len(), 3);
         let made = finish(m.parts, m.ports, m.frames).expect("all phase2 parts closed and valid");
         assert!(made.parts.iter().all(|p| p.faults().is_empty() && p.volume() > 0.0));
+    }
+    #[test]
+    fn rhai_snap_and_on_site_align_ports_sites_and_motions() {
+        let e = engine();
+        let src = r#"
+            let child = model();
+            child.add(block("leaf", fitting(), [-50.0, -50.0, 0.0], [50.0, 50.0, 20.0]));
+            child.port("in", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], #{ kind: "duct", size: 100.0, gender: "male" });
+            child.site("back", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [100.0, 100.0]);
+            child.turns([block("leaf", fitting(), [-50.0, -50.0, 0.0], [50.0, 50.0, 20.0])], [0.0, 0.0, 10.0], [0.0, 0.0, 1.0], 0.0, 90.0);
+            child
+        "#;
+        let cm: Model = e.eval(src).unwrap();
+        let child = Child { parts: cm.parts, sites: cm.sites, ports: cm.ports, motions: cm.motions, gen: "test_child".into() };
+        let mut scope = Scope::new();
+        scope.push("ch", child);
+        let ok_snap: Model = e.eval_with_scope(&mut scope, r#"
+            let host = model();
+            host.add(block("body", fitting(), [-100.0, -100.0, 0.0], [100.0, 100.0, 100.0]));
+            host.port("out", [100.0, 0.0, 50.0], [1.0, 0.0, 0.0], #{ kind: "duct", size: 100.0, gender: "female" });
+            host.snap("c", ch, "in", "out", 45.0);
+            let pi = host.port_info("c.in");
+            if vlen(vsub(pi.pos, [100.0, 0.0, 50.0])) > 1e-3 { throw `pos ${pi.pos}`; }
+            if vdot(pi.dir, [-1.0, 0.0, 0.0]) < 0.999 { throw `dir ${pi.dir}`; }
+            host
+        "#).expect("snap with roll");
+        assert_eq!(ok_snap.motions.len(), 1);
+        assert!(len(sub(ok_snap.motions[0].o, [110.0, 0.0, 50.0])) < 1e-3, "motion pivot {:?}", ok_snap.motions[0].o);
+        assert!(dot(ok_snap.motions[0].axis, [1.0, 0.0, 0.0]) > 0.999, "motion axis {:?}", ok_snap.motions[0].axis);
+        assert!(e.eval_with_scope::<Model>(&mut scope, r#"
+            let host = model();
+            host.port("out", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], #{ kind: "pipe", size: 100.0, gender: "female" });
+            host.snap("c", ch, "in", "out");
+            host
+        "#).is_err(), "kind mismatch must fail");
+        assert!(e.eval_with_scope::<Model>(&mut scope, r#"
+            let host = model();
+            host.port("out", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], #{ kind: "duct", size: 100.0, gender: "male" });
+            host.snap("c", ch, "in", "out");
+            host
+        "#).is_err(), "gender conflict must fail");
+        let ok_site: Model = e.eval_with_scope(&mut scope, r#"
+            let host = model();
+            host.add(block("wall", fitting(), [-200.0, -50.0, 0.0], [200.0, 50.0, 200.0]));
+            host.site("front", [0.0, -1.0, 0.0], [0.0, -50.0, 100.0], [400.0, 200.0]);
+            host.on_site("c", ch, "front", #{ pos: [0.25, 0.5], sink: 4.0, child_site: "back" });
+            let si = host.site_info("c.back");
+            if vlen(vsub(si.at, [-100.0, -46.0, 100.0])) > 1e-3 { throw `site at ${si.at}`; }
+            if vdot(si.z, [0.0, 1.0, 0.0]) < 0.999 { throw `site normal ${si.z}`; }
+            host
+        "#).expect("on_site flush mount");
+        let (lo, hi) = ok_site.parts.iter().find(|p| p.name == "c.leaf").unwrap().bounds();
+        assert!((hi[1] - (-46.0)).abs() < 1e-3 && (lo[1] - (-66.0)).abs() < 1e-3, "leaf bounds {lo:?}..{hi:?}");
+        // Unified motion composition: absorb child motion parts into one parent pivot group
+        let unified: Model = e.eval_with_scope(&mut scope, r#"
+            let host = model();
+            let lid = block("lid", fitting(), [-50.0, -50.0, 20.0], [50.0, 50.0, 40.0]);
+            host.add(lid);
+            host.place("c", ch);
+            let mv = [lid];
+            mv.append(host.take_motion_parts("c"));
+            host.turns(mv, [0.0, 0.0, 10.0], [0.0, 0.0, 1.0], 0.0, 90.0);
+            host
+        "#).expect("take_motion_parts unified pivot");
+        assert_eq!(unified.motions.len(), 1, "expected 1 unified motion, got {}", unified.motions.len());
+        assert_eq!(unified.motions[0].parts, vec!["lid".to_string(), "c.leaf".to_string()]);
     }
 }
 

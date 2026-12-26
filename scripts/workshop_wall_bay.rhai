@@ -43,11 +43,12 @@ fn make(s) {
     }
     let has_conduit = if s.contains("conduit") && s.conduit != () { s.conduit } else { true };
 
-    let mc = n::paint(n::opt(s, "cladding", "galv"));
-    let mf = n::paint(n::opt(s, "frame", "steel"));
-    let md = n::paint(n::opt(s, "dado", "concrete"));
-    let bs = n::bright();
-    let ir = n::iron();
+    let clad_nm = n::opt(s, "cladding", "galv");
+    let frame_nm = n::opt(s, "frame", "steel");
+    let dado_nm = n::opt(s, "dado", "concrete");
+    let mc = n::paint(clad_nm);
+    let mf = n::paint(frame_nm);
+    let md = n::paint(dado_nm);
 
     let hw = w / 2.0;
     let ye = -t / 2.0;               // exterior masonry wall face
@@ -118,22 +119,19 @@ fn make(s) {
 
     m.add(arch::wall_poly_with_holes("core_wall", md, outer, holes, t));
 
-    // ---- 2. Exposed steel I-beam edge columns (left built via K2 profile_sweep, right via K4 mirrored)
-    let col_sec = arch::column_ibeam_section(col_w, col_d, 16.0, 12.0);
-    let col_l = profile_sweep("col_left", mf, col_sec, [[-col_x, 0.0, 26.0], [-col_x, 0.0, clad_top]], false);
-    m.add(col_l);
-    m.add(col_l.mirrored([1.0, 0.0, 0.0]).named("col_right"));
-    // Steel baseplates + anchor bolts at column feet (mirrored left->right)
-    let bp_l = n::crate("baseplate_left", mf, [-col_x, 0.0, 13.0], col_w + 28.0, col_d + 28.0, 26.0);
-    m.add(bp_l);
-    m.add(bp_l.mirrored([1.0, 0.0, 0.0]).named("baseplate_right"));
-    for gx in [-1.0, 1.0] {
-        for gy in [-1.0, 1.0] {
-            let b_l = n::hex(`col_bolt_l_${gx}_${gy}`, bs, [-col_x + gx * (col_w / 2.0 - 18.0), gy * (col_d / 2.0 + 4.0), 26.0], [0.0, 0.0, 1.0], 22.0, 14.0);
-            m.add(b_l);
-            m.add(b_l.mirrored([1.0, 0.0, 0.0]).named(`col_bolt_r_${gx}_${gy}`));
-        }
-    }
+    // ---- 2. Exposed steel I-beam edge columns composed from `structural_column`
+    let edge_col = gen("structural_column", #{
+        height: clad_top,
+        section: "ibeam",
+        width: col_w,
+        depth: col_d,
+        baseplate: true,
+        cap: false,
+        bolts: true,
+        paint: frame_nm
+    });
+    m.place("col_left", edge_col.moved([-col_x, 0.0, 0.0]));
+    m.place("col_right", edge_col.moved([col_x, 0.0, 0.0]));
 
     // ---- 3. Lower exterior concrete dado plinth + sloped concrete drip cap
     let clad_z0 = 0.0;
@@ -243,27 +241,25 @@ fn make(s) {
     ];
     m.add(arch::trim_run_x("roof_fascia", mf, fascia_sec, -hw, hw, ye, clad_top));
 
-    // ---- 6. Exterior galvanized electrical conduit run + cast junction box (Panel B signature detail)
+    // ---- 6. Exterior galvanized electrical conduit run + composed `electrical_box` junction box
     if has_conduit {
         let cx = clear_r - 135.0;
-        let cy = ye - base_t - rdepth - 22.0;
+        let cy = ye - base_t - rdepth;
         let bz = n::hi(dado_h + 420.0, 1450.0);
-        // Cast iron NEMA/conduit junction box
-        m.add(n::cast("conduit_box", ir, [cx, cy + 4.0, bz], 130.0, 74.0, 165.0, 6.0));
-        m.add(n::corners("conduit_box_bolt", bs, [cx, cy - 33.0, bz], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0], 96.0, 130.0, 14.0, 6.0));
-        // Vertical riser up to roof fascia & horizontal drop into box
+        m.site("conduit_mount", [0.0, -1.0, 0.0], [cx, cy, bz], [140.0, 180.0]);
+        let jbox = gen("electrical_box", #{ size: [130.0, 165.0, 74.0], style: "junction", glands: "both", paint: "iron", trim: "bright" });
+        m.on_site("junction_box", jbox, "conduit_mount", #{ sink: 18.0 });
+        let conduit_y = cy - 19.0;
         let rise_top = clad_top - 110.0;
         if rise_top > bz + 200.0 {
-            m.add(tube("conduit_riser", n::galv(), [[cx, cy, bz + 75.0], [cx, cy, rise_top], [cx - 260.0, cy, rise_top]], 14.0, 8));
-            // Saddle clips holding conduit to cladding
+            m.add(tube("conduit_riser", n::galv(), [[cx, conduit_y, bz + 82.0], [cx, conduit_y, rise_top], [cx - 260.0, conduit_y, rise_top]], 14.0, 8));
             for frac in [0.28, 0.68] {
-                let sz = bz + 75.0 + (rise_top - bz - 75.0) * frac;
-                m.add(n::crate(`conduit_clip_${frac}`, mf, [cx, cy + 16.0, sz], 54.0, 26.0, 22.0));
+                let sz = bz + 82.0 + (rise_top - bz - 82.0) * frac;
+                m.add(n::crate(`conduit_clip_${frac}`, mf, [cx, conduit_y + 14.0, sz], 54.0, 26.0, 22.0));
             }
         }
-        // Lower conduit drop down into dado plinth
         if bz > 350.0 {
-            m.add(tube("conduit_drop", n::galv(), [[cx, cy, bz - 75.0], [cx, cy, 180.0], [cx, ye + 10.0, 180.0]], 14.0, 8));
+            m.add(tube("conduit_drop", n::galv(), [[cx, conduit_y, bz - 82.0], [cx, conduit_y, 180.0], [cx, ye + 10.0, 180.0]], 14.0, 8));
         }
     }
 

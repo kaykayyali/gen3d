@@ -37,7 +37,8 @@ fn make(s) {
     let deg = n::opt(s, "open", 0.0);
     if deg < 0.0 || deg > 95.0 { throw `open must be 0..95 degrees, not ${deg}`; }
 
-    let mf = n::paint(n::opt(s, "frame", "steel"));
+    let frame_nm = n::opt(s, "frame", "steel");
+    let mf = n::paint(frame_nm);
     let ml = n::paint(n::opt(s, "lid", "galv"));
     let gl = n::glass();
     let bs = n::bright();
@@ -132,23 +133,31 @@ fn make(s) {
         }
         mv.push(tube("hatch_pull", bs, [[-80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t], [-80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t + 48.0], [80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t + 48.0], [80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t]], 8.0, 8));
         mv.push(n::crate("hatch_latch", br, [0.0, -ld / 2.0 - 12.0, ch + 2.0], 54.0, 24.0, 38.0));
-        // Rear strap hinge: barrel knuckle centered on pivot (hx - 32..hx + 32), fixed flanking ear cheeks just outside (+-34..+-50)
-        for g in [-1.0, 1.0] {
-            let hx = g * (lw * 0.34);
-            mv.push(rod(`hinge_knuckle_${g}`, mf, [hx - 32.0, hy, hz], [hx + 32.0, hy, hz], 14.0, 10));
-            mv.push(n::crate(`hinge_leaf_${g}`, mf, [hx, ld / 2.0 + 11.0, hz + 8.0], 48.0, 26.0, 16.0));
-            fixed.push(n::crate(`hinge_bracket_${g}`, mf, [hx, (od / 2.0 + hy) / 2.0, ch - 34.0], 104.0, (hy - od / 2.0) + 18.0, 32.0));
-            for e in [-1.0, 1.0] {
-                fixed.push(n::crate(`hinge_ear_${g}_${e}`, mf, [hx + e * 41.0, hy, hz - 12.0], 18.0, 26.0, 38.0));
-            }
-        }
         // Negative angle about +X rotates -Y points (the front of the lid) UPWARD toward +Z!
         let ang = -deg;
         let turned = [];
         for p in mv { turned.push(p.turned(hinge_o, [1.0, 0.0, 0.0], ang)); }
         m.add(fixed);
         m.add(turned);
-        m.turns(turned, hinge_o, [1.0, 0.0, 0.0], -ang, -95.0 - ang);
+        // Rear strap hinges composed from Wave 0 `strap_hinge` sub-assembly, folded into the hatch lid's single pivot group
+        let h_reach = (hy - od / 2.0) + 18.0;
+        let sh_child = gen("strap_hinge", #{
+            leaf_len: 85.0,
+            leaf_w: 48.0,
+            knuckle_r: 14.0,
+            knuckle_w: 64.0,
+            reach: h_reach,
+            drop: 44.0,
+            open: deg,
+            paint: frame_nm,
+            trim: "bright"
+        });
+        m.place("hinge_l", sh_child.moved([-lw * 0.34, hy, hz]));
+        m.place("hinge_r", sh_child.moved([lw * 0.34, hy, hz]));
+        let move_group = turned;
+        move_group.append(m.take_motion_parts("hinge_l"));
+        move_group.append(m.take_motion_parts("hinge_r"));
+        m.turns(move_group, hinge_o, [1.0, 0.0, 0.0], -ang, -95.0 - ang);
         m.report("hatch", #{ width: w, depth: d, curb_h: ch, open_deg: deg });
     }
 

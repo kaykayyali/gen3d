@@ -1,4 +1,4 @@
-//! gen3d list | params <generator>
+//! gen3d list | catalog [--role r] [--kind k] | standards | params <generator>
 //! gen3d make  <generator> <spec.json or -> --out part.glb[,part.stl] [--quality draft|game|hero|<mm> | --triangles N] [--soften R]
 //! gen3d check <generator> <spec.json or -> [same options]          makes it, writes nothing, measures it
 //! gen3d refine <part.glb> --out finer.glb --quality hero           the same item again from the recipe in the file
@@ -87,6 +87,110 @@ fn write(m: &shape::Made, out: &str, recipe: &Value, opts: &shape::ExportOpts) {
 
 fn parse_cond(c: &str) -> Value { serde_json::from_str(c).unwrap_or_else(|_| json!(c)) }
 
+fn infer_role(h: &Value) -> &'static str {
+    if let Some(r) = h["role"].as_str() {
+        return match r {
+            "primitive" => "primitive",
+            "sub_assembly" => "sub_assembly",
+            "mount" => "mount",
+            "kit" => "kit",
+            "scene" => "scene",
+            _ => "archetype",
+        };
+    }
+    let name = h["name"].as_str().unwrap_or("");
+    match name {
+        "run" | "plate" | "turned" | "case" | "body" | "cut" => "primitive",
+        "library" => "kit",
+        "scene" | "works_room" | "works_catalogue" => "scene",
+        "lamp" | "hinged_panel" | "tube_frame" | "spoked_wheel" | "chain_loop" | "lever" | "bulb_row"
+        | "gate_valve" | "fan_ring" | "service_run" | "knife_switch" | "panel_meter" | "cartridge_fuse"
+        | "spring_mount" | "shaft_coupling" | "pedestal_bearing" | "flywheel" | "flyball_governor"
+        | "lubricator" | "silencer" | "valve_tag" | "louver_bank" | "axial_fan" | "ladder_section"
+        | "strap_hinge" | "structural_column" | "electrical_box" => "sub_assembly",
+        _ => "archetype",
+    }
+}
+
+fn standards_json() -> Value {
+    json!({
+        "ok": true,
+        "units": "mm",
+        "source": "scripts/_standards.rhai",
+        "ergonomics": {
+            "seat_h": 450, "desk_h": 750, "bench_h": 900,
+            "handle_h": 1000, "handrail_h": 1020,
+            "door_w": 900, "door_h": 2100, "headroom_min": 2100,
+            "stair_rise": 175, "stair_run": 270,
+            "ladder_width": 420, "ladder_rung_pitch": 300, "ladder_standoff": 170, "ladder_cage_start": 2150,
+            "grip_dia": 32
+        },
+        "modular_grid": { "bay_w": 4000, "bay_h": 3600, "wall_t": 250, "slab_t": 200 },
+        "art_style_curves": {
+            "realistic": { "trim_scale": 1.0, "hardware_scale": 1.0, "atlas_default": false },
+            "styled":    { "trim_scale": 1.35, "hardware_scale": 1.35, "atlas_default": true },
+            "cartoony":  { "trim_scale": 1.70, "hardware_scale": 1.75, "atlas_default": true }
+        }
+    })
+}
+
+fn role_order(r: &str) -> u8 {
+    match r { "primitive" => 0, "sub_assembly" => 1, "mount" => 2, "kit" => 3, "archetype" => 4, "scene" => 5, _ => 6 }
+}
+
+fn catalog_json(all: &[Value], role_filter: Option<&str>, kind_filter: Option<&str>) -> Value {
+    let mut items: Vec<Value> = all.iter().filter_map(|h| {
+        let role = infer_role(h);
+        if let Some(rf) = role_filter { if role != rf { return None; } }
+        let kind = h["fits"]["kind"].as_str().or_else(|| h["kind"].as_str()).unwrap_or("").to_string();
+        if let Some(kf) = kind_filter { if kind != kf { return None; } }
+        let ports: Vec<Value> = if let Some(arr) = h["fits"]["ports"].as_array().or_else(|| h["ports"].as_array()) {
+            arr.clone()
+        } else {
+            vec![]
+        };
+        let places: Vec<String> = if let Some(obj) = h["places"].as_object() {
+            let mut ks: Vec<String> = obj.keys().cloned().collect();
+            ks.sort();
+            ks
+        } else if let Some(arr) = h["sites"].as_array() {
+            arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+        } else {
+            vec![]
+        };
+        let mut entry = json!({
+            "name": h["name"],
+            "role": role,
+            "makes": h["makes"],
+            "kind": if kind.is_empty() { Value::Null } else { json!(kind) },
+            "ports": ports,
+            "places": places,
+            "moves": !h["moves"].is_null(),
+            "script": h["script"],
+        });
+        if h["name"] == "library" {
+            if let Some(mods) = h["gens"].as_object() {
+                let mut names: Vec<String> = mods.keys().cloned().collect();
+                names.sort();
+                entry["kit_modules"] = json!(names);
+            }
+        }
+        Some(entry)
+    }).collect();
+    items.sort_by(|a, b| {
+        let ra = role_order(a["role"].as_str().unwrap_or(""));
+        let rb = role_order(b["role"].as_str().unwrap_or(""));
+        ra.cmp(&rb).then_with(|| a["name"].as_str().unwrap_or("").cmp(b["name"].as_str().unwrap_or("")))
+    });
+    let mut counts = serde_json::Map::new();
+    for it in &items {
+        let r = it["role"].as_str().unwrap_or("unknown");
+        let n = counts.get(r).and_then(Value::as_u64).unwrap_or(0) + 1;
+        counts.insert(r.into(), json!(n));
+    }
+    json!({ "ok": true, "counts": counts, "items": items })
+}
+
 fn main() {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
     if a.first().map(String::as_str) == Some("pack") {
@@ -103,7 +207,7 @@ fn main() {
     }
     let mut opt = |name: &str| a.iter().position(|x| x == name).map(|i| { if i + 1 >= a.len() { no(2, vec![format!("{name} needs a value")]) } let v = a.remove(i + 1); a.remove(i); v });
     let (out, qual, tris, soft, ref_, levels) = (opt("--out"), opt("--quality"), opt("--triangles"), opt("--soften"), opt("--against"), opt("--levels"));
-    let (state, art_arg) = (opt("--condition"), opt("--art-style"));
+    let (state, art_arg, role_arg, kind_arg) = (opt("--condition"), opt("--art-style"), opt("--role"), opt("--kind"));
     let mut flag = |name: &str| a.iter().position(|x| x == name).map(|i| { a.remove(i); true }).unwrap_or(false);
     let (f_atlas, f_no_atlas, f_godot, f_collision) = (flag("--atlas"), flag("--no-atlas"), flag("--godot"), flag("--collision"));
     if f_atlas && f_no_atlas { no(2, vec!["give --atlas or --no-atlas, not both".into()]) }
@@ -157,6 +261,8 @@ fn main() {
     let glb = |f: &str| measure::read(f).unwrap_or_else(|e| no(2, vec![e]));
     match w[..] {
         ["materials"] => stop(0, shape::materials::list()),
+        ["standards"] => stop(0, standards_json()),
+        ["catalog"] => stop(0, catalog_json(&help(), role_arg.as_deref(), kind_arg.as_deref())),
         ["list"] => stop(0, help().iter().map(|h| json!({"name": h["name"], "makes": h["makes"]})).collect()),
         ["params", g] => match help().into_iter().find(|h| h["name"] == g) { Some(h) => stop(0, h), None => no(2, vec![format!("there is no generator {g}; see gen3d list")]) },
         ["make", g, file] if out.is_some() => {
@@ -236,6 +342,6 @@ fn main() {
             if let Some(o) = m.report.as_object_mut() { o.remove("sites"); }
             stop(0, m.report)
         }
-        _ => no(2, vec!["use: gen3d list | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--no-atlas] [--godot] [--collision] | check <g> <spec> | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] | pack check|build <manifest.yaml> [--out dir] [--art-style s] [--quality q] [--godot] [--collision] [--lods] [--theme t] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
+        _ => no(2, vec!["use: gen3d list | catalog [--role r] [--kind k] | standards | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--no-atlas] [--godot] [--collision] | check <g> <spec> | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] | pack check|build <manifest.yaml> [--out dir] [--art-style s] [--quality q] [--godot] [--collision] [--lods] [--theme t] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
     }
 }
