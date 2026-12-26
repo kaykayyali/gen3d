@@ -143,6 +143,12 @@ swept! {
     roller_shutter "roller_shutter" |d| json!({"box": [d.f(1500.0, 3800.0), d.f(150.0, 360.0), d.f(2000.0, 3400.0)], "open": d.f(0.0, 0.80), "curtain": d.of(&["galv", "steel", "bone"]), "hoist": d.of(&["switch", "chain", "none"])});
     street_awning "street_awning" |d| json!({"width": d.f(1200.0, 4800.0), "depth": d.f(650.0, 1800.0), "pitch": d.f(6.0, 22.0), "support": d.of(&["brackets", "tie_rods"]), "roof": d.of(&["galv", "oxblood", "steel"])});
     rain_downspout "rain_downspout" |d| json!({"height": d.f(1600.0, 5000.0), "radius": d.f(34.0, 72.0), "offset": d.f(80.0, 320.0), "section": d.of(&["round", "square"]), "shoe": d.of(&["kickout", "drain"]), "paint": d.of(&["galv", "steel", "copper"])});
+    // Wave A1 warehouse roofs & rooftop equipment (4000 x 4000 mm bay grid)
+    warehouse_roof_bay "warehouse_roof_bay" |d| json!({"box": [d.f(2200.0, 5400.0), d.f(2200.0, 5400.0), d.f(160.0, 280.0)], "mode": d.of(&["flat", "shed", "gable"]), "pitch": d.f(6.0, 22.0), "parapet_h": d.f(320.0, 1050.0), "parapets": d.of(&["front", "sides", "back", "all", "none"]), "opening": d.of(&["none", "skylight", "hatch"])});
+    roof_skylight_hatch "roof_skylight_hatch" |d| json!({"kind": d.of(&["skylight", "hatch"]), "size": [d.f(700.0, 2400.0), d.f(700.0, 1800.0)], "curb_h": d.f(170.0, 420.0), "open": d.f(0.0, 90.0), "cols": d.of(&[0, 1, 2, 4])});
+    rooftop_ac_unit "rooftop_ac_unit" |d| json!({"box": [d.f(800.0, 2000.0), d.f(650.0, 1450.0), d.f(600.0, 1200.0)], "fans": d.of(&[1, 2]), "angle": d.f(0.0, 360.0), "paint": d.of(&["galv", "bone", "steel"])});
+    rooftop_water_tank "rooftop_water_tank" |d| json!({"diameter": d.f(2300.0, 4000.0), "barrel_h": d.f(2300.0, 3800.0), "leg_h": d.f(1900.0, 4400.0), "hoops": d.n(5, 10), "ladder": d.of(&[true, false])});
+    eaves_gutter "eaves_gutter" |d| json!({"length": d.f(1200.0, 5600.0), "width": d.f(110.0, 220.0), "depth": d.f(100.0, 180.0), "section": d.of(&["box", "half_round"]), "outlet": d.of(&["left", "center", "right", "none"]), "closed_ends": d.of(&[true, false])});
 }
 
 #[test]
