@@ -137,6 +137,12 @@ swept! {
     pump_set "pump_set" |d| json!({"box": [d.f(1020.0, 1750.0), d.f(560.0, 960.0), d.f(820.0, 1450.0)], "plinth": d.f(60.0, 180.0), "paint": d.of(&["oxblood", "steel"])});
     store_shelf "store_shelf" |d| json!({"box": [d.f(820.0, 1950.0), d.f(360.0, 680.0), d.f(1620.0, 2450.0)], "seed": d.n(1, 50), "load": d.of(&[true, false])});
     work_bench "work_bench" |d| json!({"box": [d.f(1020.0, 2100.0), d.f(620.0, 920.0), d.f(1520.0, 2100.0)], "board": d.of(&[true, false])});
+    // modular workshop / industrial street frontage (4000 x 3600 x 250 mm bay kit)
+    workshop_wall_bay "workshop_wall_bay" |d| json!({"box": [d.f(2200.0, 5200.0), d.f(180.0, 360.0), d.f(2900.0, 4400.0)], "layout": d.of(&["clerestory", "shutter", "door_window", "solid"]), "cladding": d.of(&["galv", "steel", "oxblood"]), "dado_height": d.of(&[0.0, 750.0, 900.0, 1100.0]), "conduit": d.of(&[true, false])});
+    factory_window "factory_window" |d| json!({"box": [d.f(750.0, 3400.0), d.f(140.0, 360.0), d.f(600.0, 2200.0)], "cols": d.of(&[0, 2, 4, 6]), "rows": d.of(&[0, 1, 2, 3]), "open": d.f(0.0, 42.0), "frame": d.of(&["steel", "iron", "oxblood"])});
+    roller_shutter "roller_shutter" |d| json!({"box": [d.f(1500.0, 3800.0), d.f(150.0, 360.0), d.f(2000.0, 3400.0)], "open": d.f(0.0, 0.80), "curtain": d.of(&["galv", "steel", "bone"]), "hoist": d.of(&["switch", "chain", "none"])});
+    street_awning "street_awning" |d| json!({"width": d.f(1200.0, 4800.0), "depth": d.f(650.0, 1800.0), "pitch": d.f(6.0, 22.0), "support": d.of(&["brackets", "tie_rods"]), "roof": d.of(&["galv", "oxblood", "steel"])});
+    rain_downspout "rain_downspout" |d| json!({"height": d.f(1600.0, 5000.0), "radius": d.f(34.0, 72.0), "offset": d.f(80.0, 320.0), "section": d.of(&["round", "square"]), "shoe": d.of(&["kickout", "drain"]), "paint": d.of(&["galv", "steel", "copper"])});
 }
 
 #[test]
