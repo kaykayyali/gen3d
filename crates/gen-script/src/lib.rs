@@ -130,6 +130,7 @@ fn engine() -> Engine {
     e.register_fn("fitting", || FITTING);
     e.register_fn("screw_steel", || SCREW);
     e.register_fn("art_style", || shape::style::get().as_str().to_string());
+    e.register_fn("detail_level", || shape::quality::detail_level());
     // solids; every one is closed, with UVs at the engine's texel density
     e.register_fn("slab", |n: &str, m: Material, w: Dynamic, d: Dynamic, h: Dynamic, corner: Dynamic, bevel: Dynamic| -> Result<Part, Box<EvalAltResult>> {
         let (w, d, h) = (f(&w)?, f(&d)?, f(&h)?);
@@ -224,6 +225,25 @@ fn engine() -> Engine {
             hs.push(pts2(&arr)?);
         }
         poly::extrude_poly(n, m, &pts2(&outer)?, &hs, f(&h)?).map_err(|e| e.into())
+    });
+    e.register_fn("fillet_poly", |pts: Array, r: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let out = poly::fillet_poly(&pts2(&pts)?, f(&r)?, 4).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(out.into_iter().map(|q| Dynamic::from_array(vec![Dynamic::from_float(q[0]), Dynamic::from_float(q[1])])).collect())
+    });
+    e.register_fn("fillet_poly", |pts: Array, r: Dynamic, steps: i64| -> Result<Array, Box<EvalAltResult>> {
+        let out = poly::fillet_poly(&pts2(&pts)?, f(&r)?, steps.max(1) as usize).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(out.into_iter().map(|q| Dynamic::from_array(vec![Dynamic::from_float(q[0]), Dynamic::from_float(q[1])])).collect())
+    });
+    e.register_fn("extrude_beveled", |n: &str, m: Material, outer: Array, h: Dynamic, bevel: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        poly::extrude_beveled(n, m, &pts2(&outer)?, &[], f(&h)?, f(&bevel)?).map_err(|e| e.into())
+    });
+    e.register_fn("extrude_beveled", |n: &str, m: Material, outer: Array, holes: Array, h: Dynamic, bevel: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let mut hs = Vec::with_capacity(holes.len());
+        for q in holes {
+            let arr = q.into_array().map_err(|t| format!("extrude_beveled {n}: each hole is a list of [x, y], not {t}"))?;
+            hs.push(pts2(&arr)?);
+        }
+        poly::extrude_beveled(n, m, &pts2(&outer)?, &hs, f(&h)?, f(&bevel)?).map_err(|e| e.into())
     });
     // K2: sweep an arbitrary (concave OK) 2D cross-section along a 3D path (open or closed) with planar miter corners
     e.register_fn("profile_sweep", |n: &str, m: Material, section: Array, path: Array, closed: bool| -> Result<Part, Box<EvalAltResult>> {
@@ -744,6 +764,33 @@ mod tests {
         "#).expect("take_motion_parts unified pivot");
         assert_eq!(unified.motions.len(), 1, "expected 1 unified motion, got {}", unified.motions.len());
         assert_eq!(unified.motions[0].parts, vec!["lid".to_string(), "c.leaf".to_string()]);
+    }
+    #[test]
+    fn rhai_fillet_extrude_beveled_and_hardware_kit_produce_closed_solids() {
+        let mut e = engine();
+        let mut all = rhai::module_resolvers::ModuleResolversCollection::new();
+        for d in dirs() { all.push(rhai::module_resolvers::FileModuleResolver::new_with_path(d)); }
+        e.set_module_resolver(all);
+        let src = r#"
+            import "_hardware" as hw;
+            import "_works" as n;
+            let m = model();
+            let dl = detail_level();
+            if dl < 0 || dl > 2 { throw `bad detail_level ${dl}`; }
+            let f = fillet_poly([[-60.0, -40.0], [60.0, -40.0], [60.0, 40.0], [-60.0, 40.0]], 10.0, 3);
+            m.add(extrude_beveled("bp", n::steel(), f, 16.0, 2.5));
+            m.add(hw::bevel_box("bb", n::steel(), [0.0, 0.0, 40.0], 80.0, 60.0, 24.0, 3.0));
+            m.add(hw::bolt_washer("bw", n::bright(), [0.0, 0.0, 52.0], [0.0, 0.0, 1.0], 14.0, 8.0));
+            m.add(hw::cable_gland("cg", n::brass(), n::bright(), [40.0, 0.0, 40.0], [1.0, 0.0, 0.0], 14.0, 36.0));
+            m.add(hw::mount_ear_xy("me", n::steel(), n::bright(), [60.0, 0.0, 0.0], 0.0, 36.0, 42.0, 10.0, true));
+            m.add(hw::gusset_yz("gs", n::steel(), [0.0, 30.0, 0.0], 40.0, 40.0, 8.0, 1.5));
+            m.add(hw::handle_grip("hg", n::iron(), n::rubber(), [-40.0, 0.0, 40.0], 40.0, 44.0, 8.0));
+            m.add(hw::airfoil_blade("af", n::steel(), 40.0, 180.0, 100.0, 56.0, 42.0, 10.0, 30.0, 12.0));
+            m
+        "#;
+        let m: Model = e.eval(src).expect("hardware kit eval");
+        let made = finish(m.parts, m.ports, m.frames).expect("all hardware parts valid");
+        assert!(made.parts.iter().all(|p| p.faults().is_empty() && p.volume() > 0.0));
     }
 }
 

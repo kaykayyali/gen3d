@@ -372,7 +372,216 @@ pub fn extrude_poly(name: &str, material: Material, outer_raw: &[P2], holes_raw:
     Ok(p.outward())
 }
 
-/// K3: Loft an arbitrary (concave OK) 2D cross-section across arbitrarily oriented 3D `Frame`s.
+/// Fillet every corner (convex or concave) of a 2D polygon with a circular arc clamped to avoid edge overlap.
+pub fn fillet_poly(raw: &[P2], radius: f64, steps: usize) -> Result<Vec<P2>, String> {
+    let pts = clean_ring(raw)?;
+    if radius <= 1e-6 {
+        return Ok(pts);
+    }
+    let n = pts.len();
+    let mut out: Vec<P2> = Vec::with_capacity(n * (steps.clamp(1, 8) + 1));
+    for i in 0..n {
+        let prev = pts[(i + n - 1) % n];
+        let curr = pts[i];
+        let next = pts[(i + 1) % n];
+        let e0 = [curr[0] - prev[0], curr[1] - prev[1]];
+        let e1 = [next[0] - curr[0], next[1] - curr[1]];
+        let l0 = e0[0].hypot(e0[1]);
+        let l1 = e1[0].hypot(e1[1]);
+        if l0 < 1e-6 || l1 < 1e-6 { continue; }
+        let u0 = [e0[0] / l0, e0[1] / l0];
+        let u1 = [e1[0] / l1, e1[1] / l1];
+        let dot_u = (u0[0] * u1[0] + u0[1] * u1[1]).clamp(-1.0, 1.0);
+        let turn = dot_u.acos();
+        if turn < 1e-3 || turn > std::f64::consts::PI - 1e-3 {
+            out.push(curr);
+            continue;
+        }
+        let tan_half = (0.5 * turn).tan();
+        let d = (radius * tan_half).min(0.42 * l0.min(l1));
+        if d < 1e-4 {
+            out.push(curr);
+            continue;
+        }
+        let r_eff = d / tan_half;
+        let t_start = [curr[0] - u0[0] * d, curr[1] - u0[1] * d];
+        let cr = u0[0] * u1[1] - u0[1] * u1[0];
+        let sgn = if cr >= 0.0 { 1.0 } else { -1.0 };
+        let n0 = [-sgn * u0[1], sgn * u0[0]];
+        let center = [t_start[0] + n0[0] * r_eff, t_start[1] + n0[1] * r_eff];
+        let a0 = (t_start[1] - center[1]).atan2(t_start[0] - center[0]);
+        let k = crate::quality::steps(steps.clamp(1, 8), r_eff, turn).clamp(1, 12);
+        for s in 0..=k {
+            let a = a0 + sgn * turn * (s as f64 / k as f64);
+            let q = [center[0] + r_eff * a.cos(), center[1] + r_eff * a.sin()];
+            if out.last().is_none_or(|&last| dist2(last, q) > 1e-5) {
+                out.push(q);
+            }
+        }
+    }
+    clean_ring(&out)
+}
+
+/// Shift every edge of a 2D loop along its left normal by `inset` (inward for CCW outer, outward for CW hole).
+fn offset_loop(ring: &[P2], inset: f64) -> Result<Vec<P2>, String> {
+    let n = ring.len();
+    if n < 3 {
+        return Err("offset_loop needs >= 3 points".into());
+    }
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let prev = ring[(i + n - 1) % n];
+        let curr = ring[i];
+        let next = ring[(i + 1) % n];
+        let e0 = [curr[0] - prev[0], curr[1] - prev[1]];
+        let e1 = [next[0] - curr[0], next[1] - curr[1]];
+        let l0 = e0[0].hypot(e0[1]);
+        let l1 = e1[0].hypot(e1[1]);
+        if l0 < 1e-9 || l1 < 1e-9 {
+            return Err("offset_loop hit degenerate edge".into());
+        }
+        let u0 = [e0[0] / l0, e0[1] / l0];
+        let u1 = [e1[0] / l1, e1[1] / l1];
+        let n0 = [-u0[1], u0[0]];
+        let n1 = [-u1[1], u1[0]];
+        let denom = u0[0] * u1[1] - u0[1] * u1[0];
+        let mut cand = if denom.abs() < 1e-6 {
+            [curr[0] + n0[0] * inset, curr[1] + n0[1] * inset]
+        } else {
+            let dp = [(n1[0] - n0[0]) * inset, (n1[1] - n0[1]) * inset];
+            let t = (dp[0] * u1[1] - dp[1] * u1[0]) / denom;
+            [curr[0] + n0[0] * inset + u0[0] * t, curr[1] + n0[1] * inset + u0[1] * t]
+        };
+        let off = [cand[0] - curr[0], cand[1] - curr[1]];
+        let ol = off[0].hypot(off[1]);
+        let max_miter = 2.2 * inset;
+        if ol > max_miter && ol > 1e-9 {
+            let k = max_miter / ol;
+            cand = [curr[0] + off[0] * k, curr[1] + off[1] * k];
+        }
+        out.push(cand);
+    }
+    Ok(out)
+}
+
+/// K1b: Extrude an arbitrary (concave OK) 2D polygon with optional inner holes along +Z with quarter-round/chamfered top & bottom bevels.
+pub fn extrude_beveled(name: &str, material: Material, outer_raw: &[P2], holes_raw: &[Vec<P2>], height: f64, bevel: f64) -> Result<Part, String> {
+    if height <= 1e-6 {
+        return Err(format!("extrude_beveled {name}: height must be above 0, not {height}"));
+    }
+    let (b_raw, steps) = crate::style::get().slab_bevel(bevel, height);
+    if b_raw <= 1e-6 {
+        return extrude_poly(name, material, outer_raw, holes_raw, height);
+    }
+    let mut outer = clean_ring(outer_raw)?;
+    if area2(&outer) < 0.0 { outer.reverse(); }
+    let mut holes: Vec<Vec<P2>> = Vec::with_capacity(holes_raw.len());
+    for hr in holes_raw {
+        let mut h = clean_ring(hr)?;
+        if area2(&h) > 0.0 { h.reverse(); }
+        holes.push(h);
+    }
+    let outer_area = area2(&outer);
+
+    // Clamp bevel so neither outer nor any hole self-intersects or flips sign at full inset
+    let mut b = b_raw.min(0.42 * height);
+    let mut safe_ok = false;
+    for _ in 0..5 {
+        let ok_o = offset_loop(&outer, b).ok().filter(|r| !self_intersects(r) && area2(r) > 0.05 * outer_area);
+        let ok_h = holes.iter().all(|h| {
+            let ha = area2(h);
+            offset_loop(h, b).ok().is_some_and(|r| !self_intersects(&r) && area2(&r) < 0.5 * ha)
+        });
+        if ok_o.is_some() && ok_h {
+            if let Some(oi) = ok_o {
+                let hi_ok = holes.iter().all(|h| {
+                    offset_loop(h, b).ok().is_some_and(|r| r.iter().all(|&pt| point_in_poly(pt, &oi)))
+                });
+                if hi_ok { safe_ok = true; break; }
+            }
+        }
+        b *= 0.5;
+    }
+    if !safe_ok || b <= 1e-4 {
+        return extrude_poly(name, material, outer_raw, holes_raw, height);
+    }
+
+    // Profile levels: (inset, z) from bottom cap (inset=b, z=0) -> vertical walls -> top cap (inset=b, z=height)
+    let mut levels: Vec<(f64, f64)> = Vec::with_capacity(2 * (steps + 1));
+    for k in 0..=steps {
+        let a = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64;
+        levels.push((b * (1.0 - a.sin()), b * (1.0 - a.cos())));
+    }
+    for k in (0..=steps).rev() {
+        let a = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64;
+        levels.push((b * (1.0 - a.sin()), height - b * (1.0 - a.cos())));
+    }
+
+    let outer_in = offset_loop(&outer, b)?;
+    let holes_in: Vec<Vec<P2>> = holes.iter().map(|h| offset_loop(h, b)).collect::<Result<_, _>>()?;
+    let (cap_pts, cap_tris) = triangulate_2d(&outer_in, &holes_in)?;
+
+    let mut p = Part::new(name, material);
+    let nl = levels.len();
+    let nc = cap_pts.len() as u32;
+    // Cap vertices: 0..nc = bottom (z = 0), nc..2*nc = top (z = height)
+    for &q in &cap_pts { p.v.push([q[0], q[1], 0.0]); }
+    for &q in &cap_pts { p.v.push([q[0], q[1], height]); }
+    for &[i0, i1, i2] in &cap_tris {
+        let (a, b2, c) = (cap_pts[i0], cap_pts[i1], cap_pts[i2]);
+        p.tri([i0 as u32, i2 as u32, i1 as u32], [a, c, b2]);
+        p.tri([nc + i0 as u32, nc + i1 as u32, nc + i2 as u32], [a, b2, c]);
+    }
+
+    // Side & bevel quad strips for outer loop and each hole loop, sharing cap vertices at li == 0 and li == nl - 1
+    let all_loops: Vec<&[P2]> = std::iter::once(outer.as_slice()).chain(holes.iter().map(Vec::as_slice)).collect();
+    let mut vs = vec![0.0; nl];
+    for li in 1..nl {
+        vs[li] = vs[li - 1] + (levels[li].0 - levels[li - 1].0).hypot(levels[li].1 - levels[li - 1].1);
+    }
+    let mut cap_start = 0u32;
+    for ring in all_loops {
+        let rn = ring.len();
+        let mid_base = p.v.len() as u32;
+        let mut rings_2d: Vec<Vec<P2>> = Vec::with_capacity(nl);
+        for (li, &(ins, z)) in levels.iter().enumerate() {
+            let r2 = if ins <= 1e-9 { ring.to_vec() } else { offset_loop(ring, ins)? };
+            if li > 0 && li + 1 < nl {
+                for &q in &r2 { p.v.push([q[0], q[1], z]); }
+            }
+            rings_2d.push(r2);
+        }
+        let vid = |li: usize, k: usize| -> u32 {
+            if li == 0 {
+                cap_start + k as u32
+            } else if li + 1 == nl {
+                nc + cap_start + k as u32
+            } else {
+                mid_base + ((li - 1) * rn + k) as u32
+            }
+        };
+        for li in 0..nl - 1 {
+            let r0 = &rings_2d[li];
+            let r1 = &rings_2d[li + 1];
+            let mut u0 = vec![0.0; rn + 1];
+            let mut u1 = vec![0.0; rn + 1];
+            for k in 0..rn {
+                u0[k + 1] = u0[k] + dist2(r0[k], r0[(k + 1) % rn]);
+                u1[k + 1] = u1[k] + dist2(r1[k], r1[(k + 1) % rn]);
+            }
+            for k in 0..rn {
+                let k1 = (k + 1) % rn;
+                p.quad(
+                    [vid(li, k), vid(li, k1), vid(li + 1, k1), vid(li + 1, k)],
+                    [[u0[k], vs[li]], [u0[k1], vs[li]], [u1[k1], vs[li + 1]], [u1[k], vs[li + 1]]],
+                );
+            }
+        }
+        cap_start += rn as u32;
+    }
+
+    Ok(p.outward())
+}
 /// Every ring must have the same point count (>= 3). End caps use ear-clipping (safe for concave outlines).
 pub fn loft_frames(name: &str, material: Material, rings: &[(Frame, Vec<P2>)], caps: bool) -> Result<Part, String> {
     if rings.len() < 2 {
@@ -615,5 +824,29 @@ mod tests {
         assert!((a.volume() - b.volume()).abs() < 1e-3, "a={} b={}", a.volume(), b.volume());
         let (lo, hi) = b.bounds();
         assert!((lo[0] - (-300.0)).abs() < 1e-6 && (hi[0] - (-100.0)).abs() < 1e-6, "{lo:?} {hi:?}");
+    }
+
+    #[test]
+    fn fillet_poly_and_extrude_beveled_work_across_styles() {
+        let l_shape = vec![
+            [0.0, 0.0], [200.0, 0.0], [200.0, 80.0],
+            [90.0, 80.0], [90.0, 180.0], [0.0, 180.0],
+        ];
+        let filleted = fillet_poly(&l_shape, 12.0, 3).unwrap();
+        assert!(filleted.len() > l_shape.len(), "expected filleted corners");
+        assert!(!self_intersects(&filleted), "fillet_poly must not self-intersect");
+
+        let rect = vec![[-100.0, -80.0], [100.0, -80.0], [100.0, 80.0], [-100.0, 80.0]];
+        let hole = vec![[-40.0, -30.0], [40.0, -30.0], [40.0, 30.0], [-40.0, 30.0]];
+        let prev = crate::style::get();
+        for st in [crate::style::ArtStyle::Realistic, crate::style::ArtStyle::Styled, crate::style::ArtStyle::Cartoony] {
+            crate::style::set(st);
+            let p = extrude_beveled("bev_plate", FITTING, &rect, &[hole.clone()], 24.0, 3.5).unwrap();
+            assert!(p.faults().is_empty(), "{st:?}: {:?}", p.faults());
+            assert!(p.volume() > 0.0);
+        }
+        crate::style::set(prev);
+        let pl = extrude_beveled("bev_l", FITTING, &filleted, &[], 20.0, 3.0).unwrap();
+        assert!(pl.faults().is_empty(), "{:?}", pl.faults());
     }
 }

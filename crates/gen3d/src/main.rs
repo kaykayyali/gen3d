@@ -130,7 +130,8 @@ fn standards_json() -> Value {
             "realistic": { "trim_scale": 1.0, "hardware_scale": 1.0, "atlas_default": false },
             "styled":    { "trim_scale": 1.35, "hardware_scale": 1.35, "atlas_default": true },
             "cartoony":  { "trim_scale": 1.70, "hardware_scale": 1.75, "atlas_default": true }
-        }
+        },
+        "detail_tiers": { "draft": 0, "game": 1, "hero": 2 }
     })
 }
 

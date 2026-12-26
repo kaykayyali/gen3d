@@ -1,12 +1,14 @@
 // Reusable framed or tie-barred rain-shedding louver vent bank.
-// Back mounting plane sits at Z = 0 facing -Z; angled slats protrude along +Z.
-// Width along X [-w/2..+w/2], height along Y [-h/2..+h/2].
+// Med/Hero detail uses beveled perimeter frames, corner mounting screws, and swept Z-profile rain-hook blades.
+// Back mounting plane sits at Z = 0 facing -Z; blades protrude along +Z.
 import "_works" as n;
+import "_arch" as arch;
 import "_standards" as std;
+import "_hardware" as hw;
 
 fn help() {
     #{ role: "sub_assembly",
-       makes: "a reusable framed or tie-barred angled louver vent panel for HVAC cabinets, mechanical walls, lockers and generator enclosures",
+       makes: "a reusable framed or tie-barred rain-hook louver vent panel for HVAC cabinets, mechanical walls, lockers and generator enclosures",
        fits: #{ kind: "vent", min: [300, 200, 20], max: [2400, 1600, 100], styles: ["industrial", "old works"], ports: ["mount"] },
        units: "mm",
        fields: #{
@@ -48,21 +50,35 @@ fn make(s) {
 
     let ms = n::paint(n::opt(s, "paint", "steel"));
     let mf = n::paint(n::opt(s, "trim", "iron"));
+    let bs = n::bright();
+    let dl = detail_level();
     let m = model();
 
-    let ft = if framed { std::style_scale(22.0, 1.2, 1.4) } else { 0.0 };
+    let ft = if framed { std::style_scale(24.0, 1.15, 1.35) } else { 0.0 };
     let inner_h = h - 2.0 * ft;
     let inner_w = w - 2.0 * ft;
     let slat_t = std::style_scale(10.0, 1.2, 1.35);
     let slat_d = dep * 0.92;
-    let slat_w = if framed { inner_w + 16.0 } else { w };
+    let slat_w = if framed { inner_w + 14.0 } else { w };
 
     if framed {
-        // Perimeter box channel frame sitting at Z = 0..dep
-        m.add(n::crate("frame_bot", mf, [0.0, -h / 2.0 + ft / 2.0, dep / 2.0], w, ft, dep));
-        m.add(n::crate("frame_top", mf, [0.0, h / 2.0 - ft / 2.0, dep / 2.0], w, ft, dep));
-        m.add(n::crate("frame_l", mf, [-w / 2.0 + ft / 2.0, 0.0, dep / 2.0], ft, inner_h + 4.0, dep));
-        m.add(n::crate("frame_r", mf, [w / 2.0 - ft / 2.0, 0.0, dep / 2.0], ft, inner_h + 4.0, dep));
+        if dl >= 1 {
+            // Beveled flanged perimeter housing with corner mounting screws
+            let f_out = fillet_poly(arch::rect2(0.0, 0.0, w, h), 8.0, 2);
+            let f_in = arch::rect2(0.0, 0.0, inner_w, inner_h);
+            m.add(extrude_beveled("frame", mf, f_out, [f_in], dep, 2.2));
+            for gx in [-1.0, 1.0] {
+                for gy in [-1.0, 1.0] {
+                    let bo = [gx * (w / 2.0 - ft * 0.50), gy * (h / 2.0 - ft * 0.50), dep];
+                    m.add(hw::bolt_washer(`frame_bolt_${gx}_${gy}`, bs, bo, [0.0, 0.0, 1.0], n::lo(ft * 0.45, 12.0), 4.5));
+                }
+            }
+        } else {
+            m.add(n::crate("frame_bot", mf, [0.0, -h / 2.0 + ft / 2.0, dep / 2.0], w, ft, dep));
+            m.add(n::crate("frame_top", mf, [0.0, h / 2.0 - ft / 2.0, dep / 2.0], w, ft, dep));
+            m.add(n::crate("frame_l", mf, [-w / 2.0 + ft / 2.0, 0.0, dep / 2.0], ft, inner_h + 4.0, dep));
+            m.add(n::crate("frame_r", mf, [w / 2.0 - ft / 2.0, 0.0, dep / 2.0], ft, inner_h + 4.0, dep));
+        }
     } else {
         // Twin recessed rear tie-bars anchoring every slat into one solid rig
         let bar_w = std::style_scale(18.0, 1.15, 1.35);
@@ -71,18 +87,31 @@ fn make(s) {
         }
     }
 
-    // Angled slats spanning X, tilted around X so rain sheds toward -Y (down) and +Z (out)
-    let pitch_pad = slat_t * 1.1;
+    // Center mullion stiffener on wide hero/med vents
+    if dl >= 1 && w >= 900.0 {
+        m.add(n::crate("mid_mullion", mf, [0.0, 0.0, 5.0], 16.0, inner_h + 4.0, 10.0));
+    }
+
+    let pitch_pad = slat_t * 1.4;
     let y0 = -inner_h / 2.0 + pitch_pad;
     let y1 = inner_h / 2.0 - pitch_pad;
-    if y1 <= y0 + 10.0 {
+    let use_z = dl >= 1 && dep >= 22.0 && (y1 - y0) / n::hi(1.0, (n_slats - 1).to_float()) >= 18.0;
+    if use_z {
+        let z_raw = hw::z_louver_profile(dep * 0.88, n::lo(4.5, dep * 0.14));
+        // Along +X: local x = -Y, local y = -Z -> map [up_y, proj_z] -> [-up_y, -proj_z]
+        let z_sec = [];
+        for pt in z_raw { z_sec.push([-pt[0], -pt[1]]); }
+        for i in 0..n_slats {
+            let sy = if y1 <= y0 + 10.0 { 0.0 } else { y0 + (y1 - y0) * i.to_float() / (n_slats - 1).to_float() };
+            m.add(profile_sweep(`slat_${i}`, ms, z_sec, [[-slat_w / 2.0, sy, 2.0], [slat_w / 2.0, sy, 2.0]], false));
+        }
+    } else if y1 <= y0 + 10.0 {
         let slat = n::crate("slat_0", ms, [0.0, 0.0, dep * 0.50], slat_w, slat_t, slat_d)
             .turned([0.0, 0.0, dep * 0.50], [1.0, 0.0, 0.0], ang);
         m.add(slat);
     } else {
         for i in 0..n_slats {
             let sy = y0 + (y1 - y0) * i.to_float() / (n_slats - 1).to_float();
-            // Center of slat at Z = dep * 0.45 so tilted rear edge reaches Z <= 4 mm (flush with tie-bars / mount plane)
             let scz = dep * 0.46;
             let slat = n::crate(`slat_${i}`, ms, [0.0, sy, scz], slat_w, slat_t, slat_d)
                 .turned([0.0, sy, scz], [1.0, 0.0, 0.0], ang);
@@ -92,6 +121,6 @@ fn make(s) {
 
     m.site("back", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [w, h]);
     m.port("mount", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], #{ kind: "surface_mount", size: w, gender: "male", radius: n::lo(w, h) / 2.0 });
-    m.report("louver_bank", #{ width: w, height: h, depth: dep, slats: n_slats, framed: framed });
+    m.report("louver_bank", #{ width: w, height: h, depth: dep, slats: n_slats, framed: framed, detail: dl });
     m
 }

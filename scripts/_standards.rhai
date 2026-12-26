@@ -45,6 +45,11 @@ fn style_count(real_n, styled_n, cartoony_n) {
 fn trim_scale() { style_scale(1.0, 1.35, 1.70) }
 fn hardware_scale() { style_scale(1.0, 1.35, 1.75) }
 
+// Detail tier gates driven by `detail_level()` (0 = draft/styled, 1 = game/cartoony, 2 = hero/AAA).
+fn is_hero() { detail_level() >= 2 }
+fn is_med() { detail_level() >= 1 }
+fn is_low() { detail_level() == 0 }
+
 fn circle_sides(r) {
     let base = if r > 350.0 { 28 } else if r > 120.0 { 24 } else { 16 };
     switch art_style() {

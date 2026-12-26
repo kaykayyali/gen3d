@@ -1,9 +1,10 @@
-// Commercial louvered rooftop HVAC condenser unit on twin steel curb rails, composing Wave 0 reusable sub-assemblies:
-// `louver_bank` (front/back intake grilles), `axial_fan` (recessed top shroud + rotating impeller + guard),
-// and `electrical_box` (side disconnect switch with conduit port).
+// Commercial louvered rooftop HVAC condenser unit on steel curb rails with anti-vibration pads, closed upper plenum walls,
+// beveled overhanging top deck, recessed service door, flanged brass stub valves, and composed Wave 0 sub-assemblies:
+// `louver_bank` (front/back), `axial_fan` (bell-mouth top shroud + airfoil impeller), `electrical_box` (disconnect switch).
 import "_works" as n;
 import "_arch" as arch;
 import "_standards" as std;
+import "_hardware" as hw;
 
 fn help() {
     #{ makes: "a commercial rooftop HVAC condenser unit on steel curb rails composed from louver_bank, axial_fan and electrical_box sub-assemblies",
@@ -39,27 +40,63 @@ fn make(s) {
     let mt = n::paint(trim_nm);
     let cu = n::copper();
     let ir = n::iron();
+    let bs = n::bright();
+    let dl = detail_level();
 
     let rail_h = 74.0;
+    let pad_h = if dl >= 1 { 12.0 } else { 0.0 };
     let body_h = h - rail_h - 32.0;
     let body_z0 = rail_h;
     let body_z1 = body_z0 + body_h;
     let m = model();
 
-    // ---- 1. Twin steel curb mounting rails (Z = 0..rail_h)
+    // ---- 1. Twin steel curb mounting rails + anti-vibration rubber isolator pads & end anchor bolts
     let ry = d * 0.36;
-    let rail_l = n::crate("curb_rail_f", mt, [0.0, -ry, rail_h / 2.0], w + 80.0, 76.0, rail_h);
+    let rail_l = if dl >= 1 {
+        hw::bevel_box("curb_rail_f", mt, [0.0, -ry, (rail_h - pad_h) / 2.0], w + 80.0, 76.0, rail_h - pad_h, 2.5)
+    } else {
+        n::crate("curb_rail_f", mt, [0.0, -ry, rail_h / 2.0], w + 80.0, 76.0, rail_h)
+    };
     m.add(rail_l);
     m.add(rail_l.mirrored([0.0, 1.0, 0.0]).named("curb_rail_b"));
+    if dl >= 1 {
+        for gx in [-1.0, 1.0] {
+            for gy in [-1.0, 1.0] {
+                m.add(n::crate(`iso_pad_${gx}_${gy}`, n::rubber(), [gx * (w * 0.38), gy * ry, rail_h - pad_h / 2.0], 110.0, 74.0, pad_h + 4.0));
+                m.add(hw::bolt_washer(`rail_bolt_${gx}_${gy}`, bs, [gx * (w / 2.0 + 22.0), gy * ry, rail_h - pad_h], [0.0, 0.0, 1.0], 14.0, 7.0));
+            }
+        }
+    }
 
-    // ---- 2. Main cabinet core + recessed dark coil floor + corner steel channel posts
+    // ---- 2. Main cabinet core + CLOSED upper plenum perimeter collar (no side-panel gap!) + corner steel posts
     let top_t = 32.0;
     let plenum_d = 96.0;
-    m.add(n::crate("cabinet_base", mp, [0.0, 0.0, body_z0 + (body_h - plenum_d) / 2.0], w - 12.0, d - 12.0, body_h - plenum_d));
-    m.add(n::crate("plenum_floor", ir, [0.0, 0.0, body_z1 - plenum_d + 8.0], w - 24.0, d - 24.0, 16.0));
+    let cw = w - 12.0;
+    let cd = d - 12.0;
+    m.add(n::crate("cabinet_base", mp, [0.0, 0.0, body_z0 + (body_h - plenum_d) / 2.0], cw, cd, body_h - plenum_d));
+    // Hollow extruded plenum wall framing the recessed dark coil floor all the way up to `body_z1`
+    let p_wall_t = 44.0;
+    let p_outer = arch::rect2(0.0, 0.0, cw, cd);
+    let p_inner = arch::rect2(0.0, 0.0, cw - 2.0 * p_wall_t, cd - 2.0 * p_wall_t);
+    m.add(extrude("plenum_wall", mp, p_outer, [p_inner], plenum_d + 4.0).moved([0.0, 0.0, body_z1 - plenum_d - 2.0]));
+    m.add(n::crate("plenum_floor", ir, [0.0, 0.0, body_z1 - plenum_d + 8.0], cw - 12.0, cd - 12.0, 16.0));
     for gx in [-1.0, 1.0] {
         for gy in [-1.0, 1.0] {
             m.add(n::crate(`corner_post_${gx}_${gy}`, mt, [gx * (w / 2.0 - 22.0), gy * (d / 2.0 - 22.0), body_z0 + body_h / 2.0], 44.0, 44.0, body_h));
+        }
+    }
+
+    // Recessed access service door & grab handle on blank -X end wall
+    if dl >= 1 {
+        let dw = n::lo(cd * 0.62, 520.0);
+        let dh = n::lo(body_h - 140.0, 560.0);
+        if dh >= 220.0 {
+            let dz = body_z0 + body_h * 0.50;
+            m.add(hw::bevel_box("svc_door", mp, [-w / 2.0 - 1.0, 0.0, dz], 14.0, dw, dh, 2.5));
+            m.add(tube("svc_handle", ir, [[-w / 2.0 - 7.0, dw * 0.34, dz - 52.0], [-w / 2.0 - 28.0, dw * 0.34, dz - 52.0], [-w / 2.0 - 28.0, dw * 0.34, dz + 52.0], [-w / 2.0 - 7.0, dw * 0.34, dz + 52.0]], 5.5, 8));
+            for gy in [-1.0, 1.0] {
+                m.add(hw::bolt_washer(`svc_latch_${gy}`, bs, [-w / 2.0 - 8.0, dw * 0.36, dz + gy * (dh * 0.30)], [-1.0, 0.0, 0.0], 12.0, 5.0));
+            }
         }
     }
 
@@ -77,24 +114,34 @@ fn make(s) {
         m.on_site("louvers_b", lb, "louver_back", #{ sink: 4.0 });
     }
 
-    // ---- 4. Top panel extruded with circular fan cutout hole(s) (K1) + composed `axial_fan` sub-assembly
+    // ---- 4. Beveled overhanging top panel with circular fan cutout hole(s) + composed `axial_fan` sub-assembly
     let fan_r = if fans == 1 {
         n::lo(w, d) * 0.34
     } else {
         n::lo(w * 0.21, d * 0.34)
     };
-    let hole_steps = std::circle_sides(fan_r);
+    let hole_steps = if dl >= 2 { 36 } else if dl == 1 { 24 } else { std::circle_sides(fan_r) };
     let fxs = if fans == 1 { [0.0] } else { [-w * 0.24, w * 0.24] };
-    let top_outer = arch::rect2(0.0, 0.0, w + 16.0, d + 16.0);
+    let top_outer = arch::rect2(0.0, 0.0, w + 24.0, d + 24.0);
     let holes = [];
     for fx in fxs { holes.push(std::circle_poly(fx, 0.0, fan_r, hole_steps)); }
-    m.add(extrude("top_deck", mp, top_outer, holes, top_t).moved([0.0, 0.0, body_z1]));
+    if dl >= 1 {
+        m.add(extrude_beveled("top_deck", mp, top_outer, holes, top_t, 3.0).moved([0.0, 0.0, body_z1]));
+        for gx in [-1.0, 1.0] {
+            for gy in [-1.0, 1.0] {
+                m.add(hw::bolt_washer(`deck_bolt_${gx}_${gy}`, bs, [gx * (w / 2.0 - 12.0), gy * (d / 2.0 - 12.0), body_z1 + top_t], [0.0, 0.0, 1.0], 13.0, 6.0));
+            }
+        }
+    } else {
+        m.add(extrude("top_deck", mp, top_outer, holes, top_t).moved([0.0, 0.0, body_z1]));
+    }
 
     let shroud_h = 56.0;
     let fan_z = body_z1 + top_t - 4.0;
     let plenum_top = body_z1 - plenum_d + 16.0;
-    // `axial_fan` hub underside sits at local Z = 2.0; drop reaches down flush onto plenum_top
-    let hub_drop = (fan_z - plenum_top) + 2.0;
+    // Matches `axial_fan`'s hub_z0 (10.0 at detail >= 1 and sh >= 48, else 2.0)
+    let hub_z0 = if dl >= 1 { 10.0 } else { 2.0 };
+    let hub_drop = (fan_z - plenum_top) + hub_z0;
     let fi = 0;
     for fx in fxs {
         fi += 1;
@@ -113,7 +160,7 @@ fn make(s) {
         m.on_site(`fan_${fi}`, fan, sn);
     }
 
-    // ---- 5. Side electrical disconnect box composed via `electrical_box` + dual copper refrigerant line stubs (+X end)
+    // ---- 5. Side electrical disconnect box composed via `electrical_box` + copper stubs with rubber grommets & brass valves
     let ex = w / 2.0;
     let ebox_y = -d * 0.20;
     let ebox_z = body_z0 + body_h * 0.62;
@@ -123,13 +170,20 @@ fn make(s) {
     m.on_site("disconnect", dbox, "disconnect_mount", #{ sink: 4.0 });
 
     let sz_pipe = body_z0 + 135.0;
-    m.add(rod("stub_suction", cu, [ex - 14.0, d * 0.16, sz_pipe], [ex + 115.0, d * 0.16, sz_pipe], 18.0, 10));
-    m.add(rod("stub_liquid", cu, [ex - 14.0, d * 0.28, sz_pipe], [ex + 115.0, d * 0.28, sz_pipe], 11.0, 10));
+    m.add(rod("stub_suction", cu, [ex - 14.0, d * 0.16, sz_pipe], [ex + 115.0, d * 0.16, sz_pipe], 18.0, if dl >= 2 { 20 } else { 10 }));
+    m.add(rod("stub_liquid", cu, [ex - 14.0, d * 0.28, sz_pipe], [ex + 115.0, d * 0.28, sz_pipe], 11.0, if dl >= 2 { 20 } else { 10 }));
+    if dl >= 1 {
+        // Wall grommets + hex service valve collars on the copper stubs
+        m.add(rod("grommet_s", n::rubber(), [ex - 8.0, d * 0.16, sz_pipe], [ex + 12.0, d * 0.16, sz_pipe], 28.0, 14));
+        m.add(rod("grommet_l", n::rubber(), [ex - 8.0, d * 0.28, sz_pipe], [ex + 12.0, d * 0.28, sz_pipe], 20.0, 14));
+        m.add(rod("svc_nut_s", n::brass(), [ex + 32.0, d * 0.16, sz_pipe], [ex + 54.0, d * 0.16, sz_pipe], 24.0, 6));
+        m.add(rod("svc_nut_l", n::brass(), [ex + 32.0, d * 0.28, sz_pipe], [ex + 54.0, d * 0.28, sz_pipe], 16.0, 6));
+    }
 
     m.port("suction", [ex + 115.0, d * 0.16, sz_pipe], [1.0, 0.0, 0.0], #{ kind: "pipe", size: 32.0, gender: "male", radius: 18.0 });
     m.port("liquid", [ex + 115.0, d * 0.28, sz_pipe], [1.0, 0.0, 0.0], #{ kind: "pipe", size: 20.0, gender: "male", radius: 11.0 });
     let dp = m.port_info("disconnect.conduit_bottom");
     m.port("power", dp.pos, dp.dir, #{ kind: "conduit", size: 25.0, gender: "female", radius: 12.5 });
-    m.report("ac_unit", #{ width: w, depth: d, height: h, fans: fans });
+    m.report("ac_unit", #{ width: w, depth: d, height: h, fans: fans, detail: dl });
     m
 }
