@@ -85,7 +85,8 @@ fn make(s) {
     if lz1 > lz0 + 80.0 {
         for i in 0..n_louv {
             let lz = lz0 + (lz1 - lz0) * i.to_float() / (n_louv - 1).to_float();
-            let slat = n::crate(`louver_f_${i}`, mt, [0.0, -d / 2.0 - 10.0, lz], lw_span, 22.0, 18.0)
+            // Seat inner edge 4 mm into cabinet face so louvers are strictly attached in strict scene checks
+            let slat = n::crate(`louver_f_${i}`, mt, [0.0, -d / 2.0 - 4.0, lz], lw_span, 30.0, 18.0)
                 .turned([0.0, -d / 2.0, lz], [1.0, 0.0, 0.0], 24.0);
             fixed.push(slat);
             fixed.push(slat.mirrored([0.0, 1.0, 0.0]).named(`louver_b_${i}`));
@@ -127,32 +128,33 @@ fn make(s) {
         fixed.push(rod(`guard_bar_x_${fi}`, ir, [fx - fan_r - 12.0, 0.0, gz], [fx + fan_r + 12.0, 0.0, gz], 5.0, 6));
         fixed.push(rod(`guard_bar_y_${fi}`, ir, [fx, -fan_r - 12.0, gz], [fx, fan_r + 12.0, gz], 5.0, 6));
 
-        // Rotating impeller assembly (sits cleanly inside top_deck hole & raised shroud, clear of plenum floor & guard)
+        // Rotating impeller assembly (sits cleanly inside top_deck hole & raised shroud, clear of plenum floor, shroud & guard).
+        // Each blade uses `mt` and embeds its root across the full hub center so CSG/scene contact checks see a solid rotor.
         let fz = body_z1 + 10.0;
-        let hub_r = n::hi(32.0, fan_r * 0.22);
-        let blade_len = fan_r - 20.0 - hub_r;
-        let hub = rod(`fan_hub_${fi}`, ir, [fx, 0.0, fz - 22.0], [fx, 0.0, fz + 20.0], hub_r, 12);
+        let hub_r = n::hi(36.0, fan_r * 0.24);
+        let hub = rod(`fan_hub_${fi}`, ir, [fx, 0.0, fz - 22.0], [fx, 0.0, fz + 22.0], hub_r, 12);
         mv.push(hub);
+        // Short center shaft dropping from hub underside into the plenum floor (flush at fz - 22 so zero overlap, zero gap!)
+        fixed.push(rod(`fan_mount_shaft_${fi}`, ir, [fx, 0.0, body_z1 - plenum_d + 10.0], [fx, 0.0, fz - 22.0], 14.0, 8));
         let n_blades = 5;
+        // Extend blade root `-14 mm` past hub center so even the rotated corners stay embedded inside `fan_hub`
         for bi in 0..n_blades {
             let a = ang + 360.0 * bi.to_float() / n_blades.to_float();
-            let rad_a = a * PI() / 180.0;
-            let bx = fx + (hub_r + blade_len * 0.48) * rad_a.cos();
-            let by = (hub_r + blade_len * 0.48) * rad_a.sin();
-            let bl = n::crate(`fan_blade_${fi}_${bi}`, mt, [bx, by, fz + 4.0], blade_len + 6.0, n::lo(78.0, fan_r * 0.26), 8.0)
-                .turned([bx, by, fz + 4.0], [rad_a.cos(), rad_a.sin(), 0.0], 16.0)
-                .turned([bx, by, fz + 4.0], [0.0, 0.0, 1.0], a);
+            let r_out = fan_r - 34.0;
+            let bl = n::crate(`fan_blade_${fi}_${bi}`, mt, [fx + r_out * 0.5 - 7.0, 0.0, fz + 4.0], r_out + 14.0, n::lo(76.0, fan_r * 0.24), 10.0)
+                .turned([fx, 0.0, fz + 4.0], [1.0, 0.0, 0.0], 14.0)
+                .turned([fx, 0.0, fz + 4.0], [0.0, 0.0, 1.0], a);
             mv.push(bl);
         }
     }
 
     // ---- 5. Side electrical disconnect box & dual copper refrigerant line stubs (+X end)
     let ex = w / 2.0;
-    fixed.push(n::cast("disconnect_box", mt, [ex + 32.0, -d * 0.20, body_z0 + body_h * 0.62], 68.0, 150.0, 195.0, 5.0));
-    fixed.push(rod("disconnect_lever", ir, [ex + 66.0, -d * 0.20, body_z0 + body_h * 0.64], [ex + 92.0, -d * 0.20, body_z0 + body_h * 0.64 + 36.0], 7.0, 6));
+    fixed.push(n::cast("disconnect_box", mt, [ex + 22.0, -d * 0.20, body_z0 + body_h * 0.62], 68.0, 150.0, 195.0, 5.0));
+    fixed.push(rod("disconnect_lever", ir, [ex + 54.0, -d * 0.20, body_z0 + body_h * 0.64], [ex + 82.0, -d * 0.20, body_z0 + body_h * 0.64 + 36.0], 7.0, 6));
     let sz_pipe = body_z0 + 135.0;
-    fixed.push(rod("stub_suction", cu, [ex - 10.0, d * 0.16, sz_pipe], [ex + 115.0, d * 0.16, sz_pipe], 18.0, 10));
-    fixed.push(rod("stub_liquid", cu, [ex - 10.0, d * 0.28, sz_pipe], [ex + 115.0, d * 0.28, sz_pipe], 11.0, 10));
+    fixed.push(rod("stub_suction", cu, [ex - 14.0, d * 0.16, sz_pipe], [ex + 115.0, d * 0.16, sz_pipe], 18.0, 10));
+    fixed.push(rod("stub_liquid", cu, [ex - 14.0, d * 0.28, sz_pipe], [ex + 115.0, d * 0.28, sz_pipe], 11.0, 10));
 
     m.add(fixed);
     m.add(mv);
@@ -161,7 +163,7 @@ fn make(s) {
     }
     m.port("suction", [ex + 115.0, d * 0.16, sz_pipe], [1.0, 0.0, 0.0], #{ kind: "pipe", size: 32.0, gender: "male", radius: 18.0 });
     m.port("liquid", [ex + 115.0, d * 0.28, sz_pipe], [1.0, 0.0, 0.0], #{ kind: "pipe", size: 20.0, gender: "male", radius: 11.0 });
-    m.port("power", [ex + 32.0, -d * 0.20, body_z0 + body_h * 0.62 - 97.5], [0.0, 0.0, -1.0], #{ kind: "conduit", size: 25.0, gender: "female", radius: 12.5 });
+    m.port("power", [ex + 22.0, -d * 0.20, body_z0 + body_h * 0.62 - 97.5], [0.0, 0.0, -1.0], #{ kind: "conduit", size: 25.0, gender: "female", radius: 12.5 });
     m.report("ac_unit", #{ width: w, depth: d, height: h, fans: fans });
     m
 }

@@ -135,11 +135,11 @@ fn make(s) {
         // Rear strap hinge: barrel knuckle centered on pivot (hx - 32..hx + 32), fixed flanking ear cheeks just outside (+-34..+-50)
         for g in [-1.0, 1.0] {
             let hx = g * (lw * 0.34);
-            mv.push(rod(`hinge_knuckle_${g}`, mf, [hx - 30.0, hy, hz], [hx + 30.0, hy, hz], 14.0, 10));
+            mv.push(rod(`hinge_knuckle_${g}`, mf, [hx - 32.0, hy, hz], [hx + 32.0, hy, hz], 14.0, 10));
             mv.push(n::crate(`hinge_leaf_${g}`, mf, [hx, ld / 2.0 + 11.0, hz + 8.0], 48.0, 26.0, 16.0));
             fixed.push(n::crate(`hinge_bracket_${g}`, mf, [hx, (od / 2.0 + hy) / 2.0, ch - 34.0], 104.0, (hy - od / 2.0) + 18.0, 32.0));
             for e in [-1.0, 1.0] {
-                fixed.push(n::crate(`hinge_ear_${g}_${e}`, mf, [hx + e * 41.0, hy, hz - 8.0], 18.0, 26.0, 34.0));
+                fixed.push(n::crate(`hinge_ear_${g}_${e}`, mf, [hx + e * 41.0, hy, hz - 12.0], 18.0, 26.0, 38.0));
             }
         }
         // Negative angle about +X rotates -Y points (the front of the lid) UPWARD toward +Z!

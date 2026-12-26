@@ -106,11 +106,12 @@ fn make(s) {
         let t = i.to_float() / (hoops - 1).to_float();
         let hz = z_bar0 + 110.0 + (bh - 220.0) * (t * t * 0.55 + t * 0.45);
         m.add(n::band(`hoop_${i}`, ir, [0.0, 0.0, hz - 22.0], [0.0, 0.0, 1.0], r - 6.0, r + 26.0, 0.0, 44.0, bar_sides));
-        // Alternating turnbuckle tensioner lugs around the barrel
+        // Alternating turnbuckle tensioner lugs embedded solidly onto the hoop band (inscribed radius cos(pi/bar_sides))
         let la = 0.8 + i.to_float() * 0.72;
-        let lx = (r + 30.0) * la.cos();
-        let ly = (r + 30.0) * la.sin();
-        m.add(n::crate(`hoop_lug_${i}`, bs, [lx, ly, hz], 48.0, 56.0, 58.0)
+        let r_hoop = (r + 10.0) * (PI() / bar_sides.to_float()).cos();
+        let lx = r_hoop * la.cos();
+        let ly = r_hoop * la.sin();
+        m.add(n::crate(`hoop_lug_${i}`, bs, [lx, ly, hz], 72.0, 56.0, 58.0)
             .turned([lx, ly, hz], [0.0, 0.0, 1.0], la * 180.0 / PI()));
     }
 
