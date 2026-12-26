@@ -33,14 +33,15 @@ pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>
 
 /// What another generator made, in a script's hands: it is moved and turned whole, then placed in the model under a name.
 #[derive(Clone)]
-pub struct Child { parts: Vec<Part>, sites: Vec<Site>, ports: Vec<Port>, gen: String }
+pub struct Child { parts: Vec<Part>, sites: Vec<Site>, ports: Vec<Port>, motions: Vec<csg::Motion>, gen: String }
 impl Child {
-    fn of(m: Made) -> Child { let gen = m.report["gen"].as_str().unwrap_or("").to_string(); Child { parts: m.parts, sites: m.sites, ports: m.ports, gen } }
+    fn of(m: Made) -> Child { let gen = m.report["gen"].as_str().unwrap_or("").to_string(); Child { parts: m.parts, sites: m.sites, ports: m.ports, motions: m.motions, gen } }
     fn apply(&self, x: &Xf) -> Child {
         let mut c = self.clone();
         for p in &mut c.parts { for v in &mut p.v { *v = x.p(*v); } }
         for s in &mut c.sites { s.at = x.after(&s.at); }
         for q in &mut c.ports { q.pos = x.p(q.pos); q.dir = x.dir(q.dir); }
+        for m in &mut c.motions { m.o = x.p(m.o); m.axis = unit(x.dir(m.axis)); }
         c
     }
 }
@@ -82,13 +83,12 @@ fn moved(p: &Part, x: &Xf) -> Part { let mut q = p.clone(); for v in &mut q.v { 
 /// A box as a loft, every edge rounded: bevel is the radius of the top and bottom edges, corner of the upright ones (at
 /// least the bevel, so no edge is one flat 45-degree cut among round ones, which reads as a seam).
 fn slab(name: &str, m: Material, w: f64, d: f64, h: f64, corner: f64, bevel: f64) -> Part {
-    let b = bevel.clamp(0.0, 0.45 * h.min(w).min(d));
+    let art = shape::style::get();
+    let (b, steps) = art.slab_bevel(bevel, h.min(w).min(d));
     if b <= 1e-6 { return Part::loft(name, m, &[(cut_rect(w, d, corner), 0.0), (cut_rect(w, d, corner), h)]); }
     let c = corner.max(1.2 * b);
-    // the arris is a quarter round in four steps, not one 45-degree chamfer: a flat chamfer catches the light as a hard line
-    // and the part reads as a block
-    let q: Vec<(f64, f64)> = (0..=4).map(|k| { let a = std::f64::consts::FRAC_PI_2 * k as f64 / 4.0; (b * (1.0 - a.sin()), b * (1.0 - a.cos())) }).collect();
-    let ring = |i: f64| round_rect(w - 2.0 * i, d - 2.0 * i, c - i);
+    let q: Vec<(f64, f64)> = (0..=steps).map(|k| { let a = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64; (b * (1.0 - a.sin()), b * (1.0 - a.cos())) }).collect();
+    let ring = |i: f64| if matches!(art, shape::style::ArtStyle::Styled) { cut_rect(w - 2.0 * i, d - 2.0 * i, c - i) } else { round_rect(w - 2.0 * i, d - 2.0 * i, c - i) };
     let mut rings: Vec<(Vec<[f64; 2]>, f64)> = q.iter().map(|&(i, z)| (ring(i), z)).collect();
     rings.extend(q.iter().rev().map(|&(i, z)| (ring(i), h - z)));
     Part::loft(name, m, &rings)
@@ -108,6 +108,7 @@ fn engine() -> Engine {
     e.register_fn("glow", |n: &str, c: Array, k: Dynamic| -> Result<Material, Box<EvalAltResult>> { Ok(Material::glow(leak(n), v3(&c)?, f(&k)?)) });
     e.register_fn("fitting", || FITTING);
     e.register_fn("screw_steel", || SCREW);
+    e.register_fn("art_style", || shape::style::get().as_str().to_string());
     // solids; every one is closed, with UVs at the engine's texel density
     e.register_fn("slab", |n: &str, m: Material, w: Dynamic, d: Dynamic, h: Dynamic, corner: Dynamic, bevel: Dynamic| -> Result<Part, Box<EvalAltResult>> {
         let (w, d, h) = (f(&w)?, f(&d)?, f(&h)?);
@@ -276,11 +277,12 @@ fn engine() -> Engine {
     e.register_get("gen", |c: &mut Child| c.gen.clone());
     e.register_fn("sites", |c: &mut Child| -> Array { c.sites.iter().map(|s| Dynamic::from(s.name.clone())).collect() });
     e.register_fn("ports", |c: &mut Child| -> Array { c.ports.iter().map(|s| Dynamic::from(s.name.clone())).collect() });
-    // the child's parts, sites and ports join the model as "<name>.<theirs>", so a parent's parent can still address them
+    // the child's parts, sites, ports and motions join the model as "<name>.<theirs>", so a parent's parent can still address them
     e.register_fn("place", |m: &mut Model, n: &str, c: Child| {
         for mut p in c.parts { p.name = format!("{n}.{}", p.name); m.parts.push(p); }
         for mut s in c.sites { s.name = format!("{n}.{}", s.name); m.sites.push(s); }
         for mut q in c.ports { q.name = format!("{n}.{}", q.name); m.ports.push(q); }
+        for mut mo in c.motions { mo.parts = mo.parts.into_iter().map(|pn| format!("{n}.{pn}")).collect(); m.motions.push(mo); }
     });
     // a number from 0 to 1 that depends only on the seed and k: the k-th throw of that seed
     e.register_fn("dice", |seed: Dynamic, k: Dynamic| -> Result<f64, Box<EvalAltResult>> {
@@ -364,6 +366,7 @@ pub fn make(name: &str, spec: &Value) -> Result<Made, Vec<String>> {
     }
     let typed: Vec<Value> = m.ports.iter().filter(|p| !p.kind.is_empty()).map(|p| json!({"name": p.name, "kind": p.kind, "size": p.size, "gender": p.gender, "pos": p.pos, "dir": p.dir})).collect();
     let mut made = finish(m.parts, m.ports, m.frames)?.with(m.sites);
+    made.motions = m.motions;
     if !typed.is_empty() { made.report["connectors"] = json!(typed); }
     for (k, v) in m.report { if let Ok(j) = rhai::serde::from_dynamic::<Value>(&v) { made.report[k.as_str()] = j; } }
     Ok(made)
@@ -476,5 +479,9 @@ mod tests {
 /// close-up shows a round silhouette (a 24 mm chair tube at 16 sides read as a polygon in the review close-ups).
 fn round_sides(r: f64) -> usize {
     let a = (1.0 - 0.05 / r.max(0.1)).clamp(-1.0, 1.0).acos();
-    ((std::f64::consts::PI / a.max(1e-3)).ceil() as usize).clamp(24, 64)
+    let base = ((std::f64::consts::PI / a.max(1e-3)).ceil() as usize).clamp(24, 64);
+    match shape::style::get().sides_cap(r) {
+        Some(cap) => base.min(cap).max(6),
+        None => base,
+    }
 }

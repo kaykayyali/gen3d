@@ -44,7 +44,8 @@ fn build(g: &str, spec: &str, soften: Option<f64>) -> Result<shape::Made, Vec<St
         return Ok(m);
     }
     let m = serde_json::from_str(spec).map_err(hint).and_then(|v| scene::call(g, &v))?;
-    let (mut parts, left, seams) = if gen_script::moves(g) { (m.parts, vec![], vec![]) } else { shape::csg::merge(m.parts) };
+    let is_moving = gen_script::moves(g) || !m.motions.is_empty();
+    let (mut parts, left, seams) = if is_moving { (m.parts, vec![], vec![]) } else { shape::csg::merge(m.parts) };
     let softened = soften.map(|r| soften_parts(&mut parts, r));
     let faults: Vec<String> = parts.iter().flat_map(|p| p.faults()).map(|x| format!("generator fault, please report: {x}")).collect();
     if !faults.is_empty() { return Err(faults); }
@@ -53,6 +54,7 @@ fn build(g: &str, spec: &str, soften: Option<f64>) -> Result<shape::Made, Vec<St
     report["parts"] = json!(parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
     report["triangles"] = json!(parts.iter().map(|p| p.t.len()).sum::<usize>());
     report["not_merged"] = json!(left);
+    if !m.motions.is_empty() { report["motions"] = json!(m.motions.len()); }
     if let Some(s) = softened { report["softened"] = json!(s); }
     Ok(shape::Made { parts, report, ..m })
 }
@@ -72,18 +74,30 @@ fn budget(g: &str, spec: &str, soften: Option<f64>, max: usize) -> Result<(shape
     best.ok_or_else(|| vec![format!("{max} triangles is below what this item can be made of: the coarsest is {least}")])
 }
 
-fn write(m: &shape::Made, out: &str, recipe: &Value) {
+fn write(m: &shape::Made, out: &str, recipe: &Value, opts: &shape::ExportOpts) {
+    let mut o2 = opts.clone();
+    o2.recipe = recipe.clone();
+    o2.motions = m.motions.clone();
     for o in out.split(',') {
-        let b = if o.ends_with(".glb") { shape::glb_with(&m.parts, &m.ports, &scene::joins(&m.report), recipe.clone()) } else if o.ends_with(".stl") { shape::stl(&m.parts) } else { no(2, vec![format!("{o}: only .glb and .stl")]) };
+        let b = if o.ends_with(".glb") { shape::glb_export(&m.parts, &m.ports, &scene::joins(&m.report), &o2) } else if o.ends_with(".stl") { shape::stl(&m.parts) } else { no(2, vec![format!("{o}: only .glb and .stl")]) };
         if let Err(e) = std::fs::write(o, b) { no(2, vec![format!("cannot write {o}: {e}")]) }
     }
 }
+
+fn parse_cond(c: &str) -> Value { serde_json::from_str(c).unwrap_or_else(|_| json!(c)) }
 
 fn main() {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
     let mut opt = |name: &str| a.iter().position(|x| x == name).map(|i| { if i + 1 >= a.len() { no(2, vec![format!("{name} needs a value")]) } let v = a.remove(i + 1); a.remove(i); v });
     let (out, qual, tris, soft, ref_, levels) = (opt("--out"), opt("--quality"), opt("--triangles"), opt("--soften"), opt("--against"), opt("--levels"));
-    let state = opt("--condition");
+    let (state, art_arg) = (opt("--condition"), opt("--art-style"));
+    let mut flag = |name: &str| a.iter().position(|x| x == name).map(|i| { a.remove(i); true }).unwrap_or(false);
+    let (f_atlas, f_no_atlas, f_godot, f_collision) = (flag("--atlas"), flag("--no-atlas"), flag("--godot"), flag("--collision"));
+    if f_atlas && f_no_atlas { no(2, vec!["give --atlas or --no-atlas, not both".into()]) }
+    let art_cli = art_arg.as_deref().map(|s| shape::style::ArtStyle::parse(s).unwrap_or_else(|e| no(2, vec![e])));
+    let art_default = art_cli.unwrap_or(shape::style::ArtStyle::Realistic);
+    shape::style::set(art_default);
+    let atlas_cli: Option<bool> = if f_atlas { Some(true) } else if f_no_atlas { Some(false) } else { None };
     let soften = soft.map(|x| x.parse::<f64>().unwrap_or_else(|_| no(2, vec!["--soften takes a radius in mm".into()])));
     let tris = tris.map(|x| x.parse::<usize>().unwrap_or_else(|_| no(2, vec!["--triangles takes a number".into()])));
     if qual.is_some() && tris.is_some() { no(2, vec!["give --quality or --triangles, not both".into()]) }
@@ -100,7 +114,8 @@ fn main() {
             if let Err(x) = r { no(1, x) }
         }
     } }
-    if let Some(c) = &state { if let Err(e) = shape::materials::condition(&serde_json::from_str(c).unwrap_or_else(|_| json!(c))) { no(1, e) } }
+    let cond_cli: Value = match &state { Some(c) => parse_cond(c), None => Value::Null };
+    if !cond_cli.is_null() { if let Err(e) = shape::materials::condition(&cond_cli) { no(1, e) } }
     let help = || {
         let mut all = vec![gen_run::help(), gen_plate::help(), gen_turned::help(), gen_case::help(), gen_body::help(), gen_lamp::help(), cuts::help(), gen_kit::help(), scene::help()];
         // generators written in Rhai (scripts), read fresh on every call
@@ -113,11 +128,17 @@ fn main() {
         if let Err(e) = r { no(2, vec![format!("cannot read {file}: {e}")]) }
         t
     };
+    let make_opts = |art: shape::style::ArtStyle, atlas: bool, godot: bool, collision: bool| shape::ExportOpts {
+        recipe: Value::Null, art_style: art, atlas, godot, collision, motions: vec![],
+    };
+    let atlas_default = atlas_cli.unwrap_or_else(|| art_default.default_atlas());
     let run = |g: &str, spec: &str| {
         let made = match tris { Some(n) => budget(g, spec, soften, n).map(|(m, t)| (m, Some(t))), None => build(g, spec, soften).map(|m| (m, quality::tol())) };
         let (mut m, t) = made.unwrap_or_else(|e| no(1, e));
         m.report["quality"] = json!({"tolerance_mm": t.map(|t| (t * 1000.0).round() / 1000.0)});
-        let recipe = json!({"generator": g, "spec": serde_json::from_str::<Value>(spec).unwrap_or(Value::Null), "tolerance_mm": t, "soften": soften});
+        m.report["art_style"] = json!(art_default.as_str());
+        let recipe = json!({"generator": g, "spec": serde_json::from_str::<Value>(spec).unwrap_or(Value::Null), "tolerance_mm": t, "soften": soften,
+            "condition": cond_cli, "art_style": art_default.as_str(), "atlas": atlas_default, "godot": f_godot, "collision": f_collision});
         (m, recipe)
     };
     let glb = |f: &str| measure::read(f).unwrap_or_else(|e| no(2, vec![e]));
@@ -128,7 +149,8 @@ fn main() {
         ["make", g, file] if out.is_some() => {
             let (mut m, recipe) = run(g, &read(file));
             let out = out.unwrap();
-            write(&m, &out, &recipe);
+            let opts = make_opts(art_default, atlas_default, f_godot, f_collision);
+            write(&m, &out, &recipe, &opts);
             m.report["files"] = json!(out.split(',').collect::<Vec<_>>());
             stop(0, m.report)
         }
@@ -136,12 +158,21 @@ fn main() {
             let (m, _) = run(g, &read(file));
             let mut r = measure::report(&m.parts);
             r["quality"] = m.report["quality"].clone();
+            r["art_style"] = json!(art_default.as_str());
             stop(0, r)
         }
         ["refine", file] | ["lod", file] if out.is_some() => {
             let recipe = glb(file).recipe;
             let (Some(g), spec) = (recipe["generator"].as_str(), recipe["spec"].to_string()) else { no(2, vec![format!("{file} holds no recipe: it was not made by this gen3d; run gen3d make")]) };
             let soften = soften.or(recipe["soften"].as_f64());
+            let art = art_cli.unwrap_or_else(|| recipe["art_style"].as_str().and_then(|s| shape::style::ArtStyle::parse(s).ok()).unwrap_or(shape::style::ArtStyle::Realistic));
+            shape::style::set(art);
+            let atlas = atlas_cli.or_else(|| recipe["atlas"].as_bool()).unwrap_or_else(|| art.default_atlas());
+            let godot = f_godot || recipe["godot"].as_bool().unwrap_or(false);
+            let collision = f_collision || recipe["collision"].as_bool().unwrap_or(false);
+            let cond = if !cond_cli.is_null() { cond_cli.clone() } else { recipe["condition"].clone() };
+            if let Err(e) = shape::materials::condition(&cond) { no(1, e) }
+            let opts = make_opts(art, atlas, godot, collision);
             let out = out.unwrap();
             let list: Vec<String> = if w[0] == "refine" { vec![qual.clone().unwrap_or_else(|| no(2, vec!["refine needs --quality".into()]))] } else { levels.clone().unwrap_or("hero,game,draft".into()).split(',').map(String::from).collect() };
             let mut done = vec![];
@@ -149,8 +180,10 @@ fn main() {
                 quality::set(level(q));
                 let mut m = build(g, &spec, soften).unwrap_or_else(|e| no(1, e));
                 let file = if w[0] == "refine" { out.clone() } else { format!("{out}_{q}.glb") };
-                write(&m, &file, &json!({"generator": g, "spec": recipe["spec"], "tolerance_mm": quality::tol(), "soften": soften}));
-                m.report = json!({"quality": q, "file": file, "triangles": m.parts.iter().map(|p| p.t.len()).sum::<usize>()});
+                let r = json!({"generator": g, "spec": recipe["spec"], "tolerance_mm": quality::tol(), "soften": soften,
+                    "condition": cond, "art_style": art.as_str(), "atlas": atlas, "godot": godot, "collision": collision});
+                write(&m, &file, &r, &opts);
+                m.report = json!({"quality": q, "art_style": art.as_str(), "file": file, "triangles": m.parts.iter().map(|p| p.t.len()).sum::<usize>()});
                 done.push(m.report);
             }
             stop(0, json!({"ok": true, "made": done}))
@@ -190,6 +223,6 @@ fn main() {
             if let Some(o) = m.report.as_object_mut() { o.remove("sites"); }
             stop(0, m.report)
         }
-        _ => no(2, vec!["use: gen3d list | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] | check <g> <spec> | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
+        _ => no(2, vec!["use: gen3d list | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--no-atlas] [--godot] [--collision] | check <g> <spec> | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
     }
 }

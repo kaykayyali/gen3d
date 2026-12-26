@@ -132,7 +132,8 @@ fn valve_x(tag, o, d, w, rp, body, trim, chain) {
     let ws = arc_steps(32, R, 360.0);                                    // the rim is as round as the quality level asks
     for q in 0..ws { let t = 2.0 * PI() * q.to_float() / ws.to_float(); p.push(vadd(wc, vadd(vmul(uv[0], R * t.cos()), vmul(uv[1], R * t.sin())))); }
     if chain == () { ps.push(loop_tube(`${tag}_wheel`, trim, p, 0.14 * rp + 4.0, 10)); }
-    for q in 0..4 { let t = PI() / 2.0 * q.to_float() + 0.4; ps.push(rod(`${tag}_spoke${q}`, trim, wc, vadd(wc, vadd(vmul(uv[0], R * t.cos()), vmul(uv[1], R * t.sin()))), 0.09 * rp + 2.5, 4)); }
+    let sr = R * (PI() / ws.to_float()).cos();
+    for q in 0..4 { let t = PI() / 2.0 * q.to_float() + 0.4; ps.push(rod(`${tag}_spoke${q}`, trim, wc, vadd(wc, vadd(vmul(uv[0], sr * t.cos()), vmul(uv[1], sr * t.sin()))), 0.09 * rp + 2.5, 4)); }
     ps.push(rod(`${tag}_wheel_hub`, trim, at(wc, w, -0.16 * rp - 5.0), at(wc, w, 0.16 * rp + 5.0), 0.34 * rp + 4.0, 10));
     ps
 }

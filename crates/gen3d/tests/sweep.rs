@@ -128,4 +128,28 @@ swept! {
     works_room "works_room" |d| { let all = [json!([900, 0, 0]), json!([900, 0, d.f(800.0, 1600.0)])]; json!({"machines": [{"name": "w", "gen": "hand_winch", "spec": {}, "at": [0, 0, 0], "turn": d.f(0.0, 360.0)}], "runs": [{"name": "p", "kind": "pipe", "size": 60, "points": all}]}) };
     // every part once, side by side: it takes no dice, so each of its runs is the same one
     works_catalogue "works_catalogue" |_| json!({});
+    // bunker & crew-wing fittings (added to close the public-script sweep gap)
+    caged_lamp "caged_lamp" |d| json!({"box": [d.f(650.0, 2000.0), d.f(190.0, 460.0), d.f(120.0, 1200.0)], "lit": d.of(&[true, false]), "paint": d.of(&["iron", "steel", "oxblood"])});
+    casemate_door "casemate_door" |d| json!({"box": [d.f(720.0, 1250.0), d.f(120.0, 500.0), d.f(1920.0, 2350.0)], "open": d.f(0.0, 100.0), "hand": d.of(&["left", "right"]), "paint": d.of(&["oxblood", "steel", "bone"])});
+    cone_extinguisher "cone_extinguisher" |d| json!({"box": [d.f(290.0, 650.0), d.f(220.0, 380.0), d.f(920.0, 1450.0)], "paint": d.of(&["oxblood", "bone"]), "sign": d.of(&[true, false])});
+    locker_row "locker_row" |d| json!({"box": [d.f(340.0, 2200.0), d.f(430.0, 620.0), d.f(1820.0, 2250.0)], "first": d.n(1, 80), "paint": d.of(&["steel", "oxblood", "bone"]), "seed": d.n(1, 50)});
+    oil_drums "oil_drums" |d| json!({"box": [d.f(740.0, 2500.0), d.f(740.0, 1400.0), d.f(1120.0, 1700.0)], "seed": d.n(1, 50)});
+    pump_set "pump_set" |d| json!({"box": [d.f(1020.0, 1750.0), d.f(560.0, 960.0), d.f(820.0, 1450.0)], "plinth": d.f(60.0, 180.0), "paint": d.of(&["oxblood", "steel"])});
+    store_shelf "store_shelf" |d| json!({"box": [d.f(820.0, 1950.0), d.f(360.0, 680.0), d.f(1620.0, 2450.0)], "seed": d.n(1, 50), "load": d.of(&[true, false])});
+    work_bench "work_bench" |d| json!({"box": [d.f(1020.0, 2100.0), d.f(620.0, 920.0), d.f(1520.0, 2100.0)], "board": d.of(&[true, false])});
+}
+
+#[test]
+fn every_public_script_is_covered_by_sweep() {
+    let src = include_str!("sweep.rs");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts");
+    let mut missing = vec![];
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let Some(name) = e.file_name().to_str().and_then(|n| n.strip_suffix(".rhai")).map(str::to_string) else { continue };
+        if name.starts_with('_') { continue; }
+        let needle = format!("\"{name}\"");
+        if !src.contains(&needle) { missing.push(name); }
+    }
+    missing.sort();
+    assert!(missing.is_empty(), "public scripts missing direct sweep coverage: {missing:?}");
 }

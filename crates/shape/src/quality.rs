@@ -18,12 +18,23 @@ fn circle(r: f64, t: f64) -> usize {
 }
 /// Sides round a circle of radius r that a generator asked `n` for. Seven or fewer is a shape (a hex nut), not a curve.
 pub fn sides(n: usize, r: f64) -> usize {
-    match tol() { Some(t) if n > 7 => circle(r, t), _ => n }
+    let base = match tol() { Some(t) if n > 7 => circle(r, t), _ => n };
+    match crate::style::get().sides_cap(r) {
+        Some(cap) if n > 7 => base.min(cap).max(6),
+        _ => base,
+    }
 }
 /// Straight steps along an arc of radius r through `turn` radians, where a generator would use `n`.
 pub fn steps(n: usize, r: f64, turn: f64) -> usize {
-    match tol() {
+    let base = match tol() {
         Some(t) => { let full = circle(r, t) as f64; ((full * turn.abs() / std::f64::consts::TAU).ceil() as usize).max(2) }
         None => n,
+    };
+    match crate::style::get().sides_cap(r) {
+        Some(cap) if n > 4 => {
+            let max_steps = ((cap as f64 * turn.abs() / std::f64::consts::TAU).ceil() as usize).max(2);
+            base.min(max_steps).max(2)
+        }
+        _ => base,
     }
 }

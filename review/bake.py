@@ -177,6 +177,7 @@ def retarget(engine_glb, tc_glb, out, size):
         prims = []
         for p in mesh["primitives"]:
             P, N, I = glb.get(ji, bi, p["attributes"]["POSITION"]), glb.get(ji, bi, p["attributes"]["NORMAL"]), glb.get(ji, bi, p["indices"])
+            extras = [(k, glb.get(ji, bi, a), ji["accessors"][a]["type"]) for k, a in p["attributes"].items() if k not in ("POSITION", "NORMAL", "TEXCOORD_0")]
             mat = ji["materials"][p["material"]]["name"]
             W = [key([sum(m[r][c] * v[c] for c in range(3)) + m[r][3] for r in range(3)]) for v in P]
             verts, idx, seen = [], [], {}
@@ -188,7 +189,7 @@ def retarget(engine_glb, tc_glb, out, size):
                     uv = hit[c[k]] if hit else (0.0, 0.0)
                     vk = (I[t + k], round(uv[0], 6), round(uv[1], 6))
                     if vk not in seen:
-                        seen[vk] = len(verts); verts.append((P[I[t + k]], N[I[t + k]], uv))
+                        seen[vk] = len(verts); verts.append((P[I[t + k]], N[I[t + k]], uv, [vals[I[t + k]] for _, vals, _ in extras]))
                     idx.append(seen[vk])
             pos = array.array("f", [x for v in verts for x in v[0]])
             nor = array.array("f", [x for v in verts for x in v[1]])
@@ -199,6 +200,9 @@ def retarget(engine_glb, tc_glb, out, size):
             q["attributes"] = {"POSITION": put(pos.tobytes(), 34962, 5126, "VEC3", len(verts), mn, mx),
                                "NORMAL": put(nor.tobytes(), 34962, 5126, "VEC3", len(verts)),
                                "TEXCOORD_0": put(tex.tobytes(), 34962, 5126, "VEC2", len(verts))}
+            for ei, (k, _, typ) in enumerate(extras):
+                flat = array.array("f", [x for v in verts for x in (v[3][ei] if isinstance(v[3][ei], (tuple, list)) else (v[3][ei],))])
+                q["attributes"][k] = put(flat.tobytes(), 34962, 5126, typ, len(verts))
             q["indices"] = put(ind.tobytes(), 34963, 5125, "SCALAR", len(idx))
             prims.append(q)
         meshes.append({**mesh, "primitives": prims})

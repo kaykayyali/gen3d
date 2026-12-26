@@ -144,7 +144,7 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
     }
     // lit details of a sub-assembly take the scene's own glow colour when nothing is said about them
     let glow = s.materials.iter().filter(|(_, m)| m.glow.is_some()).map(|(n, _)| n).min().and_then(|n| mats.get(n.as_str()).copied());
-    let (mut parts, mut ports, mut places, mut rows) = (Vec::<Part>::new(), vec![], HashMap::<String, Xf>::new(), vec![]);
+    let (mut parts, mut ports, mut motions, mut places, mut rows) = (Vec::<Part>::new(), vec![], vec![], HashMap::<String, Xf>::new(), vec![]);
     let mut sites: HashMap<String, (Site, String)> = HashMap::new();
     let mut owners: HashMap<String, Vec<([f64; 4], String)>> = HashMap::new();     // who took which part of a site
     let mut moved: Vec<String> = vec![];                                                  // items put at the nearest free place
@@ -393,7 +393,7 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
                 let best = parts[host.clone()].iter().flat_map(|p| [(p.shoot(o, d), 1.0), (p.shoot(o, mul(d, -1.0)), -1.0)]).filter_map(|(x, s)| x.map(|(t, _)| t * s)).min_by(|a: &f64, b| a.abs().total_cmp(&b.abs()));
                 match best { Some(t) if t.abs() < 400.0 => f.t = add(o, mul(d, t + 0.3)), _ => bad.push(format!("{}: there is nothing of {h} behind or before it to snap to; move it in front of a surface of {h} and let it face away from that surface", it.name)) }
             }
-            let mut m = Made { parts: made.parts.clone(), ports: made.ports.clone(), frames: made.frames.clone(), sites: made.sites.clone(), path: made.path.clone(), report: Value::Null };
+            let mut m = Made { parts: made.parts.clone(), ports: made.ports.clone(), frames: made.frames.clone(), sites: made.sites.clone(), path: made.path.clone(), motions: made.motions.clone(), report: Value::Null };
             m.apply(&f);
             welds.extend(joins(&made.report).into_iter().map(|p| f.p(p)));
             if it.gen == "cut" {
@@ -446,9 +446,10 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
                 p.name = format!("{tag}_{}", p.name);
             }
             for q in &mut m.ports { q.name = format!("{tag}_{}", q.name); }
+            for mo in &mut m.motions { mo.parts = mo.parts.iter().map(|pn| format!("{tag}_{pn}")).collect(); }
             for q in &m.sites { let mut q = q.clone(); q.name = format!("{tag}.{}", q.name); sites.insert(q.name.clone(), (q, it.name.clone())); }
             for (n, x) in &m.frames { places.insert(format!("{tag}.{n}"), *x); }
-            parts.extend(m.parts); ports.extend(m.ports);
+            parts.extend(m.parts); ports.extend(m.ports); motions.extend(m.motions);
         }
         owner.resize(parts.len(), no);
         range.insert(&it.name, first..parts.len());
@@ -472,6 +473,7 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
         whole.extend(w); apart.extend(a); welds.extend(at);
     }
     let mut m = finish(whole, ports, vec![])?;
+    m.motions = motions;
     m.report["not_merged"] = json!(apart);
     m.report["joins"] = json!(welds);
     m.report["loose"] = json!(loose);

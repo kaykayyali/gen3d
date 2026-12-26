@@ -26,11 +26,13 @@ BAKED=$(python - "$M" <<'PY'
 import json, struct, sys
 b = open(sys.argv[1], "rb").read(); n = struct.unpack("<I", b[12:16])[0]
 x = json.loads(b[20:20 + n]).get("asset", {}).get("extras", {})
-print(f"BAKED {x['baked_size']}" if x.get("baked") and x.get("baked_size") else "")
+if x.get("baked") and x.get("baked_size"): print(f"BAKED {x['baked_size']}")
+elif x.get("atlas") and x.get("atlas_size"): print(f"ATLAS {x['atlas_size']}")
+else: print("")
 PY
 )
 if [ -z "$BAKED" ] && [ -z "$PREVIEW" ]; then
-  echo "$M is not baked, so it is not shown as a result. Bake and render: studio.sh --bake <scene.json|-> $M $2" >&2
+  echo "$M is not baked (or atlas-packed), so it is not shown as a result. Bake and render: studio.sh --bake <scene.json|-> $M $2" >&2
   echo "For a shape-only look, --preview stamps every picture PREVIEW - not baked." >&2
   exit 1
 fi
@@ -51,7 +53,8 @@ for p in pics:
 # the stamp goes on every picture, so one without it did not come from here
 for p in pics:
     im = Image.open(p).convert("RGB"); g = ImageDraw.Draw(im); w = g.textlength(stamp, font=font)
-    g.rectangle([0, 0, w + 40, 60], fill=(20, 110, 50) if stamp.startswith("BAKED") else (170, 20, 20)); g.text((20, 6), stamp, fill=(255, 255, 255), font=font)
+    fill = (20, 110, 50) if stamp.startswith("BAKED") else ((20, 85, 145) if stamp.startswith("ATLAS") else (170, 20, 20))
+    g.rectangle([0, 0, w + 40, 60], fill=fill); g.text((20, 6), stamp, fill=(255, 255, 255), font=font)
     im.save(p)
 def sheet(names, out, cols):
     ims = [Image.open(d / f"{n}.png").convert("RGB") for n in names if (d / f"{n}.png").exists()]

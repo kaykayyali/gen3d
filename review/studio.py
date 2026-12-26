@@ -35,6 +35,7 @@ raw = open(glb, "rb").read(); doc = json.loads(raw[20:20 + struct.unpack("<I", r
 marks += doc["asset"].get("extras", {}).get("joins", [])   # where the engine welded or merged: no two parts touch there any more
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene
 bpy.ops.import_scene.gltf(filepath=glb)
+for o in [o for o in list(sc.objects) if o.name.endswith("-colonly")]: bpy.data.objects.remove(o, do_unlink=True)
 obs = [o for o in sc.objects if o.type == "MESH"]
 if want == "auto":
     # what mirrors or lets light through: bake.py names it in the file, for the maps hide it; an unbaked file shows it itself

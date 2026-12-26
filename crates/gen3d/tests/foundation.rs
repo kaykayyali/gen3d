@@ -1,0 +1,207 @@
+//! Priority 0 foundation bug regression tests + Priority 1 vertical slice matrix
+//! (`casemate_door` & `gate_valve` across 3 art styles x 3 qualities x 2 conditions = 36 baseline outputs).
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+fn tmp(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("gen3d_found_{}_{name}", std::process::id()))
+}
+
+fn run_gen3d(args: &[&str], stdin: Option<&str>) -> (i32, Value) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_gen3d"));
+    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if stdin.is_some() { cmd.stdin(Stdio::piped()); }
+    let mut child = cmd.spawn().unwrap();
+    if let Some(input) = stdin {
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    let code = out.status.code().unwrap_or(-1);
+    let v: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("gen3d {args:?} exit {code}: {}", String::from_utf8_lossy(&out.stderr)));
+    (code, v)
+}
+
+fn parse_glb_json(path: &std::path::Path) -> Value {
+    let d = std::fs::read(path).unwrap();
+    assert!(d.len() >= 28 && &d[..4] == b"glTF");
+    let jl = u32::from_le_bytes(d[12..16].try_into().unwrap()) as usize;
+    serde_json::from_slice(&d[20..20 + jl]).unwrap()
+}
+
+/// Bug 1: Two distinct Material definitions sharing a name (`M_Panel` in gen-plate vs hinged_panel)
+/// must never overwrite each other in the exported GLB.
+#[test]
+fn material_name_collision_is_disambiguated() {
+    let out = tmp("mat_collision.glb");
+    let scene = json!({
+        "strict": false,
+        "items": [
+            {"name": "p", "gen": "plate", "spec": {"size": [300, 300], "thickness": 10}},
+            {"name": "d", "gen": "hinged_panel", "spec": {"size": [200, 260], "thickness": 14, "open": 15}, "at": [400, 0, 0]}
+        ]
+    });
+    let (code, rep) = run_gen3d(&["make", "scene", "-", "--out", out.to_str().unwrap()], Some(&scene.to_string()));
+    assert_eq!(code, 0, "{rep}");
+    let j = parse_glb_json(&out);
+    let _ = std::fs::remove_file(&out);
+    let panels: Vec<&Value> = j["materials"].as_array().unwrap().iter()
+        .filter(|m| m["name"].as_str().is_some_and(|n| n.starts_with("M_Panel") && !n.contains("Frame")))
+        .collect();
+    assert_eq!(panels.len(), 2, "expected 2 disambiguated M_Panel materials, got: {panels:?}");
+    let mut metals: Vec<f64> = panels.iter().map(|m| m["pbrMetallicRoughness"]["metallicFactor"].as_f64().unwrap()).collect();
+    metals.sort_by(f64::total_cmp);
+    assert!((metals[0] - 0.0).abs() < 1e-6 && (metals[1] - 0.9).abs() < 1e-6, "metals: {metals:?}");
+}
+
+/// Bug 2: `--condition`, `--art-style`, `--godot`, and `--atlas` survive `make -> refine -> lod` replay.
+#[test]
+fn recipe_replays_condition_and_art_style_through_refine_and_lod() {
+    let orig = tmp("replay_orig.glb");
+    let refd = tmp("replay_refined.glb");
+    let lod_base = tmp("replay_lod");
+    let spec = json!({"dn": 50, "paint": "oxblood"});
+
+    let (c1, r1) = run_gen3d(
+        &["make", "gate_valve", "-", "--out", orig.to_str().unwrap(), "--condition", "rusted_out", "--art-style", "styled", "--godot"],
+        Some(&spec.to_string()),
+    );
+    assert_eq!(c1, 0, "{r1}");
+    let j1 = parse_glb_json(&orig);
+    assert_eq!(j1["asset"]["extras"]["recipe"]["condition"], json!("rusted_out"));
+    assert_eq!(j1["asset"]["extras"]["recipe"]["art_style"], json!("styled"));
+    assert_eq!(j1["asset"]["extras"]["atlas"], json!("palette"));
+
+    let (c2, r2) = run_gen3d(&["refine", orig.to_str().unwrap(), "--out", refd.to_str().unwrap(), "--quality", "game"], None);
+    assert_eq!(c2, 0, "{r2}");
+    let j2 = parse_glb_json(&refd);
+    assert_eq!(j2["asset"]["extras"]["recipe"]["condition"], json!("rusted_out"));
+    assert_eq!(j2["asset"]["extras"]["recipe"]["art_style"], json!("styled"));
+    assert_eq!(j2["asset"]["extras"]["recipe"]["godot"], json!(true));
+    assert_eq!(j2["asset"]["extras"]["atlas"], json!("palette"));
+
+    let (c3, r3) = run_gen3d(&["lod", orig.to_str().unwrap(), "--out", lod_base.to_str().unwrap(), "--levels", "game,draft"], None);
+    assert_eq!(c3, 0, "{r3}");
+    let lod_draft = PathBuf::from(format!("{}_draft.glb", lod_base.to_str().unwrap()));
+    let lod_game = PathBuf::from(format!("{}_game.glb", lod_base.to_str().unwrap()));
+    let j3 = parse_glb_json(&lod_draft);
+    assert_eq!(j3["asset"]["extras"]["recipe"]["condition"], json!("rusted_out"));
+    assert_eq!(j3["asset"]["extras"]["recipe"]["art_style"], json!("styled"));
+
+    for f in [&orig, &refd, &lod_draft, &lod_game] { let _ = std::fs::remove_file(f); }
+}
+
+/// Bug 3 & Bug 6: Moving rigid groups export as pivoted `MOTION_*` nodes, and `measure` reconstructs world bounds
+/// across multi-primitive atlas meshes and pivoted children while ignoring `-colonly` collider nodes.
+#[test]
+fn casemate_door_exports_pivoted_motion_node_and_measures_world_bounds() {
+    let real = tmp("door_real.glb");
+    let styled = tmp("door_styled.glb");
+    let spec = json!({"box": [900, 200, 2050], "open": 30});
+
+    let (c1, r1) = run_gen3d(&["make", "casemate_door", "-", "--out", real.to_str().unwrap()], Some(&spec.to_string()));
+    assert_eq!(c1, 0, "{r1}");
+    let (c2, r2) = run_gen3d(&["make", "casemate_door", "-", "--out", styled.to_str().unwrap(), "--art-style", "styled", "--godot", "--collision"], Some(&spec.to_string()));
+    assert_eq!(c2, 0, "{r2}");
+
+    let j = parse_glb_json(&styled);
+    let nodes = j["nodes"].as_array().unwrap();
+    let mot = nodes.iter().find(|n| n["name"].as_str().is_some_and(|s| s.starts_with("MOTION_") && !s.ends_with("-colonly"))).expect("missing MOTION_* pivot node");
+    assert_eq!(mot["extras"]["motion"]["kind"], json!("turn"));
+    assert!(mot["translation"].as_array().is_some(), "MOTION node must carry pivot translation");
+    // Atlas batching: static group + motion group = only 2 render meshes (+ 2 collider meshes)
+    let render_meshes: Vec<&Value> = j["meshes"].as_array().unwrap().iter().filter(|m| !m["name"].as_str().unwrap_or("").ends_with("-colonly")).collect();
+    assert_eq!(render_meshes.len(), 2, "styled atlas casemate_door should batch into 2 rigid-group meshes (static + leaf), got {}", render_meshes.len());
+    // Godot custom shader attributes present, COLOR_0 omitted, TEXCOORD_1 left free for LightmapGI
+    let attrs = &render_meshes[0]["primitives"][0]["attributes"];
+    assert!(attrs.get("TEXCOORD_2").is_some() && attrs.get("TEXCOORD_3").is_some(), "missing Godot shader channels: {attrs}");
+    assert!(attrs.get("COLOR_0").is_none(), "COLOR_0 must not hold raw wear masks");
+    assert!(attrs.get("TEXCOORD_1").is_none(), "TEXCOORD_1 must stay free for LightmapGI");
+    // Colliders present
+    assert!(nodes.iter().any(|n| n["name"].as_str().is_some_and(|s| s.ends_with("-colonly"))));
+
+    // Measure both and verify world size agrees closely (pivoted children transformed back cleanly)
+    let (_, m1) = run_gen3d(&["measure", real.to_str().unwrap()], None);
+    let (_, m2) = run_gen3d(&["measure", styled.to_str().unwrap()], None);
+    assert_eq!(m1["open_parts"], json!(0), "{m1}");
+    assert_eq!(m2["open_parts"], json!(0), "{m2}");
+    for axis in 0..3 {
+        let a = m1["size_mm"][axis].as_f64().unwrap();
+        let b = m2["size_mm"][axis].as_f64().unwrap();
+        assert!((a - b).abs() < 15.0, "axis {axis} real={a} styled={b}");
+    }
+    let _ = std::fs::remove_file(&real);
+    let _ = std::fs::remove_file(&styled);
+}
+
+/// Bug 4: `gate_valve` with `dn: 50` matches `_conn.rhai` EN 1092-1 PN16 / EN 558 series 14 dimensions
+/// (flange OD = 165 mm, face-to-face mating plane = +-75 mm, span = 150 mm).
+#[test]
+fn gate_valve_dn50_matches_conn_flange_and_span() {
+    let out = tmp("valve_dn50.glb");
+    let spec = json!({"dn": 50});
+    let (code, rep) = run_gen3d(&["make", "gate_valve", "-", "--out", out.to_str().unwrap()], Some(&spec.to_string()));
+    assert_eq!(code, 0, "{rep}");
+    assert_eq!(rep["length"], json!(150.0), "{rep}");
+    assert_eq!(rep["flange_od"], json!(165.0), "{rep}");
+
+    let j = parse_glb_json(&out);
+    let nodes = j["nodes"].as_array().unwrap();
+    let pa = nodes.iter().find(|n| n["name"] == "PORT_a").expect("PORT_a");
+    let pb = nodes.iter().find(|n| n["name"] == "PORT_b").expect("PORT_b");
+    let xa = pa["translation"][0].as_f64().unwrap() * 1000.0;
+    let xb = pb["translation"][0].as_f64().unwrap() * 1000.0;
+    assert!((xa - (-75.0)).abs() < 0.2 && (xb - 75.0).abs() < 0.2, "ports at {xa} and {xb} mm, expected +-75 mm");
+    assert_eq!(pa["extras"]["gender"], json!("sym"));
+    assert_eq!(pa["extras"]["size"], json!(50.0));
+    // Verify the actual merged body/flange mesh spans +-74 mm in X (150 mm face-to-face minus 2 mm gasket) and 165 mm OD in Z
+    let meshes = j["meshes"].as_array().unwrap();
+    let accs = j["accessors"].as_array().unwrap();
+    let body_mesh = meshes.iter().find(|m| m["name"].as_str().is_some_and(|s| s.contains("valve_fl") || s.contains("valve_body"))).expect("valve flange/body mesh");
+    let pos_acc = &accs[body_mesh["primitives"][0]["attributes"]["POSITION"].as_u64().unwrap() as usize];
+    let min_x = pos_acc["min"][0].as_f64().unwrap() * 1000.0;
+    let max_x = pos_acc["max"][0].as_f64().unwrap() * 1000.0;
+    let flange_span = max_x - min_x;
+    assert!((flange_span - 148.0).abs() < 2.5, "DN50 flange face-to-face X span = {flange_span} mm (min={min_x}, max={max_x})");
+    let _ = std::fs::remove_file(&out);
+}
+
+/// Priority 1 Vertical Slice: 2 subjects (`casemate_door`, `gate_valve`) x 3 art styles x 3 qualities x 2 conditions = 36 outputs.
+#[test]
+fn vertical_slice_36_matrix_passes_cleanly() {
+    let subjects = [
+        ("casemate_door", json!({"box": [900, 200, 2050], "open": 25})),
+        ("gate_valve", json!({"dn": 50, "paint": "oxblood"})),
+    ];
+    let mut count = 0;
+    for (gen, spec) in &subjects {
+        for style in ["realistic", "styled", "cartoony"] {
+            for qual in ["draft", "game", "hero"] {
+                for cond in ["new", "worn"] {
+                    let out = tmp(&format!("slice_{gen}_{style}_{qual}_{cond}.glb"));
+                    let (code, rep) = run_gen3d(
+                        &["make", gen, "-", "--out", out.to_str().unwrap(), "--art-style", style, "--quality", qual, "--condition", cond, "--godot"],
+                        Some(&spec.to_string()),
+                    );
+                    assert_eq!(code, 0, "{gen} {style} {qual} {cond}: {rep}");
+                    assert!(rep["not_merged"].as_array().is_none_or(|a| a.is_empty()), "{gen} {style} {qual} {cond}: not_merged={}", rep["not_merged"]);
+                    let j = parse_glb_json(&out);
+                    assert_eq!(j["asset"]["extras"]["art_style"], json!(style));
+                    if style == "realistic" {
+                        assert!(j["asset"]["extras"].get("atlas").is_none());
+                    } else {
+                        assert_eq!(j["asset"]["extras"]["atlas"], json!("palette"));
+                    }
+                    let (mc, mrep) = run_gen3d(&["measure", out.to_str().unwrap()], None);
+                    assert_eq!(mc, 0, "{gen} {style} {qual} {cond} measure: {mrep}");
+                    assert_eq!(mrep["open_parts"], json!(0), "{gen} {style} {qual} {cond}: open parts in {mrep}");
+                    let _ = std::fs::remove_file(&out);
+                    count += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(count, 36);
+}

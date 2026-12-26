@@ -9,6 +9,8 @@ pub mod csg;
 pub mod materials;
 pub mod quality;
 pub mod relief;
+pub mod style;
+pub mod atlas;
 pub type V3 = [f64; 3];
 /// One UV unit is this many millimetres on the surface, on every part (NAGER's panel tile is 150 cm).
 pub const UV_TILE_MM: f64 = 1500.0;
@@ -95,7 +97,7 @@ impl Site {
 }
 
 /// What every generator returns. `frames` are named places other parts can be put on, such as an open lid.
-pub struct Made { pub parts: Vec<Part>, pub ports: Vec<Port>, pub frames: Vec<(String, Xf)>, pub sites: Vec<Site>, /** the exact middle line of a run */ pub path: Vec<V3>, pub report: Value }
+pub struct Made { pub parts: Vec<Part>, pub ports: Vec<Port>, pub frames: Vec<(String, Xf)>, pub sites: Vec<Site>, /** the exact middle line of a run */ pub path: Vec<V3>, /** moving rigid groups (hinges, slides) preserved for pivoted export */ pub motions: Vec<csg::Motion>, pub report: Value }
 impl Made {
     pub fn apply(&mut self, f: &Xf) {
         for p in &mut self.parts { for v in &mut p.v { *v = f.p(*v); } }
@@ -103,6 +105,7 @@ impl Made {
         for g in &mut self.frames { g.1 = f.after(&g.1); }
         for g in &mut self.sites { g.at = f.after(&g.at); }
         for q in &mut self.path { *q = f.p(*q); }
+        for m in &mut self.motions { m.o = f.p(m.o); m.axis = unit(f.dir(m.axis)); }
     }
 }
 pub fn bounds(parts: &[Part]) -> (V3, V3) {
@@ -118,7 +121,7 @@ pub fn finish(parts: Vec<Part>, ports: Vec<Port>, frames: Vec<(String, Xf)>) -> 
     let r2 = |x: f64| (x * 100.0).round() / 100.0;
     let report = json!({"ok": true, "box": [lo.map(r2), hi.map(r2)], "triangles": parts.iter().map(|p| p.t.len()).sum::<usize>(), "parts": parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
         "every_part_closed": true, "ports": ports, "places": frames.iter().map(|f| f.0.clone()).collect::<Vec<_>>()});
-    Ok(Made { parts, ports, frames, sites: vec![], path: vec![], report })
+    Ok(Made { parts, ports, frames, sites: vec![], path: vec![], motions: vec![], report })
 }
 impl Made {
     pub fn with(mut self, sites: Vec<Site>) -> Made {
@@ -552,7 +555,7 @@ impl Part {
         };
         let mut at: Vec<Vec<u32>> = vec![vec![]; self.v.len()];
         for (i, t) in self.t.iter().enumerate() { for &k in t { at[k as usize].push(i as u32); } }
-        let lim = 40f64.to_radians().cos();
+        let lim = style::get().crease_deg().to_radians().cos();
         self.t.iter().enumerate().map(|(i, t)| t.map(|k| {
             let me = face[i];
             let n = at[k as usize].iter().filter(|&&j| dot(face[j as usize], me) > lim).fold([0.0; 3], |s, &j| add(s, mul(face[j as usize], corner(j as usize, k))));
@@ -573,64 +576,363 @@ pub fn stl(parts: &[Part]) -> Vec<u8> {
     o
 }
 
+/// Export configuration for GLB output.
+#[derive(Clone, Debug, Default)]
+pub struct ExportOpts {
+    pub recipe: Value,
+    pub art_style: style::ArtStyle,
+    /// Post-merge Palette Gradient Atlas (1 draw call per rigid group for opaque surfaces).
+    pub atlas: bool,
+    /// Godot-optimized profile: custom shader masks in TEXCOORD_2/3 (leaving COLOR_0 clean & TEXCOORD_1 free for LightmapGI).
+    pub godot: bool,
+    /// Emit Godot `-colonly` AABB box collision child nodes per rigid group.
+    pub collision: bool,
+    /// Rigid-group motions (hinges/slides) exported as pivoted glTF nodes.
+    pub motions: Vec<csg::Motion>,
+}
+
 /// GLB in metres, y up, one node and one PBR material per part; ports travel as node extras.
 pub fn glb(parts: &[Part], ports: &[Port], joins: &[V3]) -> Vec<u8> { glb_with(parts, ports, joins, Value::Null) }
 /// The same, with the recipe that made it, so that the program can make it again at another quality.
 pub fn glb_with(parts: &[Part], ports: &[Port], joins: &[V3], recipe: Value) -> Vec<u8> {
-    let (mut bin, mut views, mut acc, mut meshes, mut nodes, mut mats) = (Vec::<u8>::new(), vec![], vec![], vec![], vec![], Vec::<Value>::new());
-    let mut mat_ix: HashMap<&str, usize> = HashMap::new();
-    let yup = |v: V3, k: f64| [(v[0] * k) as f32, (v[2] * k) as f32, (-v[1] * k) as f32];
-    for p in parts {
-        let nrm = p.normals();
-        let mut seen: HashMap<[u32; 8], u32> = HashMap::new();
-        let (mut vs, mut ix) = (Vec::<[f32; 8]>::new(), Vec::<u32>::new());
-        for (i, t) in p.t.iter().enumerate() { for k in 0..3 {
-            let (a, b, u) = (yup(p.v[t[k] as usize], 0.001), yup(nrm[i][k], 1.0), p.uv[i][k]);
-            let r = [a[0], a[1], a[2], b[0], b[1], b[2], u[0] as f32, u[1] as f32];
-            let next = vs.len() as u32;
-            let id = *seen.entry(r.map(f32::to_bits)).or_insert(next);
-            if id == next { vs.push(r); }
-            ix.push(id);
-        } }
-        let mut put = |bytes: Vec<u8>, target: u32| { let at = bin.len(); let l = bytes.len(); bin.extend(bytes); while bin.len() % 4 != 0 { bin.push(0); }
-            views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": l, "target": target})); views.len() - 1 };
+    glb_export(parts, ports, joins, &ExportOpts { recipe, art_style: style::get(), ..Default::default() })
+}
+
+struct GlbBuilder<'a> {
+    parts: &'a [Part],
+    opts: &'a ExportOpts,
+    palette: Option<atlas::PaletteAtlas>,
+    atlas_mat_idx: Option<usize>,
+    all_lo: V3,
+    all_hi: V3,
+    masks: Option<Vec<Vec<[[f32; 4]; 3]>>>,
+    bin: Vec<u8>,
+    views: Vec<Value>,
+    acc: Vec<Value>,
+    meshes: Vec<Value>,
+    nodes: Vec<Value>,
+    mats: Vec<Value>,
+    mat_ix: HashMap<atlas::MatKey, usize>,
+    mat_names: atlas::MatNames,
+    images: Vec<Value>,
+    samplers: Vec<Value>,
+    textures: Vec<Value>,
+    exts: std::collections::BTreeSet<&'static str>,
+    root_nodes: Vec<usize>,
+}
+
+impl<'a> GlbBuilder<'a> {
+    fn yup(v: V3, k: f64) -> [f32; 3] { [(v[0] * k) as f32, (v[2] * k) as f32, (-v[1] * k) as f32] }
+
+    fn push_view(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
+        let at = self.bin.len();
+        let l = bytes.len();
+        self.bin.extend_from_slice(bytes);
+        while self.bin.len() % 4 != 0 { self.bin.push(0); }
+        let mut v = json!({"buffer": 0, "byteOffset": at, "byteLength": l});
+        if let Some(t) = target { v["target"] = json!(t); }
+        self.views.push(v);
+        self.views.len() - 1
+    }
+
+    fn register_pbr_mat(&mut self, m: &Material) -> usize {
+        let key = atlas::MatKey::of(m);
+        if let Some(&idx) = self.mat_ix.get(&key) { return idx; }
+        let unique = self.mat_names.assign(m.name);
+        let c = m.color;
+        let mut v = json!({"name": unique, "pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": m.metallic, "roughnessFactor": m.roughness}});
+        if self.palette.is_none() && m.strength == 0.0 {
+            self.exts.insert("KHR_texture_transform");
+            let tile = json!({"KHR_texture_transform": {"scale": [UV_TILE_MM / WEAR_MM, UV_TILE_MM / WEAR_MM]}});
+            v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": 0, "extensions": tile});
+            v["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index": 1, "extensions": tile});
+        }
+        if m.strength == 0.0 {
+            let f = materials::finished(m);
+            if let Some(cl) = f["clear"].as_f64() {
+                self.exts.insert("KHR_materials_transmission");
+                v["extensions"] = json!({"KHR_materials_transmission": {"transmissionFactor": cl}});
+            }
+            v["extras"] = json!({"finish": f});
+        } else {
+            self.exts.insert("KHR_materials_emissive_strength");
+            v["emissiveFactor"] = json!(m.emissive);
+            v["extensions"] = json!({"KHR_materials_emissive_strength": {"emissiveStrength": m.strength}});
+        }
+        let idx = self.mats.len();
+        self.mats.push(v);
+        self.mat_ix.insert(key, idx);
+        idx
+    }
+
+    fn emit_prim(&mut self, part_indices: &[usize], pivot: V3, mat_id: usize, use_atlas_uv: bool) -> Value {
+        let (mut vs, mut ix, mut part_tris) = (Vec::<[f32; 12]>::new(), Vec::<u32>::new(), Vec::<usize>::new());
+        for &pi in part_indices {
+            let p = &self.parts[pi];
+            let nrm = p.normals();
+            let remapped = if use_atlas_uv {
+                self.palette.as_ref().and_then(|pa| pa.cells.get(&atlas::MatKey::of(&p.material)).map(|&c| atlas::remap_uvs_to_cell(p, c, self.all_lo[2], self.all_hi[2])))
+            } else { None };
+            let uvs: &[[[f64; 2]; 3]] = remapped.as_deref().unwrap_or(&p.uv);
+            let pmask = self.masks.as_ref().map(|m| &m[pi]);
+            // Scope vertex dedup per solid so separate touching solids never weld into non-manifold edges
+            let mut seen: HashMap<[u32; 12], u32> = HashMap::new();
+            part_tris.push(p.t.len());
+            for (i, t) in p.t.iter().enumerate() {
+                for k in 0..3 {
+                    let pos = Self::yup(sub(p.v[t[k] as usize], pivot), 0.001);
+                    let nor = Self::yup(nrm[i][k], 1.0);
+                    let u = uvs[i][k];
+                    let mk = pmask.map(|pm| pm[i][k]).unwrap_or([0.0; 4]);
+                    let r = [pos[0], pos[1], pos[2], nor[0], nor[1], nor[2], u[0] as f32, u[1] as f32, mk[0], mk[1], mk[2], mk[3]];
+                    let next = vs.len() as u32;
+                    let id = *seen.entry(r.map(f32::to_bits)).or_insert(next);
+                    if id == next { vs.push(r); }
+                    ix.push(id);
+                }
+            }
+        }
         let col = |a: usize, b: usize| vs.iter().flat_map(|r| r[a..b].iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>()).collect::<Vec<u8>>();
-        let (vp, vn, vu) = (put(col(0, 3), 34962), put(col(3, 6), 34962), put(col(6, 8), 34962));
-        let vi = put(ix.iter().flat_map(|x| x.to_le_bytes()).collect(), 34963);
+        let vp = self.push_view(&col(0, 3), Some(34962));
+        let vn = self.push_view(&col(3, 6), Some(34962));
+        let vu = self.push_view(&col(6, 8), Some(34962));
+        let vi = self.push_view(&ix.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>(), Some(34963));
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for r in &vs { for i in 0..3 { lo[i] = lo[i].min(r[i]); hi[i] = hi[i].max(r[i]); } }
-        let a0 = acc.len();
-        acc.push(json!({"bufferView": vp, "componentType": 5126, "count": vs.len(), "type": "VEC3", "min": lo, "max": hi}));
-        acc.push(json!({"bufferView": vn, "componentType": 5126, "count": vs.len(), "type": "VEC3"}));
-        acc.push(json!({"bufferView": vu, "componentType": 5126, "count": vs.len(), "type": "VEC2"}));
-        acc.push(json!({"bufferView": vi, "componentType": 5125, "count": ix.len(), "type": "SCALAR"}));
-        let m = *mat_ix.entry(p.material.name).or_insert_with(|| {
-            let c = p.material.color;
-            let mut v = json!({"name": p.material.name, "pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": p.material.metallic, "roughnessFactor": p.material.roughness}});
-            let tile = json!({"KHR_texture_transform": {"scale": [UV_TILE_MM / WEAR_MM, UV_TILE_MM / WEAR_MM]}});
-            // no surface is one flat colour: a faint wear in colour and a stronger one in roughness, the same tile for every material
-            if p.material.strength == 0.0 { v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": 0, "extensions": tile}); v["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index": 1, "extensions": tile}); }
-            if p.material.strength == 0.0 { let f = materials::finished(&p.material); if let Some(c) = f["clear"].as_f64() { v["extensions"] = json!({"KHR_materials_transmission": {"transmissionFactor": c}}); } v["extras"] = json!({"finish": f}); }
-            if p.material.strength > 0.0 { v["emissiveFactor"] = json!(p.material.emissive); v["extensions"] = json!({"KHR_materials_emissive_strength": {"emissiveStrength": p.material.strength}}); }
-            mats.push(v);
-            mats.len() - 1
-        });
-        meshes.push(json!({"name": p.name, "primitives": [{"attributes": {"POSITION": a0, "NORMAL": a0 + 1, "TEXCOORD_0": a0 + 2}, "indices": a0 + 3, "material": m}]}));
-        nodes.push(json!({"name": p.name, "mesh": meshes.len() - 1}));
+        let a_pos = self.acc.len();
+        self.acc.push(json!({"bufferView": vp, "componentType": 5126, "count": vs.len(), "type": "VEC3", "min": lo, "max": hi}));
+        let a_nor = self.acc.len();
+        self.acc.push(json!({"bufferView": vn, "componentType": 5126, "count": vs.len(), "type": "VEC3"}));
+        let a_uv0 = self.acc.len();
+        self.acc.push(json!({"bufferView": vu, "componentType": 5126, "count": vs.len(), "type": "VEC2"}));
+        let a_idx = self.acc.len();
+        self.acc.push(json!({"bufferView": vi, "componentType": 5125, "count": ix.len(), "type": "SCALAR"}));
+        let mut attrs = json!({"POSITION": a_pos, "NORMAL": a_nor, "TEXCOORD_0": a_uv0});
+        if self.opts.godot {
+            let vt2 = self.push_view(&col(8, 10), Some(34962));
+            let vt3 = self.push_view(&col(10, 12), Some(34962));
+            let a_uv2 = self.acc.len();
+            self.acc.push(json!({"bufferView": vt2, "componentType": 5126, "count": vs.len(), "type": "VEC2"}));
+            let a_uv3 = self.acc.len();
+            self.acc.push(json!({"bufferView": vt3, "componentType": 5126, "count": vs.len(), "type": "VEC2"}));
+            attrs["TEXCOORD_2"] = json!(a_uv2);
+            attrs["TEXCOORD_3"] = json!(a_uv3);
+        }
+        let mut prim = json!({"attributes": attrs, "indices": a_idx, "material": mat_id});
+        if part_tris.len() > 1 { prim["extras"] = json!({"part_tris": part_tris}); }
+        prim
     }
-    for q in ports { nodes.push(json!({"name": format!("PORT_{}", q.name), "translation": yup(q.pos, 0.001), "extras": {"dir": yup(q.dir, 1.0), "radius_m": q.radius / 1000.0, "kind": q.kind, "size": q.size}})); }
-    let all: Vec<usize> = (0..nodes.len()).collect();
-    let mut images = vec![];
-    for img in wear() { let at = bin.len(); let l = img.len(); bin.extend(img); while bin.len() % 4 != 0 { bin.push(0); } views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": l})); images.push(json!({"bufferView": views.len() - 1, "mimeType": "image/png"})); }
-    let mut j = serde_json::to_vec(&json!({"asset": {"version": "2.0", "generator": "gen3d", "extras": {"joins": joins, "recipe": recipe}}, "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_materials_transmission", "KHR_texture_transform"], "scene": 0, "scenes": [{"nodes": all}], "nodes": nodes, "meshes": meshes,
-        "materials": mats, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": bin.len()}], "images": images, "samplers": [{"wrapS": 10497, "wrapT": 10497}],
-        "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 0}]})).unwrap();
+
+    fn emit_collider(&mut self, name: &str, part_indices: &[usize], pivot: V3) -> Option<usize> {
+        if !self.opts.collision || part_indices.is_empty() { return None; }
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for &pi in part_indices {
+            let (a, b) = self.parts[pi].bounds();
+            for k in 0..3 { lo[k] = lo[k].min(a[k] - pivot[k]); hi[k] = hi[k].max(b[k] - pivot[k]); }
+        }
+        let (vs, ix) = atlas::box_collider_mesh(lo, hi);
+        let pos_bytes: Vec<u8> = vs.iter().flat_map(|v| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>()).collect();
+        let idx_bytes: Vec<u8> = ix.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let vp = self.push_view(&pos_bytes, Some(34962));
+        let vi = self.push_view(&idx_bytes, Some(34963));
+        let (mut mlo, mut mhi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for v in &vs { for i in 0..3 { mlo[i] = mlo[i].min(v[i]); mhi[i] = mhi[i].max(v[i]); } }
+        let a_pos = self.acc.len();
+        self.acc.push(json!({"bufferView": vp, "componentType": 5126, "count": vs.len(), "type": "VEC3", "min": mlo, "max": mhi}));
+        let a_idx = self.acc.len();
+        self.acc.push(json!({"bufferView": vi, "componentType": 5125, "count": ix.len(), "type": "SCALAR"}));
+        let mesh_id = self.meshes.len();
+        self.meshes.push(json!({"name": format!("{name}-colonly"), "primitives": [{"attributes": {"POSITION": a_pos}, "indices": a_idx}]}));
+        let node_id = self.nodes.len();
+        self.nodes.push(json!({"name": format!("{name}-colonly"), "mesh": mesh_id, "extras": {"collider": "aabb"}}));
+        Some(node_id)
+    }
+
+    fn emit_group(&mut self, group_name: &str, part_indices: &[usize], pivot: V3, motion_meta: Option<Value>) {
+        if part_indices.is_empty() { return; }
+        let mut children: Vec<usize> = vec![];
+        if let Some(m_atlas) = self.atlas_mat_idx {
+            let mut opaque = vec![];
+            let mut special_order: Vec<usize> = vec![];
+            let mut special_map: HashMap<usize, Vec<usize>> = HashMap::new();
+            for &pi in part_indices {
+                let mat = self.parts[pi].material;
+                if atlas::is_special(&mat) {
+                    let mid = self.register_pbr_mat(&mat);
+                    if !special_map.contains_key(&mid) { special_order.push(mid); }
+                    special_map.entry(mid).or_default().push(pi);
+                } else {
+                    opaque.push(pi);
+                }
+            }
+            let mut prims = vec![];
+            if !opaque.is_empty() { prims.push(self.emit_prim(&opaque, pivot, m_atlas, true)); }
+            for mid in special_order {
+                let ids = &special_map[&mid];
+                prims.push(self.emit_prim(ids, pivot, mid, false));
+            }
+            let mesh_id = self.meshes.len();
+            self.meshes.push(json!({"name": group_name, "primitives": prims}));
+            if let Some(meta) = motion_meta {
+                if let Some(c) = self.emit_collider(group_name, part_indices, pivot) { children.push(c); }
+                let mut node = json!({"name": group_name, "mesh": mesh_id, "translation": Self::yup(pivot, 0.001), "extras": {"motion": meta}});
+                if !children.is_empty() { node["children"] = json!(children); }
+                let nid = self.nodes.len();
+                self.nodes.push(node);
+                self.root_nodes.push(nid);
+            } else {
+                let nid = self.nodes.len();
+                self.nodes.push(json!({"name": group_name, "mesh": mesh_id}));
+                self.root_nodes.push(nid);
+                if let Some(c) = self.emit_collider(group_name, part_indices, pivot) { self.root_nodes.push(c); }
+            }
+        } else {
+            for &pi in part_indices {
+                let mat = self.parts[pi].material;
+                let mid = self.register_pbr_mat(&mat);
+                let prim = self.emit_prim(&[pi], pivot, mid, false);
+                let mesh_id = self.meshes.len();
+                let pname = self.parts[pi].name.clone();
+                self.meshes.push(json!({"name": pname, "primitives": [prim]}));
+                let nid = self.nodes.len();
+                self.nodes.push(json!({"name": pname, "mesh": mesh_id}));
+                if motion_meta.is_some() { children.push(nid); } else { self.root_nodes.push(nid); }
+            }
+            if let Some(c) = self.emit_collider(group_name, part_indices, pivot) {
+                if motion_meta.is_some() { children.push(c); } else { self.root_nodes.push(c); }
+            }
+            if let Some(meta) = motion_meta {
+                let nid = self.nodes.len();
+                self.nodes.push(json!({"name": group_name, "translation": Self::yup(pivot, 0.001), "children": children, "extras": {"motion": meta}}));
+                self.root_nodes.push(nid);
+            }
+        }
+    }
+}
+
+/// Full GLB exporter supporting deterministic material identity, pivoted rigid-group motions,
+/// post-merge Palette Gradient Atlas batching, and Godot-optimized shader channels / `-colonly` colliders.
+pub fn glb_export(parts: &[Part], ports: &[Port], joins: &[V3], opts: &ExportOpts) -> Vec<u8> {
+    let (all_lo, all_hi) = if parts.is_empty() { ([0.0; 3], [0.0; 3]) } else { bounds(parts) };
+    let masks = if opts.godot { Some(atlas::compute_vertex_masks(parts)) } else { None };
+    let palette = if opts.atlas { atlas::build_palette_atlas(parts, opts.art_style, 512) } else { None };
+
+    let mut b = GlbBuilder {
+        parts,
+        opts,
+        palette,
+        atlas_mat_idx: None,
+        all_lo,
+        all_hi,
+        masks,
+        bin: Vec::new(),
+        views: vec![],
+        acc: vec![],
+        meshes: vec![],
+        nodes: vec![],
+        mats: vec![],
+        mat_ix: HashMap::new(),
+        mat_names: atlas::MatNames::default(),
+        images: vec![],
+        samplers: vec![],
+        textures: vec![],
+        exts: std::collections::BTreeSet::new(),
+        root_nodes: vec![],
+    };
+
+    if let Some((albedo_png, mr_png, entries)) = b.palette.as_ref().map(|pa| {
+        let ents = pa.entries.iter().map(|(n, m, r)| json!({"name": n, "made_of": m.of, "rect": [r.u0, r.v0, r.u1, r.v1]})).collect::<Vec<_>>();
+        (pa.albedo_png.clone(), pa.mr_png.clone(), ents)
+    }) {
+        let va = b.push_view(&albedo_png, None);
+        let vm = b.push_view(&mr_png, None);
+        b.images.push(json!({"bufferView": va, "mimeType": "image/png"}));
+        b.images.push(json!({"bufferView": vm, "mimeType": "image/png"}));
+        b.samplers.push(json!({"wrapS": 33071, "wrapT": 33071, "magFilter": 9729, "minFilter": 9729}));
+        b.textures.push(json!({"source": 0, "sampler": 0}));
+        b.textures.push(json!({"source": 1, "sampler": 0}));
+        let m_idx = b.mats.len();
+        b.mats.push(json!({
+            "name": "M_Atlas",
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                "metallicFactor": 1.0,
+                "roughnessFactor": 1.0,
+                "baseColorTexture": {"index": 0},
+                "metallicRoughnessTexture": {"index": 1}
+            },
+            "extras": {"atlas": "palette", "art_style": opts.art_style.as_str(), "entries": entries}
+        }));
+        b.atlas_mat_idx = Some(m_idx);
+    } else {
+        for img in wear() {
+            let v = b.push_view(&img, None);
+            b.images.push(json!({"bufferView": v, "mimeType": "image/png"}));
+        }
+        b.samplers.push(json!({"wrapS": 10497, "wrapT": 10497}));
+        b.textures.push(json!({"source": 0, "sampler": 0}));
+        b.textures.push(json!({"source": 1, "sampler": 0}));
+    }
+
+    // Assign each part to a rigid group: None = static root, Some(mi) = motion group mi
+    let mut part_group: Vec<Option<usize>> = vec![None; parts.len()];
+    for (mi, mot) in opts.motions.iter().enumerate() {
+        for (pi, p) in parts.iter().enumerate() {
+            if part_group[pi].is_none() && mot.parts.iter().any(|n| n == &p.name) {
+                part_group[pi] = Some(mi);
+            }
+        }
+    }
+
+    let static_indices: Vec<usize> = (0..parts.len()).filter(|&i| part_group[i].is_none()).collect();
+    b.emit_group("static", &static_indices, [0.0; 3], None);
+
+    for (mi, mot) in opts.motions.iter().enumerate() {
+        let indices: Vec<usize> = (0..parts.len()).filter(|&i| part_group[i] == Some(mi)).collect();
+        let kind = if mot.turn { "turn" } else { "slide" };
+        let gname = format!("MOTION_{mi}_{kind}");
+        let meta = json!({"kind": kind, "pivot_mm": mot.o, "axis": GlbBuilder::yup(unit(mot.axis), 1.0), "from": mot.from, "to": mot.to, "parts": mot.parts});
+        b.emit_group(&gname, &indices, mot.o, Some(meta));
+    }
+
+    for q in ports {
+        let nid = b.nodes.len();
+        b.nodes.push(json!({"name": format!("PORT_{}", q.name), "translation": GlbBuilder::yup(q.pos, 0.001), "extras": {"dir": GlbBuilder::yup(q.dir, 1.0), "radius_m": q.radius / 1000.0, "kind": q.kind, "size": q.size, "gender": q.gender}}));
+        b.root_nodes.push(nid);
+    }
+
+    let mut asset_extras = json!({"joins": joins, "recipe": opts.recipe, "art_style": opts.art_style.as_str()});
+    if let Some(ref pa) = b.palette {
+        asset_extras["atlas"] = json!("palette");
+        asset_extras["atlas_size"] = json!(pa.size);
+    }
+    if opts.godot {
+        asset_extras["godot_channels"] = json!({"TEXCOORD_2": ["convex_edge", "cavity_ao"], "TEXCOORD_3": ["height", "wear_weight"]});
+    }
+    let mut doc = json!({
+        "asset": {"version": "2.0", "generator": "gen3d", "extras": asset_extras},
+        "scene": 0,
+        "scenes": [{"nodes": b.root_nodes}],
+        "nodes": b.nodes,
+        "meshes": b.meshes,
+        "materials": b.mats,
+        "accessors": b.acc,
+        "bufferViews": b.views,
+        "buffers": [{"byteLength": b.bin.len()}],
+        "images": b.images,
+        "samplers": b.samplers,
+        "textures": b.textures
+    });
+    if !b.exts.is_empty() {
+        doc["extensionsUsed"] = json!(b.exts.into_iter().collect::<Vec<_>>());
+    }
+    let mut j = serde_json::to_vec(&doc).unwrap();
     while j.len() % 4 != 0 { j.push(b' '); }
     let mut o = Vec::new();
-    for x in [0x46546C67u32, 2, (28 + j.len() + bin.len()) as u32, j.len() as u32, 0x4E4F534A] { o.extend(x.to_le_bytes()); }
+    for x in [0x46546C67u32, 2, (28 + j.len() + b.bin.len()) as u32, j.len() as u32, 0x4E4F534A] { o.extend(x.to_le_bytes()); }
     o.extend(j);
-    for x in [bin.len() as u32, 0x004E4942] { o.extend(x.to_le_bytes()); }
-    o.extend(bin);
+    for x in [b.bin.len() as u32, 0x004E4942] { o.extend(x.to_le_bytes()); }
+    o.extend(b.bin);
     o
 }
 
@@ -667,10 +969,11 @@ fn wear() -> [Vec<u8>; 2] {
     [png(N, &col), png(N, &mr)]
 }
 /// An RGB PNG, stored without compression.
-fn png(n: usize, rgb: &[u8]) -> Vec<u8> {
+fn png(n: usize, rgb: &[u8]) -> Vec<u8> { png_rgb(n, n, rgb) }
+pub(crate) fn png_rgb(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     fn crc(d: &[u8]) -> u32 { let mut c = 0xFFFF_FFFFu32; for &b in d { c ^= b as u32; for _ in 0..8 { c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }; } } !c }
-    let mut raw = Vec::with_capacity(n * (3 * n + 1));
-    for y in 0..n { raw.push(0); raw.extend(&rgb[y * 3 * n..(y + 1) * 3 * n]); }
+    let mut raw = Vec::with_capacity(h * (3 * w + 1));
+    for y in 0..h { raw.push(0); raw.extend(&rgb[y * 3 * w..(y + 1) * 3 * w]); }
     let mut z = vec![0x78, 0x01];
     for (k, ch) in raw.chunks(65535).enumerate() { let last = (k + 1) * 65535 >= raw.len(); z.push(last as u8); z.extend((ch.len() as u16).to_le_bytes()); z.extend((!(ch.len() as u16)).to_le_bytes()); z.extend(ch); }
     let (mut a, mut b) = (1u32, 0u32);
@@ -678,7 +981,7 @@ fn png(n: usize, rgb: &[u8]) -> Vec<u8> {
     z.extend(((b << 16) | a).to_be_bytes());
     let mut o = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     let mut chunk = |t: &[u8], d: &[u8]| { o.extend((d.len() as u32).to_be_bytes()); let mut c = t.to_vec(); c.extend(d); o.extend(&c); o.extend(crc(&c).to_be_bytes()); };
-    let mut ih = (n as u32).to_be_bytes().to_vec(); ih.extend((n as u32).to_be_bytes()); ih.extend([8, 2, 0, 0, 0]);
+    let mut ih = (w as u32).to_be_bytes().to_vec(); ih.extend((h as u32).to_be_bytes()); ih.extend([8, 2, 0, 0, 0]);
     chunk(b"IHDR", &ih); chunk(b"IDAT", &z); chunk(b"IEND", &[]);
     o
 }
