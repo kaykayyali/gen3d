@@ -2,7 +2,7 @@
 purpose: What gen3d is and how to run it
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-25
+last-reviewed: 2026-12-26
 ---
 
 # gen3d
@@ -27,10 +27,10 @@ gen3d measure thing.glb --against fine.glb    # triangles, size, walls, sharp ed
 
 | Path | What |
 |---|---|
-| `crates/shape` | meshes, booleans, UVs, style/palette-atlas export, checks, glTF and STL |
+| `crates/shape` | meshes, booleans, polygon extrude/profile sweep/loft/mirror kernels, UVs, style/palette-atlas export, checks, glTF and STL |
 | `crates/gen-*` | the generators in Rust; `gen-script` runs the Rhai ones |
 | `crates/gen3d` | the program, scenes, slots and cuts |
-| `scripts/` | the generators in Rhai |
+| `scripts/` | the generators in Rhai (and private `_*.rhai` construction kits) |
 | `crates/gen3d/tests/proto/` | stand-in machines and room topics that only the compose tests use (no briefs, not generators of the program) |
 | `review/` | bake a model and take its review pictures (`BAKED <size>` for realistic PBR, `ATLAS <size>` for palette-atlas styled/cartoony). `studio.sh --room dark` (or `auto`) lights bare metal and glass; `pale` is the default. `test_metal.py` checks that metal and glass come through the bake |
 | `docs/slots.md` | design of slots, joins, runs and struts |

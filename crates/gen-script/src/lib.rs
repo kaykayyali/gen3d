@@ -44,6 +44,27 @@ impl Child {
         for m in &mut c.motions { m.o = x.p(m.o); m.axis = unit(x.dir(m.axis)); }
         c
     }
+    fn mirrored(&self, origin: V3, normal: V3) -> Child {
+        let mut c = self.clone();
+        for p in &mut c.parts { *p = poly::mirror_part(p, origin, normal); }
+        for s in &mut c.sites {
+            let t = poly::mirror_point(s.at.t, origin, normal);
+            let z = unit(poly::mirror_dir(s.at.z, normal));
+            let y = unit(poly::mirror_dir(s.at.y, normal));
+            let x = unit(cross(y, z));
+            s.at = Xf { x, y, z, t };
+        }
+        for q in &mut c.ports {
+            q.pos = poly::mirror_point(q.pos, origin, normal);
+            q.dir = unit(poly::mirror_dir(q.dir, normal));
+        }
+        for m in &mut c.motions {
+            m.o = poly::mirror_point(m.o, origin, normal);
+            m.axis = unit(poly::mirror_dir(m.axis, normal));
+            if m.turn { let (a, b) = (-m.to, -m.from); m.from = a; m.to = b; }
+        }
+        c
+    }
 }
 /// How a script reaches the other generators. The program sets it once (`hooks`), because this crate cannot see them:
 /// `call(name, spec)` makes any generator, `fit(ask)` picks one for a box (see the program's `compose`).
@@ -192,6 +213,48 @@ fn engine() -> Engine {
         if (0..p.len()).any(|i| len(sub(p[(i + 1) % p.len()], p[i])) < 1e-6) { return Err(format!("loop_tube {n}: two points in a row are the same (the first is not repeated at the end)").into()); }
         Ok(Part::loop_tube(n, m, &p, round_sides(r), r))
     });
+    // K1: extrude an arbitrary (concave OK) 2D polygon with zero or more inner holes along +Z
+    e.register_fn("extrude", |n: &str, m: Material, outer: Array, h: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        poly::extrude_poly(n, m, &pts2(&outer)?, &[], f(&h)?).map_err(|e| e.into())
+    });
+    e.register_fn("extrude", |n: &str, m: Material, outer: Array, holes: Array, h: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let mut hs = Vec::with_capacity(holes.len());
+        for q in holes {
+            let arr = q.into_array().map_err(|t| format!("extrude {n}: each hole is a list of [x, y], not {t}"))?;
+            hs.push(pts2(&arr)?);
+        }
+        poly::extrude_poly(n, m, &pts2(&outer)?, &hs, f(&h)?).map_err(|e| e.into())
+    });
+    // K2: sweep an arbitrary (concave OK) 2D cross-section along a 3D path (open or closed) with planar miter corners
+    e.register_fn("profile_sweep", |n: &str, m: Material, section: Array, path: Array, closed: bool| -> Result<Part, Box<EvalAltResult>> {
+        poly::profile_sweep(n, m, &pts2(&section)?, &pts3(&path)?, closed).map_err(|e| e.into())
+    });
+    // K3: loft arbitrary 2D sections along arbitrarily oriented 3D frames: each ring is [origin3, tangent3, outline2d]
+    e.register_fn("loft_frames", |n: &str, m: Material, rings: Array, caps: bool| -> Result<Part, Box<EvalAltResult>> {
+        let mut out = Vec::with_capacity(rings.len());
+        for q in rings {
+            let a = q.into_array().map_err(|t| format!("loft_frames {n}: each ring is [origin, z_dir, outline], not {t}"))?;
+            if a.len() != 3 { return Err(format!("loft_frames {n}: each ring is [origin, z_dir, outline]").into()); }
+            let o = v3(&a[0].clone().into_array().map_err(|t| format!("loft_frames {n}: origin is [x, y, z], not {t}"))?)?;
+            let z = v3(&a[1].clone().into_array().map_err(|t| format!("loft_frames {n}: z_dir is [x, y, z], not {t}"))?)?;
+            let sec = pts2(&a[2].clone().into_array().map_err(|t| format!("loft_frames {n}: outline is [[x, y], ...], not {t}"))?)?;
+            out.push((Frame::at(o, z), sec));
+        }
+        poly::loft_frames(n, m, &out, caps).map_err(|e| e.into())
+    });
+    // Hollow round tube exposing Part::sweep's built-in wall support
+    e.register_fn("hollow_tube", |n: &str, m: Material, p: Array, r: Dynamic, wall: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let (p, r, w) = (pts3(&p)?, f(&r)?, f(&wall)?);
+        if p.len() < 2 || r <= 0.0 || w <= 0.0 || w >= r { return Err(format!("hollow_tube {n}: 2+ points, radius > 0, and 0 < wall < radius").into()); }
+        if p.windows(2).any(|q| len(sub(q[1], q[0])) < 1e-6) { return Err(format!("hollow_tube {n}: two points in a row are the same").into()); }
+        Ok(Part::sweep(n, m, &frames(&p), round_sides(r), Some(w), |_, _| r))
+    });
+    e.register_fn("hollow_tube", |n: &str, m: Material, p: Array, r: Dynamic, wall: Dynamic, sides: i64| -> Result<Part, Box<EvalAltResult>> {
+        let (p, r, w) = (pts3(&p)?, f(&r)?, f(&wall)?);
+        if p.len() < 2 || r <= 0.0 || w <= 0.0 || w >= r { return Err(format!("hollow_tube {n}: 2+ points, radius > 0, and 0 < wall < radius").into()); }
+        if p.windows(2).any(|q| len(sub(q[1], q[0])) < 1e-6) { return Err(format!("hollow_tube {n}: two points in a row are the same").into()); }
+        Ok(Part::sweep(n, m, &frames(&p), sides.clamp(3, 192) as usize, Some(w), |_, _| r))
+    });
     e.register_fn("join", |ps: Array| -> Result<Part, Box<EvalAltResult>> {
         let ps: Vec<Part> = ps.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| "join takes a list of parts".to_string())).collect::<Result<_, _>>()?;
         if ps.is_empty() { return Err("join: no parts".into()); }
@@ -221,6 +284,8 @@ fn engine() -> Engine {
     // moving parts
     e.register_fn("moved", |p: &mut Part, d: Array| -> Result<Part, Box<EvalAltResult>> { Ok(moved(p, &Xf::shift(v3(&d)?))) });
     e.register_fn("turned", |p: &mut Part, o: Array, axis: Array, deg: Dynamic| -> Result<Part, Box<EvalAltResult>> { Ok(moved(p, &Xf::about(v3(&o)?, v3(&axis)?, f(&deg)?))) });
+    e.register_fn("mirrored", |p: &mut Part, axis: Array| -> Result<Part, Box<EvalAltResult>> { Ok(poly::mirror_part(p, [0.0; 3], v3(&axis)?)) });
+    e.register_fn("mirrored", |p: &mut Part, o: Array, axis: Array| -> Result<Part, Box<EvalAltResult>> { Ok(poly::mirror_part(p, v3(&o)?, v3(&axis)?)) });
     e.register_fn("named", |p: &mut Part, n: &str| { let mut q = p.clone(); q.name = n.into(); q });
     e.register_get("name", |p: &mut Part| p.name.clone());
     e.register_fn("bounds", |p: &mut Part| { let (a, b) = p.bounds(); vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))] });
@@ -269,6 +334,8 @@ fn engine() -> Engine {
     });
     e.register_fn("moved", |c: &mut Child, d: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.apply(&Xf::shift(v3(&d)?))) });
     e.register_fn("turned", |c: &mut Child, o: Array, axis: Array, deg: Dynamic| -> Result<Child, Box<EvalAltResult>> { Ok(c.apply(&Xf::about(v3(&o)?, v3(&axis)?, f(&deg)?))) });
+    e.register_fn("mirrored", |c: &mut Child, axis: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.mirrored([0.0; 3], v3(&axis)?)) });
+    e.register_fn("mirrored", |c: &mut Child, o: Array, axis: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.mirrored(v3(&o)?, v3(&axis)?)) });
     // lays a thing made on the floor (z up) against a face: its z along `normal`, its origin at `middle`; on a wall its y points up
     e.register_fn("faced", |c: &mut Child, normal: Array, middle: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.apply(&Xf { t: v3(&middle)?, ..Xf::face(v3(&normal)?) })) });
     e.register_fn("bounds", |c: &mut Child| { let (a, b) = bounds(&c.parts); vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))] });
@@ -472,6 +539,33 @@ mod tests {
         let (lo, hi) = frame.bounds();
         assert!(lo[0] < -10.0 && hi[0] > 410.0 && hi[2] > 410.0, "{lo:?} {hi:?}");
         assert!(make("tube_frame", &json!({"nodes": {"a": [0, 0, 0]}, "tubes": [["a", "z"]], "radius": 10})).is_err());
+    }
+    #[test]
+    fn phase2_rhai_kernels_and_arch_kit_produce_closed_solids() {
+        let mut e = engine();
+        let mut all = rhai::module_resolvers::ModuleResolversCollection::new();
+        for d in dirs() { all.push(rhai::module_resolvers::FileModuleResolver::new_with_path(d)); }
+        e.set_module_resolver(all);
+        let src = r#"
+            import "_arch" as arch;
+            let m = model();
+            let st = fitting();
+            let holes = [arch::rect2(-800.0, 1500.0, 1100.0, 1400.0), arch::arch2(900.0, 900.0, 1000.0, 1600.0, 8)];
+            m.add(arch::wall_with_holes("wall", st, 4000.0, 3200.0, 200.0, holes));
+            m.add(arch::trim_run_x("cornice", st, arch::cornice_section(160.0, 220.0), -2000.0, 2000.0, -100.0, 3000.0));
+            let col = profile_sweep("col_l", st, arch::ibeam_section(160.0, 180.0, 14.0, 10.0), [[-1900.0, -120.0, 0.0], [-1900.0, -120.0, 3200.0]], false);
+            m.add(col);
+            m.add(col.mirrored([1.0, 0.0, 0.0]).named("col_r"));
+            m.add(hollow_tube("downspout", st, [[1960.0, -140.0, 0.0], [1960.0, -140.0, 3100.0]], 50.0, 6.0, 12));
+            m.add(loft_frames("duct", st, [[[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], arch::rect2(0.0, 0.0, 200.0, 140.0)], [[0.0, 200.0, 400.0], [0.0, 1.0, 1.0], arch::rect2(0.0, 0.0, 160.0, 120.0)]], true));
+            m = arch::add_bay_ports(m, 4000.0, 3200.0, 200.0);
+            m
+        "#;
+        let m: Model = e.eval(src).expect("rhai phase2 kernels");
+        assert_eq!(m.parts.len(), 6);
+        assert_eq!(m.ports.len(), 3);
+        let made = finish(m.parts, m.ports, m.frames).expect("all phase2 parts closed and valid");
+        assert!(made.parts.iter().all(|p| p.faults().is_empty() && p.volume() > 0.0));
     }
 }
 
