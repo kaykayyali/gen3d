@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "an axial fan in a cast ring with guard, blades and motor",
+    #{ role: "sub_assembly", makes: "an axial fan in a cast ring with guard, blades and motor",
        units: "mm",
        fields: #{ radius: "of the ring inside (340)", depth: "of the ring (460)", blades: "(6)", guard: "true or false (true)", paint: "of ring and blades (steel)", trim: "of hub and motor (oxblood)" },
        example: #{ radius: 340, depth: 460 } }

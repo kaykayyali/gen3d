@@ -4,9 +4,12 @@
 // Wall mounting plane at Y = 0, pipe stands proud toward exterior -Y, bottom at Z = 0, top hopper rim at Z = height.
 import "_works" as n;
 import "_arch" as arch;
+import "_standards" as std;
+import "_hardware" as hw;
 
 fn help() {
-    #{ makes: "an exterior warehouse rainwater downspout with flared collector hopper, hollow swan-neck pipe, slip-joint collars, wall standoff straps and discharge shoe",
+    #{ role: "sub_assembly",
+       makes: "an exterior warehouse rainwater downspout with flared collector hopper, hollow swan-neck pipe, slip-joint collars, wall standoff straps and discharge shoe",
        fits: #{ kind: "downspout", min: [120, 120, 1200], max: [400, 600, 6000], styles: ["industrial", "old works"], ports: ["eave_inlet", "wall_mount"] },
        units: "mm",
        fields: #{
@@ -49,6 +52,8 @@ fn make(s) {
     let z_swan_bot = z_hop_bot - swan_drop - 60.0;
     let z_shoe_bend = if shoe == "kickout" { 240.0 } else { 140.0 };
     let wall_t = n::hi(5.0, r * 0.14);
+    let dl = detail_level();
+    let psides = if dl >= 2 { 22 } else if art_style() == "cartoony" { 10 } else if art_style() == "styled" { 12 } else { 18 };
 
     let m = model();
 
@@ -65,8 +70,7 @@ fn make(s) {
     pts.push([0.0, y_eave, z_hop_bot + 14.0]);
 
     if sec_kind == "round" {
-        let sides = if art_style() == "cartoony" { 10 } else if art_style() == "styled" { 12 } else { 18 };
-        m.add(hollow_tube("conductor_pipe", mp, pts, r, wall_t, sides));
+        m.add(hollow_tube("conductor_pipe", mp, pts, r, wall_t, psides));
     } else {
         // Rectangular architectural downspout swept via K2 profile_sweep (outer solid box profile)
         let sq_sec = arch::rect2(0.0, 0.0, r * 1.85, r * 1.85);
@@ -75,14 +79,19 @@ fn make(s) {
 
     // Ground cast-iron drain boot (when shoe == "drain") or flared splash rim (when shoe == "kickout")
     if shoe == "drain" {
-        m.add(lathe("drain_boot", ir, [0.0, y_run, 0.0], [0.0, 0.0, 1.0], [
-            [0.0, 0.0], [r * 1.55, 0.0], [r * 1.55, 28.0], [r * 1.28, 36.0], [r * 1.28, 128.0], [r * 1.42, 134.0], [r * 1.42, 152.0], [0.0, 152.0]
-        ], 14));
+        let prof = if dl >= 1 {
+            [[0.0, 0.0], [r * 1.58, 0.0], [r * 1.58, 22.0], [r * 1.44, 34.0], [r * 1.28, 38.0],
+             [r * 1.28, 76.0], [r * 1.38, 82.0], [r * 1.38, 94.0], [r * 1.28, 100.0],
+             [r * 1.28, 128.0], [r * 1.44, 134.0], [r * 1.44, 152.0], [0.0, 152.0]]
+        } else {
+            [[0.0, 0.0], [r * 1.55, 0.0], [r * 1.55, 28.0], [r * 1.28, 36.0], [r * 1.28, 128.0], [r * 1.42, 134.0], [r * 1.42, 152.0], [0.0, 152.0]]
+        };
+        m.add(lathe("drain_boot", ir, [0.0, y_run, 0.0], [0.0, 0.0, 1.0], prof, psides));
     } else {
         // Beaded discharge lip collar at kick-out mouth
         let p0 = pts[0]; let p1 = pts[1];
         let d_out = vunit(vsub(p0, p1));
-        m.add(n::band("shoe_lip", mp, vadd(p0, vmul(d_out, -24.0)), d_out, r - wall_t * 0.6, r + 6.0, 0.0, 26.0, 14));
+        m.add(n::band("shoe_lip", mp, vadd(p0, vmul(d_out, -24.0)), d_out, r - wall_t * 0.6, r + 6.0, 0.0, 26.0, psides));
     }
 
     // ---- 2. Flared collector hopper head at top eave via K3 loft_frames (box rim tapering to throat)
@@ -102,8 +111,16 @@ fn make(s) {
     // Dark leaf-screen recess plate inside hopper rim
     m.add(n::crate("hopper_screen", ir, [0.0, y_eave, h + 2.0], hop_top_w - 28.0, hop_top_d - 28.0, 6.0));
     // Hopper rear wall-mounting bracket strap back to facade Y = 0
-    m.add(n::crate("hopper_stay", mb, [0.0, y_eave / 2.0, h - 55.0], 36.0, -y_eave, 28.0));
-    m.add(n::crate("hopper_wall_plate", mb, [0.0, -6.0, h - 55.0], 96.0, 12.0, 64.0));
+    if dl >= 1 {
+        m.add(hw::bevel_box("hopper_stay", mb, [0.0, y_eave / 2.0, h - 55.0], 38.0, -y_eave, 28.0, 2.5));
+        m.add(hw::bevel_box("hopper_wall_plate", mb, [0.0, -7.0, h - 55.0], 100.0, 14.0, 68.0, 2.5));
+        for gx in [-1.0, 1.0] {
+            m.add(hw::bolt_washer(`hopper_bolt_${gx}`, bs, [gx * 34.0, -14.0, h - 55.0], [0.0, -1.0, 0.0], 14.0, 8.0));
+        }
+    } else {
+        m.add(n::crate("hopper_stay", mb, [0.0, y_eave / 2.0, h - 55.0], 36.0, -y_eave, 28.0));
+        m.add(n::crate("hopper_wall_plate", mb, [0.0, -6.0, h - 55.0], 96.0, 12.0, 64.0));
+    }
 
     // ---- 3. Slip-joint beaded collars & bolted wall standoff strap brackets along vertical shaft
     let run_z0 = z_shoe_bend + 260.0;
@@ -115,23 +132,35 @@ fn make(s) {
         let bz = if run_len > 120.0 { run_z0 + run_len * i.to_float() / (n_br - 1).to_float() } else { (z_shoe_bend + z_swan_bot) / 2.0 };
         // Pipe strap collar
         if sec_kind == "round" {
-            m.add(n::band(`strap_ring_${i}`, mb, [0.0, y_run, bz - 16.0], [0.0, 0.0, 1.0], r - 2.0, r + 9.0, 0.0, 32.0, 14));
+            m.add(n::band(`strap_ring_${i}`, mb, [0.0, y_run, bz - 16.0], [0.0, 0.0, 1.0], r - 2.0, r + 9.0, 0.0, 32.0, psides));
+        } else if dl >= 1 {
+            m.add(hw::bevel_box(`strap_ring_${i}`, mb, [0.0, y_run, bz], r * 1.85 + 18.0, r * 1.85 + 18.0, 32.0, 2.5));
         } else {
             m.add(n::crate(`strap_ring_${i}`, mb, [0.0, y_run, bz], r * 1.85 + 16.0, r * 1.85 + 16.0, 32.0));
         }
         // Standoff shank + wall backing ear plate + twin hex bolts (mirrored left->right)
-        m.add(n::crate(`strap_stem_${i}`, mb, [0.0, y_run / 2.0 + r * 0.45, bz], 26.0, standoff - r * 0.85, 28.0));
-        m.add(n::crate(`strap_plate_${i}`, mb, [0.0, -7.0, bz], r * 2.8 + 44.0, 14.0, 44.0));
-        let bl = n::hex(`strap_bolt_l_${i}`, bs, [-(r * 1.1 + 14.0), -14.0, bz], [0.0, -1.0, 0.0], 16.0, 9.0);
-        m.add(bl);
-        m.add(bl.mirrored([1.0, 0.0, 0.0]).named(`strap_bolt_r_${i}`));
+        if dl >= 1 {
+            m.add(hw::bevel_box(`strap_stem_${i}`, mb, [0.0, y_run / 2.0 + r * 0.45, bz], 28.0, standoff - r * 0.85, 28.0, 2.2));
+            m.add(hw::bevel_box(`strap_plate_${i}`, mb, [0.0, -7.0, bz], r * 2.8 + 46.0, 14.0, 48.0, 2.5));
+            for gx in [-1.0, 1.0] {
+                m.add(hw::bolt_washer(`strap_bolt_${i}_${gx}`, bs, [gx * (r * 1.1 + 14.0), -14.0, bz], [0.0, -1.0, 0.0], 14.0, 8.0));
+            }
+        } else {
+            m.add(n::crate(`strap_stem_${i}`, mb, [0.0, y_run / 2.0 + r * 0.45, bz], 26.0, standoff - r * 0.85, 28.0));
+            m.add(n::crate(`strap_plate_${i}`, mb, [0.0, -7.0, bz], r * 2.8 + 44.0, 14.0, 44.0));
+            let bl = n::hex(`strap_bolt_l_${i}`, bs, [-(r * 1.1 + 14.0), -14.0, bz], [0.0, -1.0, 0.0], 16.0, 9.0);
+            m.add(bl);
+            m.add(bl.mirrored([1.0, 0.0, 0.0]).named(`strap_bolt_r_${i}`));
+        }
     }
 
     // Slip-joint sectional pipe coupling collars midway between brackets
     if run_len > 700.0 {
         let mid_z = (run_z0 + run_z1) / 2.0;
         if sec_kind == "round" {
-            m.add(n::band("slip_collar", mp, [0.0, y_run, mid_z - 22.0], [0.0, 0.0, 1.0], r - 1.0, r + 6.0, 0.0, 44.0, 14));
+            m.add(n::band("slip_collar", mp, [0.0, y_run, mid_z - 22.0], [0.0, 0.0, 1.0], r - 1.0, r + 6.0, 0.0, 44.0, psides));
+        } else if dl >= 1 {
+            m.add(hw::bevel_box("slip_collar", mp, [0.0, y_run, mid_z], r * 1.85 + 12.0, r * 1.85 + 12.0, 44.0, 2.5));
         } else {
             m.add(n::crate("slip_collar", mp, [0.0, y_run, mid_z], r * 1.85 + 10.0, r * 1.85 + 10.0, 44.0));
         }

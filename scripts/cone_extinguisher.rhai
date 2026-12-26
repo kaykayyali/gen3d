@@ -3,7 +3,7 @@
 // cone; a notice plate on the wall above. The wall is at +y, the box's lower edge is z = 0, its middle x = 0.
 import "_works" as n;
 fn help() {
-    #{ makes: "a cone fire extinguisher on its wall bracket with a notice plate above",
+    #{ role: "archetype", makes: "a cone fire extinguisher on its wall bracket with a notice plate above",
        fits: #{ kind: "wallitem", min: [280, 210, 900], max: [700, 400, 1500], clear: 500, styles: ["industrial", "old works"], ports: [] },
        units: "mm",
        fields: #{ box: "[width, depth, height] (350, 250, 1000)", paint: "of the cone (oxblood)", sign: "true: the notice plate above (true)" },

@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a machine room from a plan: machines at their places and service runs along given lines",
+    #{ role: "scene", makes: "a machine room from a plan: machines at their places and service runs along given lines",
        units: "mm",
        fields: #{ machines: "list of #{ name, gen, spec, at: [x, y, z], turn: degrees about z }", runs: "list of #{ name, ...the fields of service_run }", shell: "list of [x0, y0, z0, x1, y1, z1]: plain concrete boxes as stand-in for floor and walls" },
        example: #{ machines: [#{ name: "winch", gen: "hand_winch", spec: #{}, at: [0, 0, 0], turn: 0 }], runs: [#{ name: "W1", kind: "pipe", size: 60, points: [[600, 0, 0], [600, 0, 1200], [-800, 0, 1200]] }] } }

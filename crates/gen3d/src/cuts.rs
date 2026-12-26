@@ -99,7 +99,8 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
 }
 
 pub fn help() -> Value {
-    json!({"name": "cut", "makes": "a shape cut out of the item it is placed on: recess (a pocket with a bevelled lip; its floor is a site, <name>.floor), hole (round, with a flange; depth for blind), vent (a row of rounded slots), groove (a seam round a panel; inside it is a site, <name>.panel)",
+    json!({"name": "cut", "role": "primitive", "makes": "a shape cut out of the item it is placed on: recess (a pocket with a bevelled lip; its floor is a site, <name>.floor), hole (round, with a flange; depth for blind), vent (a row of rounded slots), groove (a seam round a panel; inside it is a site, <name>.panel)",
+        "units": "mm",
         "place it": "to: a cell, with fill; size comes from the cell", "fields": {"shape": SHAPES.join(", "), "depth": "mm into the surface", "corner": "mm", "count": "vent slots", "width": "groove width mm", "lip": "hole flange, default true"},
         "example": {"name": "bay", "gen": "cut", "spec": {"shape": "recess", "depth": 12}, "to": "body.back:2,1-2,3", "fill": 0.9}})
 }

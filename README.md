@@ -23,6 +23,7 @@ cargo build --release
 gen3d list                                   # the generators
 gen3d catalog [--role r] [--kind k]          # structured discovery: roles, kinds, ports, sites, kit modules
 gen3d standards                              # canonical ergonomics, modular grid, and art-style proportion curves
+gen3d audit [--quick]                        # enforce D-15 uniformity: names, roles, 3-mode builds, sites/ports, packs
 gen3d params hinged_panel                    # the fields of one, with an example
 gen3d make hinged_panel spec.json --out door.glb
 gen3d make scene scene.json --out thing.glb  # many generators put together so that they hold

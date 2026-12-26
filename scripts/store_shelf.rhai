@@ -2,7 +2,7 @@
 // wooden crates, cartons and folded cloths. The middle is the origin in x and y, the floor is z = 0, the wall is at +y.
 import "_works" as n;
 fn help() {
-    #{ makes: "timber store shelving loaded with tins, crates, cartons and cloths",
+    #{ role: "archetype", makes: "timber store shelving loaded with tins, crates, cartons and cloths",
        fits: #{ kind: "shelf", min: [800, 350, 1600], max: [2000, 700, 2500], clear: 700, styles: ["industrial", "old works"], ports: [] },
        units: "mm",
        fields: #{ box: "[width, depth, height] (1200, 500, 2000)", seed: "another number, another load", load: "true: things on the shelves (true)" },

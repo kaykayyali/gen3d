@@ -5,7 +5,7 @@ import "_lib" as lib;
 
 fn help() {
     #{
-        makes: "a closed roller chain or drive belt wrapped round two or more sprockets or pulleys in one plane (the wheels are not made)",
+        role: "sub_assembly", makes: "a closed roller chain or drive belt wrapped round two or more sprockets or pulleys in one plane (the wheels are not made)",
         units: "mm, in the item's own space; the loop lies in the plane of the wheel centres",
         fields: #{
             wheels: "[{at: [x, y, z], radius}] 2 to 12 wheels, all in one plane (needed); radius is where a chain's pins or a belt's inside face run",

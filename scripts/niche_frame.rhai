@@ -3,7 +3,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "the steel frame of a wall niche: angle round the opening, sill plate, back rail",
+    #{ role: "archetype", makes: "the steel frame of a wall niche: angle round the opening, sill plate, back rail",
        units: "mm",
        fields: #{ size: "[width, height] of the opening ([1800, 800])", depth: "of the niche (200)", paint: "(steel)" },
        example: #{ size: [1800, 800], depth: 200 } }

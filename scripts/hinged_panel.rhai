@@ -5,7 +5,7 @@ import "_lib" as lib;
 
 fn help() {
     #{
-        makes: "a door, flap or lid on a hinge, in a frame, with hinge knuckles and a pull or knob; opens by any angle",
+        role: "sub_assembly", makes: "a door, flap or lid on a hinge, in a frame, with hinge knuckles and a pull or knob; opens by any angle",
         moves: "the leaf turns on its hinges",
         units: "mm; stands upright in the x-z plane, centred on x, from z = 0; front faces -y and it opens to the front; turn it with the item's turn to lay it flat as a lid or hatch",
         fields: #{

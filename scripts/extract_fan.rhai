@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "an old extract fan in a cast ring on a plinth, with plenum and two duct collars",
+    #{ role: "archetype", makes: "an old extract fan in a cast ring on a plinth, with plenum and two duct collars",
        fits: #{ kind: "machine", min: [700, 560, 1400], max: [1100, 900, 2000], clear: 700, styles: ["industrial", "old works"], ports: ["power", "in", "out"] },
        units: "mm",
        fields: #{ box: "[width, depth, height: the collars end there] (800, 610, 1550)", inlet: "[x, y, diameter] of the collar that takes the duct ([200, 55, 400])", outlet: "[x, y, diameter] of the collar that leaves upward ([-220, 55, 300])", plinth: "height (420)" },

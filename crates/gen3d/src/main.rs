@@ -15,6 +15,7 @@ mod connect;
 mod shell;
 mod measure;
 mod pack;
+mod audit;
 use serde_json::{json, Value};
 use shape::quality;
 use std::io::Read;
@@ -88,27 +89,14 @@ fn write(m: &shape::Made, out: &str, recipe: &Value, opts: &shape::ExportOpts) {
 fn parse_cond(c: &str) -> Value { serde_json::from_str(c).unwrap_or_else(|_| json!(c)) }
 
 fn infer_role(h: &Value) -> &'static str {
-    if let Some(r) = h["role"].as_str() {
-        return match r {
-            "primitive" => "primitive",
-            "sub_assembly" => "sub_assembly",
-            "mount" => "mount",
-            "kit" => "kit",
-            "scene" => "scene",
-            _ => "archetype",
-        };
-    }
-    let name = h["name"].as_str().unwrap_or("");
-    match name {
-        "run" | "plate" | "turned" | "case" | "body" | "cut" => "primitive",
-        "library" => "kit",
-        "scene" | "works_room" | "works_catalogue" => "scene",
-        "lamp" | "hinged_panel" | "tube_frame" | "spoked_wheel" | "chain_loop" | "lever" | "bulb_row"
-        | "gate_valve" | "fan_ring" | "service_run" | "knife_switch" | "panel_meter" | "cartridge_fuse"
-        | "spring_mount" | "shaft_coupling" | "pedestal_bearing" | "flywheel" | "flyball_governor"
-        | "lubricator" | "silencer" | "valve_tag" | "louver_bank" | "axial_fan" | "ladder_section"
-        | "strap_hinge" | "structural_column" | "electrical_box" => "sub_assembly",
-        _ => "archetype",
+    match h["role"].as_str() {
+        Some("primitive") => "primitive",
+        Some("sub_assembly") => "sub_assembly",
+        Some("mount") => "mount",
+        Some("kit") => "kit",
+        Some("archetype") => "archetype",
+        Some("scene") => "scene",
+        _ => "missing",
     }
 }
 
@@ -210,7 +198,7 @@ fn main() {
     let (out, qual, tris, soft, ref_, levels) = (opt("--out"), opt("--quality"), opt("--triangles"), opt("--soften"), opt("--against"), opt("--levels"));
     let (state, art_arg, role_arg, kind_arg) = (opt("--condition"), opt("--art-style"), opt("--role"), opt("--kind"));
     let mut flag = |name: &str| a.iter().position(|x| x == name).map(|i| { a.remove(i); true }).unwrap_or(false);
-    let (f_atlas, f_no_atlas, f_godot, f_collision) = (flag("--atlas"), flag("--no-atlas"), flag("--godot"), flag("--collision"));
+    let (f_atlas, f_no_atlas, f_godot, f_collision, f_quick) = (flag("--atlas"), flag("--no-atlas"), flag("--godot"), flag("--collision"), flag("--quick"));
     if f_atlas && f_no_atlas { no(2, vec!["give --atlas or --no-atlas, not both".into()]) }
     let art_cli = art_arg.as_deref().map(|s| shape::style::ArtStyle::parse(s).unwrap_or_else(|e| no(2, vec![e])));
     let art_default = art_cli.unwrap_or(shape::style::ArtStyle::Realistic);
@@ -263,6 +251,10 @@ fn main() {
     match w[..] {
         ["materials"] => stop(0, shape::materials::list()),
         ["standards"] => stop(0, standards_json()),
+        ["audit"] => {
+            let (ok, report) = audit::run(&help(), f_quick);
+            stop(if ok { 0 } else { 1 }, report)
+        }
         ["catalog"] => stop(0, catalog_json(&help(), role_arg.as_deref(), kind_arg.as_deref())),
         ["list"] => stop(0, help().iter().map(|h| json!({"name": h["name"], "makes": h["makes"]})).collect()),
         ["params", g] => match help().into_iter().find(|h| h["name"] == g) { Some(h) => stop(0, h), None => no(2, vec![format!("there is no generator {g}; see gen3d list")]) },
@@ -343,6 +335,6 @@ fn main() {
             if let Some(o) = m.report.as_object_mut() { o.remove("sites"); }
             stop(0, m.report)
         }
-        _ => no(2, vec!["use: gen3d list | catalog [--role r] [--kind k] | standards | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--no-atlas] [--godot] [--collision] | check <g> <spec> | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] | pack check|build <manifest.yaml> [--out dir] [--art-style s] [--quality q] [--godot] [--collision] [--lods] [--theme t] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
+        _ => no(2, vec!["use: gen3d list | catalog [--role r] [--kind k] | standards | audit [--quick] | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--no-atlas] [--godot] [--collision] | check <g> <spec> | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] | pack check|build <manifest.yaml> [--out dir] [--art-style s] [--quality q] [--godot] [--collision] [--lods] [--theme t] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
     }
 }

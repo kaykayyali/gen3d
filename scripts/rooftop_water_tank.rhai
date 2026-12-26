@@ -3,9 +3,11 @@
 // Trestle baseplates rest at Z = 0.
 import "_works" as n;
 import "_standards" as std;
+import "_hardware" as hw;
 
 fn help() {
-    #{ makes: "a classic staved-wood and iron-hooped NYC rooftop water tank on a braced 4-leg steel trestle composed from structural_column and ladder_section sub-assemblies",
+    #{ role: "archetype",
+       makes: "a classic staved-wood and iron-hooped NYC rooftop water tank on a braced 4-leg steel trestle composed from structural_column and ladder_section sub-assemblies",
        fits: #{ kind: "water_tank", min: [2200, 2200, 4600], max: [4600, 4600, 9600], styles: ["industrial", "old works"], ports: ["riser_bottom"] },
        units: "mm",
        fields: #{
@@ -51,6 +53,7 @@ fn make(s) {
     let cone_h = r * 0.56;
     let z_peak = z_bar1 + cone_h;
     let leg_off = r * 0.68;
+    let dl = detail_level();
 
     let m = model();
 
@@ -113,8 +116,20 @@ fn make(s) {
         let r_hoop = (r + 10.0) * (PI() / bar_sides.to_float()).cos();
         let lx = r_hoop * la.cos();
         let ly = r_hoop * la.sin();
-        m.add(n::crate(`hoop_lug_${i}`, bs, [lx, ly, hz], 72.0, 56.0, 58.0)
-            .turned([lx, ly, hz], [0.0, 0.0, 1.0], la * 180.0 / PI()));
+        if dl >= 1 {
+            let lug = hw::bevel_box(`hoop_lug_${i}`, bs, [lx, ly, hz], 74.0, 60.0, 62.0, 3.0)
+                .turned([lx, ly, hz], [0.0, 0.0, 1.0], la * 180.0 / PI());
+            m.add(lug);
+            let tx = -la.sin(); let ty = la.cos();
+            let rad_out = [la.cos(), la.sin(), 0.0];
+            let lp = [lx + rad_out[0] * 22.0, ly + rad_out[1] * 22.0, hz];
+            m.add(rod(`hoop_rod_${i}`, bs, [lp[0] - tx * 52.0, lp[1] - ty * 52.0, hz], [lp[0] + tx * 52.0, lp[1] + ty * 52.0, hz], 8.5, 8));
+            m.add(hw::bolt_washer(`hoop_nut_a_${i}`, ir, [lp[0] + tx * 34.0, lp[1] + ty * 34.0, hz], [tx, ty, 0.0], 18.0, 12.0));
+            m.add(hw::bolt_washer(`hoop_nut_b_${i}`, ir, [lp[0] - tx * 34.0, lp[1] - ty * 34.0, hz], [-tx, -ty, 0.0], 18.0, 12.0));
+        } else {
+            m.add(n::crate(`hoop_lug_${i}`, bs, [lx, ly, hz], 72.0, 56.0, 58.0)
+                .turned([lx, ly, hz], [0.0, 0.0, 1.0], la * 180.0 / PI()));
+        }
     }
 
     // ---- 4. Overhanging conical tar-paper roof + finial vent cap
@@ -122,13 +137,20 @@ fn make(s) {
     m.add(lathe("conical_roof", mr, [0.0, 0.0, z_bar1], [0.0, 0.0, 1.0], [
         [0.0, -20.0], [roof_r, -20.0], [roof_r, 38.0], [r * 0.14, cone_h - 40.0], [0.0, cone_h]
     ], bar_sides));
-    m.add(rod("roof_finial", ir, [0.0, 0.0, z_peak - 30.0], [0.0, 0.0, z_peak + 170.0], 42.0, 12));
-    m.add(lathe("finial_cap", ir, [0.0, 0.0, z_peak + 160.0], [0.0, 0.0, 1.0], [[0.0, 0.0], [95.0, 0.0], [0.0, 82.0]], 12));
+    if dl >= 1 {
+        m.add(n::band("finial_collar", ir, [0.0, 0.0, z_peak - 52.0], [0.0, 0.0, 1.0], 38.0, 118.0, 0.0, 44.0, 16));
+    }
+    m.add(rod("roof_finial", ir, [0.0, 0.0, z_peak - 30.0], [0.0, 0.0, z_peak + 170.0], 42.0, if dl >= 2 { 18 } else { 12 }));
+    m.add(lathe("finial_cap", ir, [0.0, 0.0, z_peak + 160.0], [0.0, 0.0, 1.0], [[0.0, 0.0], [95.0, 0.0], [0.0, 82.0]], if dl >= 2 { 18 } else { 12 }));
 
     // ---- 5. Central hollow insulated riser pipe + bolted floor flange
     let rp = 165.0;
-    m.add(hollow_tube("riser_pipe", mf, [[0.0, 0.0, 32.0], [0.0, 0.0, z_deck + 20.0]], rp, 26.0, 14));
-    m.add(n::band("riser_flange", ir, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], rp - 26.0, rp + 62.0, 0.0, 36.0, 14));
+    let rsides = if dl >= 2 { 22 } else { 14 };
+    m.add(hollow_tube("riser_pipe", mf, [[0.0, 0.0, 32.0], [0.0, 0.0, z_deck + 20.0]], rp, 26.0, rsides));
+    m.add(n::band("riser_flange", ir, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], rp - 26.0, rp + 62.0, 0.0, 36.0, rsides));
+    if dl >= 1 {
+        m.add(n::ring("riser_bolt", bs, [0.0, 0.0, 36.0], [0.0, 0.0, 1.0], rp + 36.0, 8, 22.0, 14.0));
+    }
 
     // ---- 6. Side steel access ladder composed from `ladder_section` (mounted flush against -Y barrel wall)
     if has_ladder {

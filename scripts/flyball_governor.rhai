@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a flyball governor",
+    #{ role: "sub_assembly", makes: "a flyball governor",
        units: "mm",
        fields: #{ height: "(250)", reach: "of the balls from the spindle (74)", ball: "radius (30)", paint: "of the base (oxblood)" },
        example: #{ height: 250 } }
@@ -19,5 +19,6 @@ fn make(s) {
         m.add(rod(`link_up${sgn}`, bs, [0.0, 0.0, 0.93 * h], [sgn * rc, 0.0, 0.56 * h], 4.5, 5));
         m.add(rod(`link_low${sgn}`, bs, [0.0, 0.0, 0.28 * h], [sgn * rc, 0.0, 0.56 * h], 4.5, 5)); }
     m.add(rod("cap", br, [0.0, 0.0, 0.91 * h], [0.0, 0.0, 0.91 * h + 30.0], 20.0, 10));
+    m.port("base", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], #{ kind: "mount", size: 84.0, gender: "male", radius: 42.0 });
     m
 }

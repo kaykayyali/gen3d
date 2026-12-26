@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a wall tool board with spanners, hammer, oil can and rag",
+    #{ role: "archetype", makes: "a wall tool board with spanners, hammer, oil can and rag",
        units: "mm",
        fields: #{ size: "[width, height] (800, 600)", spanners: "(3)", rag: "true or false (true)" },
        example: #{ size: [800, 600] } }

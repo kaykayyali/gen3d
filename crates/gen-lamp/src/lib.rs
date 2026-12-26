@@ -201,7 +201,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
 }
 
 pub fn help() -> Value {
-    json!({"name": "lamp", "makes": "a lamp: head on a mount on a fixed base, with a cable gland at the back (port cable)", "units": "mm; lies on z = 0, shines along +z, so on a wall it shines out of it",
+    json!({"name": "lamp", "role": "sub_assembly", "makes": "a lamp: head on a mount on a fixed base, with a cable gland at the back (port cable)", "units": "mm; lies on z = 0, shines along +z, so on a wall it shines out of it",
         "fields": {"size": "head across (needed); [width, height] for box and panel", "head": HEADS.join(", "), "mount": "fixed, hinge (tilt), gimbal (tilt and pan), arm (tilt and pan)",
             "tilt": "degrees up (+) or down (-)", "cables": "1 or 2 glands (ports cable, cable2)", "pan": "degrees left or right", "fix": "bolts (default) or screws through the base"},
         "plug a cable in": "a run point {\"port\": \"<item>_cable\"}", "example": {"size": 90, "head": "can", "mount": "hinge", "tilt": -15}})

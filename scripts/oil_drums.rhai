@@ -2,7 +2,7 @@
 // a bung and a vent. One to four in a row. The middle is the origin in x and y, the floor is z = 0.
 import "_works" as n;
 fn help() {
-    #{ makes: "one to four steel oil drums on a steel stillage",
+    #{ role: "archetype", makes: "one to four steel oil drums on a steel stillage",
        fits: #{ kind: "drums", min: [720, 720, 1100], max: [2600, 1500, 1800], clear: 600, styles: ["industrial", "old works"], ports: [] },
        units: "mm",
        fields: #{ box: "[width, depth, height] (1400, 800, 1200)", seed: "another number, other paints and which way the bungs stand" },

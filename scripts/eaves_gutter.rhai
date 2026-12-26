@@ -3,9 +3,12 @@
 // Rear mounting plane sits at Y = 0; gutter projects outward to -Y; bottom rim sits near Z = 0.
 import "_works" as n;
 import "_arch" as arch;
+import "_standards" as std;
+import "_hardware" as hw;
 
 fn help() {
-    #{ makes: "a continuous sheet-metal eaves gutter (box or half-round) with bolted fascia hanger brackets, optional end caps and hollow drop outlet matching rain_downspout",
+    #{ role: "sub_assembly",
+       makes: "a continuous sheet-metal eaves gutter (box or half-round) with bolted fascia hanger brackets, optional end caps and hollow drop outlet matching rain_downspout",
        fits: #{ kind: "gutter", min: [1000, 100, 90], max: [6000, 300, 420], styles: ["industrial", "old works"], ports: ["wall_mount", "downspout_out"] },
        units: "mm",
        fields: #{
@@ -45,24 +48,41 @@ fn make(s) {
     let hw = len_x / 2.0;
     let t = 10.0; // manifold sheet wall thickness
     let z_base = if outlet == "none" { 0.0 } else { 110.0 };
+    let dl = detail_level();
     let m = model();
 
     // ---- 1. Open-top closed-manifold trough profile in [proj_out_toward_minus_y, height_up]
     let prof = [];
     if sec_kind == "box" {
-        prof = [
-            [0.0, 0.0],
-            [w, 0.0],
-            [w, d],
-            [w - t, d],
-            [w - t, t],
-            [t, t],
-            [t, d],
-            [0.0, d]
-        ];
+        if dl >= 1 {
+            // Rolled front stiffening bead lip on box gutter profile
+            prof = [
+                [0.0, 0.0],
+                [w, 0.0],
+                [w, d - 12.0],
+                [w + 10.0, d - 6.0],
+                [w + 10.0, d + 4.0],
+                [w - t, d + 4.0],
+                [w - t, t],
+                [t, t],
+                [t, d],
+                [0.0, d]
+            ];
+        } else {
+            prof = [
+                [0.0, 0.0],
+                [w, 0.0],
+                [w, d],
+                [w - t, d],
+                [w - t, t],
+                [t, t],
+                [t, d],
+                [0.0, d]
+            ];
+        }
     } else {
         // Half-round C-trough (closed outer/inner semicircle)
-        let steps = if art_style() == "cartoony" { 8 } else { 12 };
+        let steps = if dl >= 2 { 18 } else if art_style() == "cartoony" { 8 } else { 12 };
         let ro = w / 2.0;
         let ri = ro - t;
         let cy = w / 2.0;
@@ -82,7 +102,11 @@ fn make(s) {
 
     // ---- 2. Optional end caps (left extruded/box, mirrored to right)
     if closed_ends {
-        let cap_l = n::crate("end_cap_l", mp, [-hw + 7.0, -w / 2.0, z_base + d / 2.0], 14.0, w, d);
+        let cap_l = if dl >= 1 {
+            hw::bevel_box("end_cap_l", mp, [-hw + 7.0, -w / 2.0, z_base + d / 2.0], 14.0, w, d, 2.5)
+        } else {
+            n::crate("end_cap_l", mp, [-hw + 7.0, -w / 2.0, z_base + d / 2.0], 14.0, w, d)
+        };
         m.add(cap_l);
         m.add(cap_l.mirrored([1.0, 0.0, 0.0]).named("end_cap_r"));
     }
@@ -92,20 +116,26 @@ fn make(s) {
     if n_br < 2 { n_br = 2; }
     for i in 0..n_br {
         let bx = -hw + 140.0 + (len_x - 280.0) * i.to_float() / (n_br - 1).to_float();
-        // Top clip bar spanning trough + rear mounting plate on Y = 0
-        m.add(n::crate(`hanger_bar_${i}`, mb, [bx, -w / 2.0, z_base + d + 6.0], 26.0, w + 18.0, 12.0));
-        m.add(n::crate(`hanger_plate_${i}`, mb, [bx, -6.0, z_base + d * 0.52], 44.0, 12.0, d * 0.85));
-        m.add(n::hex(`hanger_bolt_${i}`, bs, [bx, -12.0, z_base + d * 0.52], [0.0, -1.0, 0.0], 16.0, 8.0));
-        // Front vertical strap hook lip
-        m.add(n::crate(`hanger_hook_${i}`, mb, [bx, -w - 6.0, z_base + d * 0.55], 26.0, 12.0, d * 0.90));
+        if dl >= 1 {
+            m.add(hw::bevel_box(`hanger_bar_${i}`, mb, [bx, -w / 2.0, z_base + d + 6.0], 28.0, w + 22.0, 12.0, 2.2));
+            m.add(hw::bevel_box(`hanger_plate_${i}`, mb, [bx, -6.0, z_base + d * 0.52], 46.0, 14.0, d * 0.85, 2.2));
+            m.add(hw::bolt_washer(`hanger_bolt_${i}`, bs, [bx, -13.0, z_base + d * 0.52], [0.0, -1.0, 0.0], 14.0, 8.0));
+            m.add(hw::bevel_box(`hanger_hook_${i}`, mb, [bx, -w - 8.0, z_base + d * 0.55], 28.0, 14.0, d * 0.90, 2.2));
+        } else {
+            m.add(n::crate(`hanger_bar_${i}`, mb, [bx, -w / 2.0, z_base + d + 6.0], 26.0, w + 18.0, 12.0));
+            m.add(n::crate(`hanger_plate_${i}`, mb, [bx, -6.0, z_base + d * 0.52], 44.0, 12.0, d * 0.85));
+            m.add(n::hex(`hanger_bolt_${i}`, bs, [bx, -12.0, z_base + d * 0.52], [0.0, -1.0, 0.0], 16.0, 8.0));
+            m.add(n::crate(`hanger_hook_${i}`, mb, [bx, -w - 6.0, z_base + d * 0.55], 26.0, 12.0, d * 0.90));
+        }
     }
 
     // ---- 4. Optional hollow circular drop outlet matching rain_downspout.eave_inlet
     if outlet != "none" {
         let ox = if outlet == "left" { -hw + n::lo(240.0, len_x * 0.22) } else if outlet == "right" { hw - n::lo(240.0, len_x * 0.22) } else { 0.0 };
         let or = n::lo(48.0, w * 0.36);
-        m.add(hollow_tube("drop_outlet", mp, [[ox, -w / 2.0, 0.0], [ox, -w / 2.0, z_base + 18.0]], or, 6.0, 14));
-        m.add(n::band("outlet_collar", mb, [ox, -w / 2.0, z_base - 14.0], [0.0, 0.0, 1.0], or - 2.0, or + 14.0, 0.0, 26.0, 14));
+        let osides = if dl >= 2 { 22 } else if dl == 1 { 16 } else { 14 };
+        m.add(hollow_tube("drop_outlet", mp, [[ox, -w / 2.0, 0.0], [ox, -w / 2.0, z_base + 18.0]], or, 6.0, osides));
+        m.add(n::band("outlet_collar", mb, [ox, -w / 2.0, z_base - 14.0], [0.0, 0.0, 1.0], or - 2.0, or + 14.0, 0.0, 26.0, osides));
         m.port("downspout_out", [ox, -w / 2.0, 0.0], [0.0, 0.0, -1.0], #{ kind: "gutter", size: or * 2.0, gender: "male", radius: or });
     }
 

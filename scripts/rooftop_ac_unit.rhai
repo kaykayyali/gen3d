@@ -7,7 +7,8 @@ import "_standards" as std;
 import "_hardware" as hw;
 
 fn help() {
-    #{ makes: "a commercial rooftop HVAC condenser unit on steel curb rails composed from louver_bank, axial_fan and electrical_box sub-assemblies",
+    #{ role: "archetype",
+       makes: "a commercial rooftop HVAC condenser unit on steel curb rails composed from louver_bank, axial_fan and electrical_box sub-assemblies",
        fits: #{ kind: "hvac", min: [700, 600, 550], max: [2200, 1600, 1300], styles: ["industrial", "old works"], ports: ["suction", "liquid", "power"], swings: true },
        moves: "the top condenser fan impeller(s) spin about +Z",
        units: "mm",

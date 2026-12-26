@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a flanged gate valve with a handwheel",
+    #{ role: "sub_assembly", makes: "a flanged gate valve with a handwheel",
        units: "mm",
        fields: #{ dn: "nominal size 25 to 200, for a place in a pipe run: then the pipe is that size's, the ends are the ports a and b, and no pipe stubs stand out", stem: "front (the wheel looks to -y) or up (front)", size: "outer diameter of the pipe (110)", paint: "of the body (oxblood)", trim: "of the wheel (brass)" },
        example: #{ size: 110 } }
@@ -42,8 +42,11 @@ fn make(s) {
         return m;
     }
     let r = n::opt(s, "size", 110.0) / 2.0; let over = 60.0;
+    let half_l = n::valve_len(r) / 2.0 + over;
     m.add(n::valve("valve", [0.0, 0.0, 0.0], X, F, r, body_m, trim_m));
-    m.add(rod("stub", body_m, [-n::valve_len(r) / 2.0 - over, 0.0, 0.0], [n::valve_len(r) / 2.0 + over, 0.0, 0.0], r, 16));
+    m.add(rod("stub", body_m, [-half_l, 0.0, 0.0], [half_l, 0.0, 0.0], r, 16));
+    m.port("a", [-half_l, 0.0, 0.0], [-1.0, 0.0, 0.0], #{ kind: "pipe", size: 2.0 * r, gender: "sym", radius: r });
+    m.port("b", [half_l, 0.0, 0.0], X, #{ kind: "pipe", size: 2.0 * r, gender: "sym", radius: r });
     m.report("length", n::valve_len(r));
     m
 }

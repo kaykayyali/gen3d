@@ -3,7 +3,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "an enamel valve tag on a wire loop, hung from a pipe",
+    #{ role: "sub_assembly", makes: "an enamel valve tag on a wire loop, hung from a pipe",
        units: "mm",
        fields: #{ size: "[width, height] of the plate ([70, 45])", pipe: "outer diameter of the pipe it hangs from (50)", drop: "from the pipe's middle to the plate's top (60)", front: "how far the plate hangs in front of the pipe's middle (30)", paint: "(bone)", trim: "rim (brass)", text: "what stands on it, raised strokes: letters C D H L O T, digits 1 to 4, blank (none: two bars)" },
        example: #{ size: [70, 45], pipe: 50 } }
@@ -27,6 +27,7 @@ fn make(s) {
     // up from the plate, once round the pipe (18 degrees a step, so it lies on the pipe) and past its own start
     let path = [[0.0, y, zt - 4.0], [0.0, y, zt + 8.0]]; let rw = r + 1.4;
     for i in 0..21 { let t = PI() * i.to_float() / 10.0; path.push([0.25 * i.to_float(), -rw * t.cos(), rw * t.sin()]); }
-    m.add(tube("wire", n::bright(), path, 1.3, 8));
+    m.add(tube("wire", n::bright(), path, 1.3, if detail_level() >= 2 { 14 } else if detail_level() == 1 { 10 } else { 8 }));
+    m.port("pipe", [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], #{ kind: "pipe_clamp", size: 2.0 * r, gender: "female", radius: r });
     m
 }

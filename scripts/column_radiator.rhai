@@ -3,7 +3,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a cast-iron column radiator: sections of two columns, feet, wheel valve, air cock",
+    #{ role: "archetype", makes: "a cast-iron column radiator: sections of two columns, feet, wheel valve, air cock",
        units: "mm",
        fields: #{ length: "(560)", height: "top of the sections over the floor (920)", depth: "(170)", feet: "height of the feet (80)", paint: "(bone)", trim: "valve and air cock (brass)", feed: "[x, y, rise] where the flow pipe comes down on it and how far over the top it ends (120): an angle valve there on the top header (none: a wheel valve at the end)" },
        example: #{ length: 560, height: 920, depth: 170 } }

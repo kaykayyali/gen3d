@@ -3,7 +3,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a steel portal frame across a service lane: two channel legs, a beam, knee plates and base plates",
+    #{ role: "archetype", makes: "a steel portal frame across a service lane: two channel legs, a beam, knee plates and base plates",
        units: "mm",
        fields: #{ span: "between the two walls (1000)", height: "top of the beam (3000)", width: "of the channel along the lane (100)", depth: "of the legs out from the wall, and of the beam (80, beam 100)", paint: "(steel)" },
        example: #{ span: 1000, height: 3000 } }

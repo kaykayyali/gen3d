@@ -2,9 +2,12 @@
 // Bottom mounting flange rests at Z = 0 on a roof deck slab.
 import "_works" as n;
 import "_arch" as arch;
+import "_standards" as std;
+import "_hardware" as hw;
 
 fn help() {
-    #{ makes: "a curb-mounted industrial wired-glass roof skylight or hinged steel ladder-access roof hatch with hollow insulated curb and outward mounting flange",
+    #{ role: "sub_assembly",
+       makes: "a curb-mounted industrial wired-glass roof skylight or hinged steel ladder-access roof hatch with hollow insulated curb and outward mounting flange",
        fits: #{ kind: "roof_curb", min: [600, 600, 180], max: [3000, 2400, 1500], styles: ["industrial", "old works"], ports: ["deck_mount"], swings: true },
        moves: "in hatch mode, the cover lid pivots open on its rear strap hinges",
        units: "mm",
@@ -48,6 +51,7 @@ fn make(s) {
     let fl_w = 85.0;
     let ow = w + 2.0 * wall_t;
     let od = d + 2.0 * wall_t;
+    let dl = detail_level();
     let m = model();
     let fixed = [];
 
@@ -99,7 +103,14 @@ fn make(s) {
         let mull_w = if art_style() == "cartoony" { 40.0 } else { 30.0 };
         for c in 1..cols {
             let mx = -iw / 2.0 + c.to_float() * cw;
-            fixed.push(n::crate(`sky_mullion_${c}`, mf, [mx, 0.0, ch + 34.0], mull_w, id, 46.0));
+            if dl >= 1 {
+                fixed.push(hw::bevel_box(`sky_mullion_${c}`, mf, [mx, 0.0, ch + 34.0], mull_w, id, 46.0, 2.5));
+                for gy in [-1.0, 1.0] {
+                    fixed.append(hw::bolt_washer(`sky_mbolt_${c}_${gy}`, bs, [mx, gy * (id * 0.46), ch + 57.0], [0.0, 0.0, 1.0], 11.0, 6.0));
+                }
+            } else {
+                fixed.push(n::crate(`sky_mullion_${c}`, mf, [mx, 0.0, ch + 34.0], mull_w, id, 46.0));
+            }
         }
         for c in 0..cols {
             let px0 = -iw / 2.0 + c.to_float() * cw + if c > 0 { mull_w / 2.0 } else { 0.0 };
@@ -120,7 +131,11 @@ fn make(s) {
         let hinge_o = [0.0, hy, hz];
         let mv = [];
         // Main lid slab + downturned perimeter rain skirt (flush with curb outer edge on front/sides, rear stops at lid edge)
-        mv.push(n::crate("hatch_lid", ml, [0.0, 0.0, ch + 10.0 + lid_t / 2.0], lw, ld, lid_t));
+        if dl >= 1 {
+            mv.push(hw::bevel_box("hatch_lid", ml, [0.0, 0.0, ch + 10.0 + lid_t / 2.0], lw, ld, lid_t, 4.0));
+        } else {
+            mv.push(n::crate("hatch_lid", ml, [0.0, 0.0, ch + 10.0 + lid_t / 2.0], lw, ld, lid_t));
+        }
         mv.push(n::crate("hatch_skirt_front", ml, [0.0, -(ld / 2.0 - 9.0), ch - 6.0], lw, 18.0, 34.0));
         for g in [-1.0, 1.0] {
             mv.push(n::crate(`hatch_skirt_y_${g}`, ml, [g * (lw / 2.0 - 9.0), 0.0, ch - 6.0], 18.0, ld - 18.0, 34.0));
@@ -129,10 +144,31 @@ fn make(s) {
         let n_ribs = if lw > 1200.0 { 3 } else { 2 };
         for i in 0..n_ribs {
             let rx = -lw * 0.28 + lw * 0.56 * i.to_float() / (n_ribs - 1).to_float();
-            mv.push(n::crate(`hatch_rib_${i}`, ml, [rx, 0.0, ch + 10.0 + lid_t + 8.0], 42.0, ld - 120.0, 16.0));
+            if dl >= 1 {
+                mv.push(hw::bevel_box(`hatch_rib_${i}`, ml, [rx, 0.0, ch + 10.0 + lid_t + 8.0], 46.0, ld - 120.0, 16.0, 2.5));
+                for gy in [-1.0, 1.0] {
+                    mv.append(hw::bolt_washer(`hatch_rib_b_${i}_${gy}`, bs, [rx, gy * (ld * 0.36), ch + 10.0 + lid_t + 16.0], [0.0, 0.0, 1.0], 10.0, 6.0));
+                }
+            } else {
+                mv.push(n::crate(`hatch_rib_${i}`, ml, [rx, 0.0, ch + 10.0 + lid_t + 8.0], 42.0, ld - 120.0, 16.0));
+            }
         }
-        mv.push(tube("hatch_pull", bs, [[-80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t], [-80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t + 48.0], [80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t + 48.0], [80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t]], 8.0, 8));
-        mv.push(n::crate("hatch_latch", br, [0.0, -ld / 2.0 - 12.0, ch + 2.0], 54.0, 24.0, 38.0));
+        mv.push(tube("hatch_pull", bs, [[-80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t], [-80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t + 48.0], [80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t + 48.0], [80.0, -ld / 2.0 + 75.0, ch + 10.0 + lid_t]], 8.0, if dl >= 2 { 10 } else { 8 }));
+        if dl >= 1 {
+            mv.push(hw::bevel_box("hatch_latch", br, [0.0, -ld / 2.0 - 12.0, ch + 2.0], 56.0, 24.0, 40.0, 2.5));
+            // Folded spring-assist damper rails mounted cleanly under the lid frame (pivots with lid, clears curb inner wall)
+            let dx_in = w / 2.0 - 42.0;
+            for g in [-1.0, 1.0] {
+                mv.push(rod(`lid_assist_cyl_${g}`, mf, [g * dx_in, d * 0.24, ch - 8.0], [g * dx_in, -d * 0.08, ch - 8.0], 13.0, 12));
+                mv.push(rod(`lid_assist_rod_${g}`, bs, [g * dx_in, -d * 0.08, ch - 8.0], [g * dx_in, -d * 0.34, ch - 8.0], 7.5, 10));
+                mv.push(hw::bevel_box(`lid_assist_br_${g}`, mf, [g * dx_in, d * 0.24, ch + 2.0], 24.0, 32.0, 22.0, 2.0));
+                mv.push(hw::bevel_box(`lid_assist_tip_${g}`, mf, [g * dx_in, -d * 0.34, ch + 2.0], 24.0, 28.0, 22.0, 2.0));
+                // Lower fixed curb anchor brackets seated below the swing arc
+                fixed.push(hw::bevel_box(`curb_stop_${g}`, mf, [g * (w / 2.0 - 10.0), 0.0, ch * 0.42], 24.0, 48.0, 42.0, 2.0));
+            }
+        } else {
+            mv.push(n::crate("hatch_latch", br, [0.0, -ld / 2.0 - 12.0, ch + 2.0], 54.0, 24.0, 38.0));
+        }
         // Negative angle about +X rotates -Y points (the front of the lid) UPWARD toward +Z!
         let ang = -deg;
         let turned = [];

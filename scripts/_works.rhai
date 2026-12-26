@@ -24,34 +24,76 @@ fn perp(d) { let h = if d[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0
 fn block(nm, m, c, sx, sy, sz, corner) { slab(nm, m, sx, sy, sz, corner, lo(3.0, corner)).moved([c[0], c[1], c[2] - sz / 2.0]) }
 // a hex head or nut: six-sided rod standing out of o along d
 fn hex(nm, m, o, d, af, h) { rod(nm, m, at(o, d, -1.0), at(o, d, h), af / 1.732, 6) }
-// a stud with its nut: thread end above
-fn stud(nm, m, o, d, af, h) { [hex(nm, m, o, d, af, h), rod(`${nm}_t`, m, at(o, d, h - 1.0), at(o, d, h + 0.45 * af), 0.3 * af, 6)] }
-// k hexes on a circle of radius r about o, axis d
-fn ring(nm, m, o, d, r, k, af, h) {
-    let uv = perp(d); let ps = [];
-    for i in 0..k { let a = 2.0 * PI() * (i.to_float() + 0.5) / k.to_float(); ps.push(hex(`${nm}${i}`, m, vadd(o, vadd(vmul(uv[0], r * a.cos()), vmul(uv[1], r * a.sin()))), d, af, h)); }
+// a bolt head with washer (and chamfered tip cap at hero detail); falls back to plain hex at detail_level() == 0
+fn bolt(nm, m, o, d, af, h) {
+    let ud = unit(d);
+    let ps = [];
+    if detail_level() >= 1 {
+        let wt = hi(1.4, h * 0.22);
+        let ws = if detail_level() >= 2 { 14 } else { 10 };
+        ps.push(lathe(`${nm}_w`, m, o, ud, [[0.0, -1.5], [af * 0.72, -1.5], [af * 0.72, wt], [0.0, wt]], ws));
+        ps.push(rod(`${nm}_h`, m, at(o, ud, wt - 0.5), at(o, ud, wt + h * 0.84), af / 1.732, 6));
+        if detail_level() >= 2 {
+            ps.push(lathe(`${nm}_c`, m, at(o, ud, wt + h * 0.84 - 0.5), ud, [[0.0, 0.0], [af * 0.44, 0.0], [af * 0.30, h * 0.18], [0.0, h * 0.18]], 12));
+        }
+    } else {
+        ps.push(hex(nm, m, o, ud, af, h));
+    }
     ps
 }
-// hexes at the four corners of a plate (sx by sy about o, u and v its edges), standing along d
+// a stud with its nut: washer at game/hero, thread end above
+fn stud(nm, m, o, d, af, h) {
+    let ud = unit(d);
+    let ps = [];
+    if detail_level() >= 1 {
+        let wt = hi(1.4, h * 0.22);
+        let ws = if detail_level() >= 2 { 14 } else { 10 };
+        ps.push(lathe(`${nm}_w`, m, o, ud, [[0.0, -1.5], [af * 0.72, -1.5], [af * 0.72, wt], [0.0, wt]], ws));
+        ps.push(rod(nm, m, at(o, ud, wt - 0.5), at(o, ud, h), af / 1.732, 6));
+        ps.push(rod(`${nm}_t`, m, at(o, ud, h - 1.0), at(o, ud, h + 0.45 * af), 0.3 * af, if detail_level() >= 2 { 12 } else { 6 }));
+    } else {
+        ps.push(hex(nm, m, o, ud, af, h));
+        ps.push(rod(`${nm}_t`, m, at(o, ud, h - 1.0), at(o, ud, h + 0.45 * af), 0.3 * af, 6));
+    }
+    ps
+}
+// k hexes/bolts on a circle of radius r about o, axis d
+fn ring(nm, m, o, d, r, k, af, h) {
+    let uv = perp(d); let ps = [];
+    for i in 0..k { let a = 2.0 * PI() * (i.to_float() + 0.5) / k.to_float(); ps.append(bolt(`${nm}${i}`, m, vadd(o, vadd(vmul(uv[0], r * a.cos()), vmul(uv[1], r * a.sin()))), d, af, h)); }
+    ps
+}
+// hexes/bolts at the four corners of a plate (sx by sy about o, u and v its edges), standing along d
 fn corners(nm, m, o, u, v, d, sx, sy, af, h) {
     let ps = []; let i = 0;
-    for a in [-1.0, 1.0] { for b in [-1.0, 1.0] { ps.push(hex(`${nm}${i}`, m, vadd(o, vadd(vmul(u, a * sx / 2.0), vmul(v, b * sy / 2.0))), d, af, h)); i += 1; } }
+    for a in [-1.0, 1.0] { for b in [-1.0, 1.0] { ps.append(bolt(`${nm}${i}`, m, vadd(o, vadd(vmul(u, a * sx / 2.0), vmul(v, b * sy / 2.0))), d, af, h)); i += 1; } }
     ps
 }
 // a coil spring standing on o, axis z
 fn spring(nm, m, o, r, wire, h, turns) {
-    let p = []; let per = 6; let n = (turns * per).to_int();
+    let dl = detail_level();
+    let per = if dl >= 2 { 12 } else if dl == 1 { 8 } else { 6 };
+    let wsides = if dl >= 2 { 8 } else if dl == 1 { 6 } else { 4 };
+    let p = []; let n = (turns * per).to_int();
     for i in 0..(n + 1) { let a = 2.0 * PI() * i.to_float() / per.to_float(); p.push([o[0] + r * a.cos(), o[1] + r * a.sin(), o[2] + wire + (h - 2.0 * wire) * i.to_float() / n.to_float()]); }
-    tube(nm, m, p, wire, 4)
+    tube(nm, m, p, wire, wsides)
 }
-// a flat ring (washer, flange, band): inner ri, outer ro, from z0 to z1 along d
-fn band(nm, m, o, d, ri, ro, z0, z1, sides) { lathe(nm, m, o, d, [[ri, z0], [ro, z0], [ro, z1], [ri, z1]], sides) }
+// a flat ring (washer, flange, band): inner ri, outer ro, from z0 to z1 along d; outer chamfer at hero detail
+fn band(nm, m, o, d, ri, ro, z0, z1, sides) {
+    if detail_level() >= 2 && (ro - ri) >= 6.0 && (z1 - z0) >= 6.0 {
+        let c = lo(2.0, lo(ro - ri, z1 - z0) * 0.18);
+        lathe(nm, m, o, d, [[ri, z0], [ro - c, z0], [ro, z0 + c], [ro, z1 - c], [ro - c, z1], [ri, z1]], sides)
+    } else {
+        lathe(nm, m, o, d, [[ri, z0], [ro, z0], [ro, z1], [ri, z1]], sides)
+    }
+}
 // a solid disc or cylinder with a small chamfer
 fn drum(nm, m, o, d, r, z0, z1, sides) { let c = lo(4.0, 0.1 * r); lathe(nm, m, o, d, [[0.0, z0], [r - c, z0], [r, z0 + c], [r, z1 - c], [r - c, z1], [0.0, z1]], sides) }
 // a round gauge: brass case, bone dial, glass, on a stem from o along d (face looks along f)
 fn gauge(nm, o, f, r) {
-    let ps = [lathe(`${nm}_case`, brass(), o, f, [[0.0, -0.5 * r], [0.9 * r, -0.5 * r], [r, -0.3 * r], [r, 0.12 * r], [0.86 * r, 0.12 * r], [0.86 * r, 0.0], [0.0, 0.0]], 14),
-     lathe(`${nm}_dial`, bone(), o, f, [[0.0, -0.02 * r], [0.85 * r, -0.02 * r], [0.85 * r, 0.03 * r], [0.0, 0.03 * r]], 14),
+    let gs = if detail_level() >= 2 { 28 } else if detail_level() == 1 { 20 } else { 14 };
+    let ps = [lathe(`${nm}_case`, brass(), o, f, [[0.0, -0.5 * r], [0.9 * r, -0.5 * r], [r, -0.3 * r], [r, 0.12 * r], [0.86 * r, 0.12 * r], [0.86 * r, 0.0], [0.0, 0.0]], gs),
+     lathe(`${nm}_dial`, bone(), o, f, [[0.0, -0.02 * r], [0.85 * r, -0.02 * r], [0.85 * r, 0.03 * r], [0.0, 0.03 * r]], gs),
      rod(`${nm}_hand`, slate(), at(o, f, 0.07 * r), vadd(at(o, f, 0.07 * r), vadd(vmul(perp(f)[1], 0.62 * r), vmul(perp(f)[0], 0.3 * r))), 0.035 * r, 4)];
     ps.append(dial_print(nm, o, f, r)); ps
 }
@@ -66,12 +108,29 @@ fn dial_print(nm, o, f, r) {
 }
 // an oil cup: brass body, lid, on a short stem
 fn oilcup(nm, o, r) { lathe(nm, brass(), o, [0.0, 0.0, 1.0], [[0.0, 0.0], [0.3 * r, 0.0], [0.3 * r, 0.8 * r], [r, 1.0 * r], [r, 2.3 * r], [0.75 * r, 2.5 * r], [0.2 * r, 2.6 * r], [0.2 * r, 2.9 * r], [0.0, 2.9 * r]], 10) }
-// a ball of few sides
-fn orb(nm, m, o, r, sides) { let p = [[0.0, -r]]; for i in 1..6 { let a = PI() * (i.to_float() / 6.0 - 0.5); p.push([r * a.cos(), r * a.sin()]); } p.push([0.0, r]); lathe(nm, m, o, [0.0, 0.0, 1.0], p, sides) }
+// a ball scaled by detail_level()
+fn orb(nm, m, o, r, sides) {
+    let dl = detail_level();
+    let rings = if dl >= 2 { 10 } else if dl == 1 { 7 } else { 6 };
+    let ss = if dl >= 2 { hi(sides.to_float(), 18.0).to_int() } else if dl == 1 { hi(sides.to_float(), 12.0).to_int() } else { sides };
+    let p = [[0.0, -r]]; for i in 1..rings { let a = PI() * (i.to_float() / rings.to_float() - 0.5); p.push([r * a.cos(), r * a.sin()]); } p.push([0.0, r]); lathe(nm, m, o, [0.0, 0.0, 1.0], p, ss)
+}
 // a plain box by its middle: 12 triangles
 fn crate(nm, m, c, sx, sy, sz) { loft(nm, m, [[[[-sx / 2.0, -sy / 2.0], [sx / 2.0, -sy / 2.0], [sx / 2.0, sy / 2.0], [-sx / 2.0, sy / 2.0]], -sz / 2.0], [[[-sx / 2.0, -sy / 2.0], [sx / 2.0, -sy / 2.0], [sx / 2.0, sy / 2.0], [-sx / 2.0, sy / 2.0]], sz / 2.0]]).moved(c) }
-// a box with its top edges broken: 28 triangles
-fn cast(nm, m, c, sx, sy, sz, b) { let r = |x, y| [[-x / 2.0, -y / 2.0], [x / 2.0, -y / 2.0], [x / 2.0, y / 2.0], [-x / 2.0, y / 2.0]]; loft(nm, m, [[r.call(sx, sy), -sz / 2.0], [r.call(sx, sy), sz / 2.0 - b], [r.call(sx - 2.0 * b, sy - 2.0 * b), sz / 2.0]]).moved(c) }
+// a box with its top edges broken: corner-filleted + beveled at game/hero, lean 28-tri loft at draft/styled
+fn cast(nm, m, c, sx, sy, sz, b) {
+    if detail_level() >= 1 && b > 1.0 && sx > 3.5 * b && sy > 3.5 * b && sz > 3.5 * b {
+        let hw = sx / 2.0; let hd = sy / 2.0;
+        let rect = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
+        let r = lo(b * 1.35, lo(sx, sy) * 0.16);
+        let outline = if r > 1.5 { fillet_poly(rect, r, if detail_level() >= 2 { 3 } else { 2 }) } else { rect };
+        let bev = lo(b, lo(lo(sx, sy), sz) * 0.22);
+        extrude_beveled(nm, m, outline, sz, bev).moved([c[0], c[1], c[2] - sz / 2.0])
+    } else {
+        let r = |x, y| [[-x / 2.0, -y / 2.0], [x / 2.0, -y / 2.0], [x / 2.0, y / 2.0], [-x / 2.0, y / 2.0]];
+        loft(nm, m, [[r.call(sx, sy), -sz / 2.0], [r.call(sx, sy), sz / 2.0 - b], [r.call(sx - 2.0 * b, sy - 2.0 * b), sz / 2.0]]).moved(c)
+    }
+}
 // a paint by its name; a generator's `paint` field
 fn paint(name) {
     switch name { "oxblood" => oxblood(), "bone" => bone(), "brass" => brass(), "steel" => steel(), "iron" => iron(), "copper" => copper(), "bright" => bright(),
@@ -95,7 +154,14 @@ fn sq(nm, m, a, b, s) { rod(nm, m, a, b, s * 0.7071, 4).turned(a, vunit(vsub(b, 
 // a pipe flange with its bolt heads at o, the pipe leaving along -d: face at o
 fn flange(nm, m, o, d, rp, k) {
     let ro = rp + 22.0 + 0.35 * rp; let t = 10.0 + 0.12 * rp; let back = [-d[0], -d[1], -d[2]];
-    let ps = [lathe(nm, m, o, back, [[0.0, 0.0], [ro, 0.0], [ro, t], [rp + 6.0, t + 4.0], [rp + 3.0, t + 0.5 * rp + 8.0], [0.0, t + 0.5 * rp + 8.0]], 16)];
+    let sides = if detail_level() >= 2 { 24 } else if detail_level() >= 1 { 16 } else { 12 };
+    let prof = if detail_level() >= 1 && t >= 6.0 {
+        let c = lo(2.5, t * 0.22);
+        [[0.0, 0.0], [ro - c, 0.0], [ro, c], [ro, t - c], [ro - c, t], [rp + 6.0, t + 4.0], [rp + 3.0, t + 0.5 * rp + 8.0], [0.0, t + 0.5 * rp + 8.0]]
+    } else {
+        [[0.0, 0.0], [ro, 0.0], [ro, t], [rp + 6.0, t + 4.0], [rp + 3.0, t + 0.5 * rp + 8.0], [0.0, t + 0.5 * rp + 8.0]]
+    };
+    let ps = [lathe(nm, m, o, back, prof, sides)];
     ps.append(ring(`${nm}_bolt`, bright(), at(o, back, t), back, (ro + rp) / 2.0 + 2.0, k, 0.3 * (ro - rp) + 8.0, 0.2 * (ro - rp) + 4.0));
     ps
 }

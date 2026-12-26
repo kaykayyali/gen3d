@@ -3,7 +3,7 @@
 // The middle is the origin in x and y, the floor is z = 0, the wall is at +y, the front is -y.
 import "_works" as n;
 fn help() {
-    #{ makes: "a timber fitter's bench with drawers, a bench vise and a tool board on the wall behind",
+    #{ role: "archetype", makes: "a timber fitter's bench with drawers, a bench vise and a tool board on the wall behind",
        fits: #{ kind: "bench", min: [1000, 600, 1500], max: [2200, 950, 2200], clear: 800, styles: ["industrial", "old works"], ports: [] },
        units: "mm",
        fields: #{ box: "[width, depth, height] (1600, 750, 1800)", board: "true: the tool board behind it (true)" },

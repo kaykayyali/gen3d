@@ -9,7 +9,7 @@ last-reviewed: 2026-12-26
 
 Base rules: agent-base `AGENTS.md` (installed on every host). This file states the mission of `gen3d` and where its things live.
 
-## Vision (D-14, D-10, D-11)
+## Vision (D-14, D-15, D-10, D-11)
 
 `gen3d` is a **curated, agent-usable 3D asset pipeline** — geometry kernels, construction knowledge (`Site`/`Slot`/`Port`,
 fasteners, kinematics, physical validators), reusable sub-assemblies, and multi-style material/export tooling
@@ -42,5 +42,6 @@ assets on demand** for its project.
 - **Before adding a generator**: first check whether the need is a missing **geometry kernel**, a **reusable sub-assembly /
   mount**, or a **scene/pack composition** of existing parts. Every new public generator starts with its brief, before
   any code: `docs/briefs/README.md` has the questions you answer and put to Kay.
-- **Verification**: keep `Part::faults` and the sweep strict — fix the mesh, never the check. Every new public generator
+- **Single current standard** (`docs/decisions/D-15-single-current-standard.md`): every generator always supports the full current capability set (explicit `role`, `realistic`/`styled`/`cartoony`, `detail_level()` 0/1/2, `--atlas`, `--godot`, `--collision`). Never add `_v2`/`_old`/`_legacy`/`_alt` forks or leave stragglers behind. Run `gen3d audit` (`cargo test --test uniformity`) after any generator or kit change; downstream tools update in place by re-running `gen3d`.
+- **Verification**: keep `Part::faults`, the sweep, and `gen3d audit` strict — fix the mesh or script, never the check. Every new public generator
   gets a line in `crates/gen3d/tests/sweep.rs` and is visually inspected (`docs/standing-rules.md`) before it is called done.

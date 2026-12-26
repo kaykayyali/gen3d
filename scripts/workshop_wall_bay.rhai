@@ -3,9 +3,12 @@
 // Spans X in [-w/2..+w/2], Y in [-t/2..+t/2] (exterior face at -Y), Z in [0..h].
 import "_works" as n;
 import "_arch" as arch;
+import "_standards" as std;
+import "_hardware" as hw;
 
 fn help() {
-    #{ makes: "a modular industrial warehouse wall bay with concrete lower dado, corrugated steel cladding, exposed I-beam columns, roof coping, conduit and snap-port cutouts",
+    #{ role: "archetype",
+       makes: "a modular industrial warehouse wall bay with concrete lower dado, corrugated steel cladding, exposed I-beam columns, roof coping, conduit and snap-port cutouts",
        fits: #{ kind: "wall_bay", min: [1800, 150, 2600], max: [6000, 450, 5000], styles: ["industrial", "old works"], ports: ["bay_left", "bay_right", "bay_top"] },
        units: "mm",
        fields: #{
@@ -134,24 +137,37 @@ fn make(s) {
     m.place("col_right", edge_col.moved([col_x, 0.0, 0.0]));
 
     // ---- 3. Lower exterior concrete dado plinth + sloped concrete drip cap
+    let dl = detail_level();
     let clad_z0 = 0.0;
     if dado_h > 0.0 {
         clad_z0 = dado_h + 52.0;
         let dado_t = 28.0; // stands 28 mm proud of core wall on street side
         let cap_sec = [[0.0, 0.0], [dado_t + 16.0, 0.0], [dado_t + 16.0, 26.0], [0.0, 52.0]];
         if door_open == () {
-            m.add(n::crate("dado_plinth", md, [0.0, ye - dado_t / 2.0, dado_h / 2.0], clear_w, dado_t, dado_h));
+            if dl >= 1 {
+                m.add(hw::bevel_box("dado_plinth", md, [0.0, ye - dado_t / 2.0, dado_h / 2.0], clear_w, dado_t, dado_h, 4.0));
+            } else {
+                m.add(n::crate("dado_plinth", md, [0.0, ye - dado_t / 2.0, dado_h / 2.0], clear_w, dado_t, dado_h));
+            }
             m.add(arch::trim_run_x("dado_cap", md, cap_sec, clear_l, clear_r, ye, dado_h));
         } else {
             let dx0 = door_open[0]; let dx1 = door_open[1];
             if dx0 - clear_l > 40.0 {
                 let lw = dx0 - clear_l;
-                m.add(n::crate("dado_plinth_l", md, [(clear_l + dx0) / 2.0, ye - dado_t / 2.0, dado_h / 2.0], lw, dado_t, dado_h));
+                if dl >= 1 {
+                    m.add(hw::bevel_box("dado_plinth_l", md, [(clear_l + dx0) / 2.0, ye - dado_t / 2.0, dado_h / 2.0], lw, dado_t, dado_h, 4.0));
+                } else {
+                    m.add(n::crate("dado_plinth_l", md, [(clear_l + dx0) / 2.0, ye - dado_t / 2.0, dado_h / 2.0], lw, dado_t, dado_h));
+                }
                 m.add(arch::trim_run_x("dado_cap_l", md, cap_sec, clear_l, dx0, ye, dado_h));
             }
             if clear_r - dx1 > 40.0 {
                 let rw = clear_r - dx1;
-                m.add(n::crate("dado_plinth_r", md, [(dx1 + clear_r) / 2.0, ye - dado_t / 2.0, dado_h / 2.0], rw, dado_t, dado_h));
+                if dl >= 1 {
+                    m.add(hw::bevel_box("dado_plinth_r", md, [(dx1 + clear_r) / 2.0, ye - dado_t / 2.0, dado_h / 2.0], rw, dado_t, dado_h, 4.0));
+                } else {
+                    m.add(n::crate("dado_plinth_r", md, [(dx1 + clear_r) / 2.0, ye - dado_t / 2.0, dado_h / 2.0], rw, dado_t, dado_h));
+                }
                 m.add(arch::trim_run_x("dado_cap_r", md, cap_sec, dx1, clear_r, ye, dado_h));
             }
         }
@@ -198,11 +214,24 @@ fn make(s) {
             m.add(arch::corrugated_wall_band("clad_header", mc, clear_l, clear_r, ye, sh + 120.0, clad_top, pitch, rdepth, base_t));
         }
         // Heavy steel box lintel over loading-bay shutter
-        m.add(n::crate("shutter_lintel", mf, [0.0, ye - (rdepth + 32.0) / 2.0, sh + 60.0], clear_w, rdepth + 32.0, 120.0));
+        if dl >= 1 {
+            m.add(hw::bevel_box("shutter_lintel", mf, [0.0, ye - (rdepth + 32.0) / 2.0, sh + 60.0], clear_w, rdepth + 32.0, 120.0, 4.0));
+        } else {
+            m.add(n::crate("shutter_lintel", mf, [0.0, ye - (rdepth + 32.0) / 2.0, sh + 60.0], clear_w, rdepth + 32.0, 120.0));
+        }
         // Concrete/steel corner wheel-guard bumper posts flanking the shutter jambs (mirrored)
-        let guard_l = rod("bollard_l", mf, [sx0 - 110.0, ye - 110.0, 0.0], [sx0 - 110.0, ye - 110.0, 720.0], 52.0, 12);
+        let bsides = if dl >= 2 { 20 } else if dl == 1 { 16 } else { 12 };
+        let guard_l = rod("bollard_l", mf, [sx0 - 110.0, ye - 110.0, 0.0], [sx0 - 110.0, ye - 110.0, 720.0], 52.0, bsides);
         m.add(guard_l);
         m.add(guard_l.mirrored([1.0, 0.0, 0.0]).named("bollard_r"));
+        if dl >= 1 {
+            let bp_l = hw::bevel_box("bollard_bp_l", mf, [sx0 - 110.0, ye - 110.0, 10.0], 150.0, 150.0, 20.0, 3.0);
+            m.add(bp_l);
+            m.add(bp_l.mirrored([1.0, 0.0, 0.0]).named("bollard_bp_r"));
+            let cap_l = lathe("bollard_cap_l", mf, [sx0 - 110.0, ye - 110.0, 718.0], [0.0, 0.0, 1.0], [[0.0, 0.0], [54.0, 0.0], [54.0, 14.0], [34.0, 34.0], [0.0, 42.0]], bsides);
+            m.add(cap_l);
+            m.add(cap_l.mirrored([1.0, 0.0, 0.0]).named("bollard_cap_r"));
+        }
     } else if layout == "door_window" {
         let dx0 = door_open[0]; let dx1 = door_open[1]; let dh = door_open[3];
         if dx0 - clear_l > 50.0 {
@@ -255,7 +284,14 @@ fn make(s) {
             m.add(tube("conduit_riser", n::galv(), [[cx, conduit_y, bz + 82.0], [cx, conduit_y, rise_top], [cx - 260.0, conduit_y, rise_top]], 14.0, 8));
             for frac in [0.28, 0.68] {
                 let sz = bz + 82.0 + (rise_top - bz - 82.0) * frac;
-                m.add(n::crate(`conduit_clip_${frac}`, mf, [cx, conduit_y + 14.0, sz], 54.0, 26.0, 22.0));
+                if dl >= 1 {
+                    m.add(hw::bevel_box(`conduit_clip_${frac}`, mf, [cx, conduit_y + 14.0, sz], 58.0, 26.0, 24.0, 2.2));
+                    for gx in [-1.0, 1.0] {
+                        m.add(hw::bolt_washer(`conduit_bolt_${frac}_${gx}`, n::bright(), [cx + gx * 20.0, conduit_y + 1.0, sz], [0.0, -1.0, 0.0], 10.0, 6.0));
+                    }
+                } else {
+                    m.add(n::crate(`conduit_clip_${frac}`, mf, [cx, conduit_y + 14.0, sz], 54.0, 26.0, 22.0));
+                }
             }
         }
         if bz > 350.0 {

@@ -4,9 +4,12 @@
 // Fits opening [-w/2..+w/2], Y in [-t/2..+t/2] (exterior face at -Y), Z in [0..h].
 import "_works" as n;
 import "_arch" as arch;
+import "_standards" as std;
+import "_hardware" as hw;
 
 fn help() {
-    #{ makes: "an industrial rolling warehouse loading-bay shutter with bolted side guide channels, overhead hood box, profiled steel slats and vertical slide motion",
+    #{ role: "sub_assembly",
+       makes: "an industrial rolling warehouse loading-bay shutter with bolted side guide channels, overhead hood box, profiled steel slats and vertical slide motion",
        fits: #{ kind: "door", min: [1200, 120, 1800], max: [4500, 450, 4000], clear: 400, trim: 80, styles: ["industrial", "old works"], ports: ["opening_mount"] },
        moves: "the slatted steel curtain slides vertically inside the side guide tracks",
        units: "mm",
@@ -54,6 +57,7 @@ fn make(s) {
     let m = model();
     let fixed = [];
     let mv = [];
+    let dl = detail_level();
 
     // ---- 1. Bolted U-channel side guide tracks (left via K2 profile_sweep along +Z, right via K4 mirrored)
     // Along +Z: local x = +Y (wall depth), local y = -X (so positive y is toward -X outer edge, negative y is toward opening center).
@@ -80,9 +84,14 @@ fn make(s) {
     if n_bolts < 3 { n_bolts = 3; }
     for i in 0..n_bolts {
         let bz = 220.0 + (h - 440.0) * i.to_float() / (n_bolts - 1).to_float();
-        let bl = n::hex(`jamb_bolt_l_${i}`, bs, [-hw - track_w + 14.0, ye - 12.0, bz], [0.0, -1.0, 0.0], 20.0, 10.0);
-        fixed.push(bl);
-        fixed.push(bl.mirrored([1.0, 0.0, 0.0]).named(`jamb_bolt_r_${i}`));
+        if dl >= 1 {
+            fixed.append(hw::bolt_washer(`jamb_bolt_l_${i}`, bs, [-hw - track_w + 14.0, ye - 12.0, bz], [0.0, -1.0, 0.0], 18.0, 10.0));
+            fixed.append(hw::bolt_washer(`jamb_bolt_r_${i}`, bs, [hw + track_w - 14.0, ye - 12.0, bz], [0.0, -1.0, 0.0], 18.0, 10.0));
+        } else {
+            let bl = n::hex(`jamb_bolt_l_${i}`, bs, [-hw - track_w + 14.0, ye - 12.0, bz], [0.0, -1.0, 0.0], 20.0, 10.0);
+            fixed.push(bl);
+            fixed.push(bl.mirrored([1.0, 0.0, 0.0]).named(`jamb_bolt_r_${i}`));
+        }
     }
 
     // ---- 2. Overhead coil hood box (sloped top shed + bolted end plates + shaft bearing bosses)
@@ -96,12 +105,30 @@ fn make(s) {
     ];
     fixed.push(arch::trim_run_x("hood_box", mf, hood_sec, -hood_w / 2.0, hood_w / 2.0, ye, h));
     // Heavy bolted end plates + bearing bosses on left & right of hood box (mirrored)
-    let ep_l = n::crate("hood_end_l", mf, [-hood_w / 2.0 - 8.0, ye - hood_d / 2.0, h + hood_h / 2.0 - 12.0], 16.0, hood_d + 16.0, hood_h - 12.0);
-    fixed.push(ep_l);
-    fixed.push(ep_l.mirrored([1.0, 0.0, 0.0]).named("hood_end_r"));
-    let brg_l = rod("hood_bearing_l", ir, [-hood_w / 2.0 - 14.0, ye - hood_d * 0.52, h + hood_h * 0.48], [-hood_w / 2.0 - 42.0, ye - hood_d * 0.52, h + hood_h * 0.48], 44.0, 12);
-    fixed.push(brg_l);
-    fixed.push(brg_l.mirrored([1.0, 0.0, 0.0]).named("hood_bearing_r"));
+    if dl >= 1 {
+        let ep_l = hw::bevel_box("hood_end_l", mf, [-hood_w / 2.0 - 8.0, ye - hood_d / 2.0, h + hood_h / 2.0 - 12.0], 18.0, hood_d + 18.0, hood_h - 12.0, 3.0);
+        fixed.push(ep_l);
+        fixed.push(ep_l.mirrored([1.0, 0.0, 0.0]).named("hood_end_r"));
+        let bsides = if dl >= 2 { 20 } else { 14 };
+        let brg_l = lathe("hood_bearing_l", ir, [-hood_w / 2.0 - 14.0, ye - hood_d * 0.52, h + hood_h * 0.48], [-1.0, 0.0, 0.0], [
+            [0.0, -2.0], [54.0, -2.0], [54.0, 12.0], [42.0, 16.0], [42.0, 28.0], [24.0, 32.0], [24.0, 42.0], [0.0, 42.0]
+        ], bsides);
+        fixed.push(brg_l);
+        fixed.push(brg_l.mirrored([1.0, 0.0, 0.0]).named("hood_bearing_r"));
+        for gy in [-1.0, 1.0] {
+            for gz in [-1.0, 1.0] {
+                fixed.append(hw::bolt_washer(`hood_bl_${gy}_${gz}`, bs, [-hood_w / 2.0 - 17.0, ye - hood_d * 0.5 + gy * (hood_d * 0.36), h + hood_h * 0.46 + gz * (hood_h * 0.34)], [-1.0, 0.0, 0.0], 13.0, 7.0));
+                fixed.append(hw::bolt_washer(`hood_br_${gy}_${gz}`, bs, [hood_w / 2.0 + 17.0, ye - hood_d * 0.5 + gy * (hood_d * 0.36), h + hood_h * 0.46 + gz * (hood_h * 0.34)], [1.0, 0.0, 0.0], 13.0, 7.0));
+            }
+        }
+    } else {
+        let ep_l = n::crate("hood_end_l", mf, [-hood_w / 2.0 - 8.0, ye - hood_d / 2.0, h + hood_h / 2.0 - 12.0], 16.0, hood_d + 16.0, hood_h - 12.0);
+        fixed.push(ep_l);
+        fixed.push(ep_l.mirrored([1.0, 0.0, 0.0]).named("hood_end_r"));
+        let brg_l = rod("hood_bearing_l", ir, [-hood_w / 2.0 - 14.0, ye - hood_d * 0.52, h + hood_h * 0.48], [-hood_w / 2.0 - 42.0, ye - hood_d * 0.52, h + hood_h * 0.48], 44.0, 12);
+        fixed.push(brg_l);
+        fixed.push(brg_l.mirrored([1.0, 0.0, 0.0]).named("hood_bearing_r"));
+    }
 
     // ---- 3. Moving slatted steel curtain (slides cleanly inside guide channels with 6 mm clearance)
     let clear_h = h - 18.0;
@@ -147,18 +174,30 @@ fn make(s) {
     }
 
     // Heavy bottom T-bar astragal + black rubber floor weatherseal
-    mv.push(n::crate("bottom_bar", mf, [0.0, track_y, lift + seal_h + bbar_h / 2.0], slat_w, 34.0, bbar_h));
-    mv.push(n::crate("bottom_flange", mf, [0.0, track_y - 4.0, lift + seal_h + 7.0], slat_w - 60.0, 54.0, 14.0));
+    if dl >= 1 {
+        mv.push(hw::bevel_box("bottom_bar", mf, [0.0, track_y, lift + seal_h + bbar_h / 2.0], slat_w, 34.0, bbar_h, 3.0));
+        mv.push(hw::bevel_box("bottom_flange", mf, [0.0, track_y - 4.0, lift + seal_h + 7.0], slat_w - 60.0, 54.0, 14.0, 2.5));
+    } else {
+        mv.push(n::crate("bottom_bar", mf, [0.0, track_y, lift + seal_h + bbar_h / 2.0], slat_w, 34.0, bbar_h));
+        mv.push(n::crate("bottom_flange", mf, [0.0, track_y - 4.0, lift + seal_h + 7.0], slat_w - 60.0, 54.0, 14.0));
+    }
     mv.push(n::crate("bottom_seal", rub, [0.0, track_y, lift + seal_h / 2.0], w - 20.0, 24.0, seal_h));
 
     // Twin galvanized pull handles + center brass lock cylinder on bottom bar
     let hx = n::lo(w * 0.28, 620.0);
     let hz = lift + seal_h + bbar_h * 0.55;
-    let pull_l = tube("pull_left", bs, [[-hx - 65.0, track_y - 16.0, hz], [-hx - 65.0, track_y - 54.0, hz], [-hx + 65.0, track_y - 54.0, hz], [-hx + 65.0, track_y - 16.0, hz]], 8.0, 8);
+    let pull_l = tube("pull_left", bs, [[-hx - 65.0, track_y - 16.0, hz], [-hx - 65.0, track_y - 54.0, hz], [-hx + 65.0, track_y - 54.0, hz], [-hx + 65.0, track_y - 16.0, hz]], 8.0, if dl >= 2 { 10 } else { 8 });
     mv.push(pull_l);
     mv.push(pull_l.mirrored([1.0, 0.0, 0.0]).named("pull_right"));
-    mv.push(n::crate("lock_escutcheon", br, [0.0, track_y - 19.0, hz], 48.0, 6.0, 54.0));
-    mv.push(rod("lock_cylinder", br, [0.0, track_y - 20.0, hz], [0.0, track_y - 28.0, hz], 11.0, 10));
+    if dl >= 1 {
+        mv.push(hw::bevel_box("lock_escutcheon", br, [0.0, track_y - 19.0, hz], 48.0, 8.0, 56.0, 2.0));
+        for gz in [-1.0, 1.0] {
+            mv.push(rod(`lock_screw_${gz}`, bs, [0.0, track_y - 22.0, hz + gz * 20.0], [0.0, track_y - 26.0, hz + gz * 20.0], 3.5, 8));
+        }
+    } else {
+        mv.push(n::crate("lock_escutcheon", br, [0.0, track_y - 19.0, hz], 48.0, 6.0, 54.0));
+    }
+    mv.push(rod("lock_cylinder", br, [0.0, track_y - 20.0, hz], [0.0, track_y - 28.0, hz], 11.0, if dl >= 2 { 14 } else { 10 }));
 
     // ---- 4. Optional side hoist (key-switch control box or hand-chain loop on right jamb)
     if hoist == "switch" {

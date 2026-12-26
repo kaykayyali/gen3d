@@ -806,7 +806,7 @@ fn holds_together(s: &Scene, parts: &[Part], owner: &[usize]) -> (Vec<String>, u
     (out, pairs)
 }
 pub fn help() -> Value {
-    json!({"name": "scene", "makes": "many generator calls put together so that they hold", "fields": {
+    json!({"name": "scene", "role": "scene", "makes": "many generator calls put together so that they hold", "fields": {
         "materials": "{name: {color: '#rrggbb', metallic, roughness, finish?} or {glow: '#rrggbb', strength}}; finish says how it is worn when the model is baked: {base?: a TextureCraft material such as steel_painted_worn or galvanized, under?: what worn paint shows (steel, zinc, aluminium, brass, primer, black or '#rrggbb'), wear: {edges, chips, dirt, dust, grime, rust, stains: 0..1 each}}; paint wears at edges and chips, dirt and dust gather in corners, metal gets grime",
         "items": "[{name, gen, spec, material, trim, paint: {part: material}, ...one way to place it}]",
         "place it 1: on a site (best)": "to: '<item>.<site>:<row>,<col>' puts it on a cell (3 x 3 per site, row 1 at the top seen from outside; '@3:' for 5 x 5; '1,1-1,3' spans cells), fill: 0.1 to 1 sizes it to that share of the cell; fix: screws, rivets, bolts or none holds it on (default screws for a plate; anything else gets two lugs); or to: '<item>.<site>' with pos: [across, up] as shares 0 to 1 of the site, default the middle; grid: [columns, rows] for many copies, with area: [x0, y0, x1, y1] for a part of the site; turn: [x, y, z] degrees. It is laid on that surface, always touches it, and is refused where there is no room. Items make new sites: a plate has top, left, right, upper, lower; a turned piece with a flat top has top; battery has plus and minus, sockets has socket0 and on, core has top",

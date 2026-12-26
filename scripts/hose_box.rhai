@@ -3,7 +3,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a fire hose cabinet on a wall: steel carcass, framed door with a round glass, hinges, handle, plate",
+    #{ role: "archetype", makes: "a fire hose cabinet on a wall: steel carcass, framed door with a round glass, hinges, handle, plate",
        units: "mm",
        fields: #{ size: "[width, depth, height] ([320, 200, 600])", paint: "(oxblood)", trim: "(brass)" },
        example: #{ size: [320, 200, 600] } }

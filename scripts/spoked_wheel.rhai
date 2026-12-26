@@ -5,7 +5,7 @@ import "_lib" as lib;
 
 fn help() {
     #{
-        makes: "a wire-spoked wheel (bicycle, cart, pram, motorcycle): hub with two flanges, crossed spokes, rim, tyre and axle stubs",
+        role: "sub_assembly", makes: "a wire-spoked wheel (bicycle, cart, pram, motorcycle): hub with two flanges, crossed spokes, rim, tyre and axle stubs",
         units: "mm; centred at the middle of the axle; with axis x or y it stands upright and its lowest point is at z = -radius; with axis z it lies flat",
         fields: #{
             radius: "to the outside of the tyre, 40 to 2000 (needed)",

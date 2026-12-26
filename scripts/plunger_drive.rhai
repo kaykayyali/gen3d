@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a pump barrel with plunger, A frame, crank disc and pulley",
+    #{ role: "archetype", makes: "a pump barrel with plunger, A frame, crank disc and pulley",
        units: "mm",
        fields: #{ radius: "of the barrel (90)", height: "of the barrel (500)", frame: "crank shaft above the barrel (330)", pulley: "radius (165)", pulley_side: "1: the pulley is at +y, -1: at -y (1)", paint: "of barrel and disc (steel)", trim: "of frame and pulley (oxblood)" },
        example: #{ radius: 90, height: 500 } }

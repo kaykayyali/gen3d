@@ -4,7 +4,7 @@ import "_lib" as lib;
 
 fn help() {
     #{
-        makes: "a row of metal sockets with glowing bulbs along a line, an arc or round a rectangle, never touching",
+        role: "sub_assembly", makes: "a row of metal sockets with glowing bulbs along a line, an arc or round a rectangle, never touching",
         units: "mm; the row lies in the x-y plane centred on the origin, sockets on z = 0 pointing +z; a line runs along x, an arc is centred on its circle's middle and opens about +y",
         fields: #{
             path: "line, arc or border (needed)",

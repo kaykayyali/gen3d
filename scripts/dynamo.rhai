@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a dynamo or motor: barrel, end bells, feet, terminal box",
+    #{ role: "archetype", makes: "a dynamo or motor: barrel, end bells, feet, terminal box",
        units: "mm",
        fields: #{ sides: "round the barrel (28)", radius: "(245)", length: "(470)", axis: "height of the shaft above the feet (250)", terminal: "where the box sits: back or top (back)", gland: "the way the gland looks: x, -x or up (x)", shaft: "how far the shaft stands out at the drive end (110)", paint: "(oxblood)" },
        example: #{ radius: 245, length: 470, axis: 250 } }

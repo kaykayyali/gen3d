@@ -3,9 +3,12 @@
 // corrugated steel shed and gable roofs with ridge cap, fascia bargeboards, and exposed steel purlins/beams.
 import "_works" as n;
 import "_arch" as arch;
+import "_standards" as std;
+import "_hardware" as hw;
 
 fn help() {
-    #{ makes: "a modular warehouse roof bay supporting flat parapet (with coping, scupper and optional opening cutout) or low-pitch corrugated shed/gable roofs",
+    #{ role: "archetype",
+       makes: "a modular warehouse roof bay supporting flat parapet (with coping, scupper and optional opening cutout) or low-pitch corrugated shed/gable roofs",
        fits: #{ kind: "roof_bay", min: [2000, 2000, 150], max: [6000, 6000, 2800], styles: ["industrial", "old works"], ports: ["bay_bottom", "bay_left", "bay_right", "eave_front"] },
        units: "mm",
        fields: #{
@@ -54,6 +57,7 @@ fn make(s) {
     let hw = w / 2.0;
     let hd = d / 2.0;
     let pt = 250.0; // matches workshop_wall_bay thickness exactly
+    let dl = detail_level();
     let m = model();
 
     // ---- 1. Structural deck slab (extruded with optional exact hole cutout for skylight/hatch)
@@ -99,8 +103,18 @@ fn make(s) {
             m.add(f_wall);
             // Dark steel coping cap spanning full width (leaves tiny drip lip below scupper bottom via trim_run_x)
             m.add(arch::trim_run_x("coping_front", mt, cope_sec, -hw, hw, -hd + pt, dt + wall_h));
+            if dl >= 1 {
+                for sx in [-hw * 0.48, hw * 0.48] {
+                    m.add(hw::bevel_box(`cope_splice_f_${sx}`, mt, [sx, -hd + pt * 0.5, dt + wall_h + cope_h + 4.0], 84.0, pt + 48.0, 14.0, 2.5));
+                }
+            }
             // Steel scupper liner chute projecting 55 mm proud of exterior face
             m.add(n::crate("scupper_lip", mt, [0.0, -hd - 24.0, dt + wall_h - sc_h - 10.0], sc_w + 32.0, 64.0, 20.0));
+            if dl >= 1 {
+                for g in [-1.0, 1.0] {
+                    m.add(rod(`scupper_bar_${g}`, mt, [g * sc_w * 0.24, -hd - 10.0, dt + wall_h - sc_h - 4.0], [g * sc_w * 0.24, -hd - 10.0, dt + wall_h + 6.0], 6.0, 8));
+                }
+            }
         }
 
         // Back parapet (+Y)
@@ -181,6 +195,11 @@ fn make(s) {
             [-140.0, -32.0], [-140.0, 0.0], [0.0, 56.0], [140.0, 0.0], [140.0, -32.0], [0.0, 20.0]
         ];
         m.add(arch::trim_run_x("gable_ridge_cap", mt, ridge_sec, -hw - 16.0, hw + 16.0, 0.0, z_ridge + rib_d + sheet_t - 6.0));
+        if dl >= 1 {
+            let cap_l = hw::bevel_box("gable_ridge_cap_l", mt, [-hw - 20.0, 0.0, z_ridge + rib_d + sheet_t + 10.0], 18.0, 290.0, 52.0, 2.5);
+            m.add(cap_l);
+            m.add(cap_l.mirrored([1.0, 0.0, 0.0]).named("gable_ridge_cap_r"));
+        }
 
         // Eave fascia beams (front mirrored to back)
         let f_z = z_eave - eave_ov * rad.tan() + 18.0;

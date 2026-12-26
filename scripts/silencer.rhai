@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "an upright exhaust silencer with flanged inlet and outlet",
+    #{ role: "sub_assembly", makes: "an upright exhaust silencer with flanged inlet and outlet",
        units: "mm",
        fields: #{ radius: "of the pot (135)", length: "inlet flange to outlet flange (490)", inlet: "radius of the inlet pipe (52)", outlet: "radius of the flue it takes (100)", paint: "(iron)" },
        example: #{ radius: 135, length: 490 } }

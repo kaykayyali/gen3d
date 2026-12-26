@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a cast drip tray with a rim",
+    #{ role: "archetype", makes: "a cast drip tray with a rim",
        units: "mm",
        fields: #{ size: "[length, width] (420, 380)", rim: "height (44)", paint: "(iron)" },
        example: #{ size: [420, 380] } }

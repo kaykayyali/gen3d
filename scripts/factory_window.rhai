@@ -3,9 +3,12 @@
 // Fits opening [-w/2..+w/2], Y in [-t/2..+t/2] (exterior face at -Y), Z in [0..h].
 import "_works" as n;
 import "_arch" as arch;
+import "_standards" as std;
+import "_hardware" as hw;
 
 fn help() {
-    #{ makes: "an industrial steel-sash multi-pane clerestory or workshop window with mitered surround, weathered sill, glazing and a hinged awning vent sash",
+    #{ role: "sub_assembly",
+       makes: "an industrial steel-sash multi-pane clerestory or workshop window with mitered surround, weathered sill, glazing and a hinged awning vent sash",
        fits: #{ kind: "window", min: [600, 100, 500], max: [4000, 450, 2600], styles: ["industrial", "old works"], ports: ["opening_mount"], swings: true },
        moves: "the top-hung awning vent sash tilts outward on its upper hinge",
        units: "mm",
@@ -65,6 +68,7 @@ fn make(s) {
     let m = model();
     let fixed = [];
     let mv = [];
+    let dl = detail_level();
 
     // ---- 1. Closed mitered steel perimeter surround frame via K2 profile_sweep (surround_xz)
     // Section in [offset_toward_minus_y, offset_outward_from_opening_center]:
@@ -78,15 +82,39 @@ fn make(s) {
         [-t, -frame_w]
     ];
     fixed.push(arch::surround_xz("perimeter_frame", mf, sec, 0.0, ye, h / 2.0, w, h));
+    if dl >= 1 {
+        // Chamfered corner gusset plates + bolts on exterior surround flange
+        for gx in [-1.0, 1.0] {
+            for gz in [0.0, 1.0] {
+                let cx = gx * (w / 2.0 - 12.0);
+                let cz = if gz == 0.0 { 16.0 } else { h - 16.0 };
+                fixed.push(hw::bevel_box(`corner_gus_${gx}_${gz}`, mf, [cx, ye - 23.0, cz], 58.0, 8.0, 58.0, 2.0));
+                fixed.append(hw::bolt_washer(`corner_bolt_${gx}_${gz}`, bs, [cx, ye - 27.0, cz], [0.0, -1.0, 0.0], 11.0, 6.0));
+            }
+        }
+    }
 
     // ---- 2. Sloped weathered exterior sill with drip overhang (K2 profile_sweep via trim_run_x)
-    let sill_sec = [
-        [-t * 0.45, -24.0],
-        [72.0, -24.0],
-        [72.0, 12.0],
-        [0.0, 32.0],
-        [-t * 0.45, 32.0]
-    ];
+    let sill_sec = if dl >= 1 {
+        [
+            [-t * 0.45, -28.0],
+            [76.0, -28.0],
+            [76.0, -10.0],
+            [68.0, -10.0],
+            [68.0, 4.0],
+            [74.0, 12.0],
+            [0.0, 34.0],
+            [-t * 0.45, 34.0]
+        ]
+    } else {
+        [
+            [-t * 0.45, -24.0],
+            [72.0, -24.0],
+            [72.0, 12.0],
+            [0.0, 32.0],
+            [-t * 0.45, 32.0]
+        ]
+    };
     fixed.push(arch::trim_run_x("exterior_sill", ms, sill_sec, -w / 2.0 - 42.0, w / 2.0 + 42.0, ye, 0.0));
 
     // ---- 3. Interior grid bounds inside perimeter frame
@@ -153,13 +181,19 @@ fn make(s) {
         let lz = vz0 + gap + bar * 0.65;
         let arm_x = n::lo(48.0, vw * 0.32);
         let base_w = n::lo(32.0, vw * 0.40);
-        mv.push(n::crate("vent_latch_base", br, [vcx, vy + 19.0, lz], base_w, 12.0, 16.0));
-        mv.push(rod("vent_latch_arm", br, [vcx, vy + 23.0, lz], [vcx + arm_x, vy + 36.0, lz + 22.0], 5.5, 8));
+        if dl >= 1 {
+            mv.push(hw::bevel_box("vent_latch_base", br, [vcx, vy + 19.0, lz], base_w, 12.0, 18.0, 2.0));
+            mv.push(rod("vent_latch_arm", br, [vcx, vy + 23.0, lz], [vcx + arm_x, vy + 36.0, lz + 22.0], 5.5, 10));
+            mv.push(lathe("vent_latch_knob", br, [vcx + arm_x, vy + 36.0, lz + 22.0], [0.0, 1.0, 0.5], [[0.0, -2.0], [8.5, -2.0], [9.5, 6.0], [6.5, 12.0], [0.0, 14.0]], 12));
+        } else {
+            mv.push(n::crate("vent_latch_base", br, [vcx, vy + 19.0, lz], base_w, 12.0, 16.0));
+            mv.push(rod("vent_latch_arm", br, [vcx, vy + 23.0, lz], [vcx + arm_x, vy + 36.0, lz + 22.0], 5.5, 8));
+        }
         // Upper hinge pins on left & right of vent top rail
         let hinge_o = [vcx, vy - 16.0, vz1 - gap];
         for g in [-1.0, 1.0] {
             let hx = vcx + g * (vw * 0.36);
-            mv.push(rod(`vent_hinge_${g}`, bs, [hx - 14.0, hinge_o[1], hinge_o[2]], [hx + 14.0, hinge_o[1], hinge_o[2]], 6.0, 8));
+            mv.push(rod(`vent_hinge_${g}`, bs, [hx - 14.0, hinge_o[1], hinge_o[2]], [hx + 14.0, hinge_o[1], hinge_o[2]], 6.0, if dl >= 2 { 12 } else { 8 }));
         }
         // Rotate vent outward toward -Y: rotating about +X by -deg tilts points below hinge_o (z < hinge_z) toward -Y!
         // Check right-hand rule: +X cross (0, 0, -1) = (0, +1, 0), so negative angle about +X moves (0, 0, -1) toward -Y!

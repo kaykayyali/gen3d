@@ -346,7 +346,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
 }
 
 pub fn help() -> Value {
-    json!({"name": "run", "makes": "pipe, hose, cable, wire, rope or string through the points that hold it", "units": "mm, z up", "fields": {
+    json!({"name": "run", "role": "primitive", "makes": "pipe, hose, cable, wire, rope or string through the points that hold it", "units": "mm, z up", "fields": {
         "kind": "pipe | hose | cable | wire | rope | string | neon (needed); neon is a glowing glass tube that bends like a pipe", "radius": "outer radius, 0.2 to 1000 (needed)",
         "points": "[[x,y,z], ...] start, end, and between them only places where something holds the run (a clamp, hook or post; for a pipe: its corners). Never add a point in the air to make it hang; use sag. At least 4 x radius apart (needed)",
         "sag": "how far it hangs below the straight line between two points, in mm; one number or one per span; 0 is pulled tight; not for pipe. The easiest way to say how much it hangs",

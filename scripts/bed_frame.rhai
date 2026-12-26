@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a cast bed of two girders and cross plates on spring mounts",
+    #{ role: "archetype", makes: "a cast bed of two girders and cross plates on spring mounts",
        units: "mm",
        fields: #{ length: "(needed)", gauge: "between the middles of the girders (580)", girder: "[width, height] (120, 90)", plates: "list of [x, length]: a cross plate under each machine", mounts: "list of x: a spring mount under each girder there", spring: "height of the mounts (120)", paint: "(oxblood)" },
        example: #{ length: 2160, plates: [[-900, 300], [0, 900], [860, 520]], mounts: [-1040, -330, 330, 1000] } }

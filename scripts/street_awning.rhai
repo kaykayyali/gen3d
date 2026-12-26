@@ -4,9 +4,12 @@
 // Convention here: bottom of wall brackets sits at Z = 0; canopy ledger at Z = bracket_h; canopy slopes down toward -Y.
 import "_works" as n;
 import "_arch" as arch;
+import "_standards" as std;
+import "_hardware" as hw;
 
 fn help() {
-    #{ makes: "a cantilevered corrugated-steel industrial awning with wall ledger, sloped box-rib canopy, front drip fascia and steel gusset brackets or diagonal tension tie-rods",
+    #{ role: "sub_assembly",
+       makes: "a cantilevered corrugated-steel industrial awning with wall ledger, sloped box-rib canopy, front drip fascia and steel gusset brackets or diagonal tension tie-rods",
        fits: #{ kind: "awning", min: [1000, 500, 400], max: [6000, 2200, 1400], styles: ["industrial", "old works"], ports: ["wall_mount"] },
        units: "mm",
        fields: #{
@@ -46,13 +49,18 @@ fn make(s) {
     let rib_p = arch::rib_pitch();
     let rib_d = arch::rib_depth();
     let sheet_t = 10.0;
+    let dl = detail_level();
 
     let m = model();
 
     // ---- 1. Wall-mounted steel ledger channel + anchor bolts along Y = 0
     let ledger_h = 110.0;
     let ledger_d = 56.0;
-    m.add(n::crate("wall_ledger", mf, [0.0, -ledger_d / 2.0, z_back - ledger_h / 2.0 + 24.0], w, ledger_d, ledger_h));
+    if dl >= 1 {
+        m.add(hw::bevel_box("wall_ledger", mf, [0.0, -ledger_d / 2.0, z_back - ledger_h / 2.0 + 24.0], w, ledger_d, ledger_h, 3.0));
+    } else {
+        m.add(n::crate("wall_ledger", mf, [0.0, -ledger_d / 2.0, z_back - ledger_h / 2.0 + 24.0], w, ledger_d, ledger_h));
+    }
     // Wall flashing lip tucked above corrugated sheet
     let flash_sec = [[0.0, 0.0], [65.0, 0.0], [65.0, 14.0], [18.0, 26.0], [18.0, 84.0], [0.0, 84.0]];
     m.add(arch::trim_run_x("wall_flashing", mf, flash_sec, -w / 2.0, w / 2.0, 0.0, z_back + rib_d + sheet_t - 4.0));
@@ -66,14 +74,27 @@ fn make(s) {
 
     // ---- 3. Front gutter / drip fascia beam (K2 profile_sweep) + side cheek flashings (K4 mirrored)
     let fascia_h = 115.0;
-    let fascia_sec = [
-        [-32.0, -24.0],
-        [44.0, -24.0],
-        [44.0, fascia_h - 24.0],
-        [24.0, fascia_h - 24.0],
-        [24.0, 0.0],
-        [-32.0, 0.0]
-    ];
+    let fascia_sec = if dl >= 1 {
+        [
+            [-32.0, -28.0],
+            [48.0, -28.0],
+            [48.0, -10.0],
+            [44.0, -6.0],
+            [44.0, fascia_h - 24.0],
+            [24.0, fascia_h - 24.0],
+            [24.0, 0.0],
+            [-32.0, 0.0]
+        ]
+    } else {
+        [
+            [-32.0, -24.0],
+            [44.0, -24.0],
+            [44.0, fascia_h - 24.0],
+            [24.0, fascia_h - 24.0],
+            [24.0, 0.0],
+            [-32.0, 0.0]
+        ]
+    };
     m.add(arch::trim_run_x("front_fascia", mf, fascia_sec, -w / 2.0 - 10.0, w / 2.0 + 10.0, -d, z_front));
 
     // Side cheek bargeboards following the exact roof pitch (left extruded in YZ, mirrored to right)
@@ -137,7 +158,11 @@ fn make(s) {
                 .moved([bx + 8.0, 0.0, 0.0]);
             m.add(web);
             // Wall mounting backing plate + 4 hex anchor bolts
-            m.add(n::crate(`bracket_plate_${idx}`, mf, [bx, -9.0, (br_z_bot + z_back) / 2.0], 96.0, 18.0, br_h));
+            if dl >= 1 {
+                m.add(hw::bevel_box(`bracket_plate_${idx}`, mf, [bx, -9.0, (br_z_bot + z_back) / 2.0], 98.0, 18.0, br_h, 3.0));
+            } else {
+                m.add(n::crate(`bracket_plate_${idx}`, mf, [bx, -9.0, (br_z_bot + z_back) / 2.0], 96.0, 18.0, br_h));
+            }
             m.add(n::corners(`bracket_bolt_${idx}`, bs, [bx, -18.0, (br_z_bot + z_back) / 2.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0], 56.0, br_h - 80.0, 18.0, 10.0));
         }
     } else {
@@ -149,17 +174,28 @@ fn make(s) {
         for bx in xs {
             idx += 1;
             // Wall anchor plate + bolts + clevis lug
-            m.add(n::crate(`tie_wall_plate_${idx}`, mf, [bx, -9.0, z_anc], 100.0, 18.0, 120.0));
+            if dl >= 1 {
+                m.add(hw::bevel_box(`tie_wall_plate_${idx}`, mf, [bx, -9.0, z_anc], 102.0, 18.0, 122.0, 3.0));
+            } else {
+                m.add(n::crate(`tie_wall_plate_${idx}`, mf, [bx, -9.0, z_anc], 100.0, 18.0, 120.0));
+            }
             m.add(n::corners(`tie_bolt_${idx}`, bs, [bx, -18.0, z_anc], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0], 60.0, 76.0, 16.0, 9.0));
             m.add(n::crate(`tie_lug_top_${idx}`, mf, [bx, -36.0, z_anc], 24.0, 48.0, 46.0));
             m.add(n::crate(`tie_lug_bot_${idx}`, mf, [bx, y_hit, z_hit + 14.0], 24.0, 48.0, 44.0));
             let p0 = [bx, -42.0, z_anc];
             let p1 = [bx, y_hit, z_hit + 24.0];
-            m.add(rod(`tie_rod_${idx}`, bs, p0, p1, 10.0, 10));
-            // Center turnbuckle sleeve
+            m.add(rod(`tie_rod_${idx}`, bs, p0, p1, 10.0, if dl >= 2 { 14 } else { 10 }));
+            // Center turnbuckle sleeve + locknuts & clevis pins at detail_level >= 1
             let pm = [(p0[0] + p1[0]) / 2.0, (p0[1] + p1[1]) / 2.0, (p0[2] + p1[2]) / 2.0];
             let dir = vunit(vsub(p1, p0));
             m.add(rod(`tie_turnbuckle_${idx}`, mf, vadd(pm, vmul(dir, -72.0)), vadd(pm, vmul(dir, 72.0)), 18.0, 6));
+            if dl >= 1 {
+                for g in [-1.0, 1.0] {
+                    m.add(n::band(`tie_locknut_${idx}_${g}`, bs, vadd(pm, vmul(dir, g * 76.0)), vmul(dir, g), 8.0, 16.0, -8.0, 8.0, 6));
+                }
+                m.add(rod(`tie_pin_top_${idx}`, bs, [bx - 18.0, -42.0, z_anc], [bx + 18.0, -42.0, z_anc], 8.0, 10));
+                m.add(rod(`tie_pin_bot_${idx}`, bs, [bx - 18.0, y_hit, z_hit + 24.0], [bx + 18.0, y_hit, z_hit + 24.0], 8.0, 10));
+            }
         }
     }
 

@@ -62,7 +62,8 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
         parts.push(Part::rod(&format!("hinge{k}_pin"), FITTING, along(cx), 0.35 * r, -wide / 2.0 - 0.3 * r, wide / 2.0 + 0.3 * r, 20));
         for j in 0..n {
             let (a, z) = (-wide / 2.0 + w * j as f64 + 0.03 * w, -wide / 2.0 + w * (j + 1) as f64 - 0.03 * w);
-            let q = Part::ring(&format!("hinge{k}_knuckle{j}"), FITTING, along(cx), &[(0.36 * r, a), (0.9 * r, a), (r, a + 0.1 * r), (r, z - 0.1 * r), (0.9 * r, z), (0.36 * r, z)], 24);
+            // 0.42 * r bore clears 0.35 * r pin even under low-poly `styled` chord faceting
+            let q = Part::ring(&format!("hinge{k}_knuckle{j}"), FITTING, along(cx), &[(0.42 * r, a), (0.9 * r, a), (r, a + 0.1 * r), (r, z - 0.1 * r), (0.9 * r, z), (0.42 * r, z)], 24);
             // each knuckle has a leaf on the wall it belongs to
             let up = j % 2 == 1;
             let (lo, hi) = if up { (axis[2] + 0.2 * r, axis[2] + 3.2 * r) } else { (axis[2] - 3.2 * r, axis[2] - 0.2 * r) };
@@ -131,7 +132,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     Ok(m)
 }
 pub fn help() -> Value {
-    json!({"name": "case", "makes": "a box with a hinged lid, hinge and front lock", "units": "mm; stands on z = 0, centred, front faces -y", "fields": {
+    json!({"name": "case", "role": "primitive", "makes": "a box with a hinged lid, hinge and front lock", "units": "mm; stands on z = 0, centred, front faces -y", "fields": {
         "size": "[width, depth, closed height] (needed)", "lid": "height of the lid (needed)", "wall": "wall thickness, 0.02 to 0.2 x the short side (needed)", "corner": "45 degree cut of the upright corners",
         "open": "0 to 180 degrees", "grooves": "[heights] of grooves round the body", "lock": "true or false, default true"},
         "places": {"lid": "give positions as if the lid were closed; they swing with it"}, "example": {"size": [420, 300, 250], "lid": 80, "wall": 12, "corner": 26, "open": 105, "grooves": [60]}})

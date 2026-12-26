@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a pipe, duct, cable tray or conduit along a given centre line, with its fittings",
+    #{ role: "sub_assembly", makes: "a pipe, duct, cable tray or conduit along a given centre line, with its fittings",
        units: "mm",
        fields: #{ corners: "round | sharp (round); sharp for a line whose corners are not right angles: no elbows", kind: "pipe | duct | tray | conduit (needed)", points: "[[x, y, z] ...] the centre line, right-angled corners (needed)", size: "outer diameter; tray: [width, height] (needed)", paint: "(pipe oxblood, duct galv, tray and conduit steel)", bend: "radius of the corners (pipe 1.5 x, duct 1 x, conduit 4 x the diameter)", start: "plain | flange | union | cap | collar | cone (plain); cone: a duct that starts smaller; union: a nut where a flange has no room", end: "plain | flange | union | cap | collar (plain)", cone: "[diameter it starts with, length] for start cone", ceiling: "z the hangers reach up to", hangers: "list of [x, y, z] on level stretches: a rod hanger there (tray: a trapeze)", sleeves: "list of [[x, y, z] on the face of the wall, [dx, dy, dz] through it, thickness]", valves: "pipe: list of [[x, y, z] its middle, [d] along the pipe, [w] the way the wheel looks, optional z a chain hangs to: a chain wheel]", tags: "pipe: list of [[x, y, z], [d] the way of the flow, [n] the side it is read from]", saddles: "conduit: list of [[x, y, z], [n] out of the wall, [d] along it, distance to the wall]", cables: "tray: how many cables lie in it, of different thickness, sagging between the rungs and tied at the ends (7)", trim: "paint of valve wheels and tag plates (brass)", tees: "pipe: list of [[x, y, z] on the pipe, [d] the way the branch leaves, diameter of the branch]: a welded branch boss with a collar", brackets: "pipe: list of [[x, y, z] on the pipe, [n] level, towards the wall, distance to the wall, optional 0 for no strut]: an arm out of the wall with a strut and a U-bolt", lagged: "pipe: true for a pipe wrapped in canvas lagging: wire bands round it about every 60 cm, size is the lagging's outside (false)" },
        example: #{ kind: "pipe", size: 110, points: [[0, 0, 0], [0, 0, 900], [1500, 0, 900]], start: "flange", ceiling: 1300, hangers: [[900, 0, 900]], valves: [[[0, 0, 400], [0, 0, 1], [0, -1, 0]]], tags: [[[1000, 0, 900], [1, 0, 0], [0, -1, 0]]] } }
@@ -112,5 +112,7 @@ fn make(s) {
         if tray { let w = num(s.size[0]); let h = num(s.size[1]); let u = vcross([0.0, 0.0, 1.0], d);
             for sg in [-1.0, 1.0] { m.add(c::bar(`sleeve${k}_side${sg}`, st, n::at(n::at(o, u, sg * (w / 2.0 + 14.0)), d, -3.0), [0.0, 0.0, 1.0], d, h + 56.0, 12.0, 6.0)); m.add(c::bar(`sleeve${k}_rail${sg}`, st, n::at(vadd(o, [0.0, 0.0, sg * (h / 2.0 + 22.0)]), d, -3.0), u, d, w + 40.0, 12.0, 6.0)); }
         } else { m.add(n::sleeve(`sleeve${k}`, st, o, d, r)); } }
+    m.port("start", pts[0], vmul(d0, -1.0), #{ kind: kind, size: if tray { num(s.size[0]) } else { 2.0 * r }, gender: "sym", radius: if tray { num(s.size[0]) / 2.0 } else { r } });
+    m.port("end", pts[nlast], d1, #{ kind: kind, size: if tray { num(s.size[0]) } else { 2.0 * r }, gender: "sym", radius: if tray { num(s.size[0]) / 2.0 } else { r } });
     m
 }

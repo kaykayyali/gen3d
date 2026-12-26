@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "an engine crankcase with foot, inspection doors and main bearings",
+    #{ role: "archetype", makes: "an engine crankcase with foot, inspection doors and main bearings",
        units: "mm",
        fields: #{ length: "(860)", depth: "(500)", height: "(450)", axis: "height of the crankshaft (250)", cylinders: "list of x: a door pair under each ([-215, 215])", paint: "of the case (steel)", trim: "of doors (oxblood)" },
        example: #{ length: 860, cylinders: [-215, 215] } }

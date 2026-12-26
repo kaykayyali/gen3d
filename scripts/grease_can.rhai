@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a tin oil can with spout, cap and handle",
+    #{ role: "archetype", makes: "a tin oil can with spout, cap and handle",
        units: "mm",
        fields: #{ radius: "(70)", height: "of the drum (150)", paint: "(galv)" },
        example: #{ radius: 70, height: 150 } }
