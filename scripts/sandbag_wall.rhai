@@ -1,5 +1,6 @@
 // Stacked burlap sandbag defensive wall (straight or curved) or slumped full grain/cement sack pile.
-// Alternates two warm burlap cloth materials so every bag reads clearly and stays well inside CSG limits.
+// Uses pure-Rust XPBD soft-body simulation (`sim_cloth_bag` for pinched lying sandbags and tied
+// standing grain sacks, `sim_cloth_sheet` for the curved_bunker draped rain cover).
 import "_works" as n;
 import "_standards" as std;
 
@@ -21,32 +22,16 @@ fn help() {
        example: #{ style: "straight_wall", length: 2200, courses: 4, curve_deg: 0, seed: 5 } }
 }
 
-fn bag_ring(hw, hh, segs) {
-    let pts = [];
-    for i in 0..segs {
-        let a = 2.0 * PI() * i.to_float() / segs.to_float();
-        let x = hw * a.cos();
-        let y = hh * a.sin();
-        // Flatten underside (+Y in local frame since Frame::at along +X maps y = -Z)
-        if y > hh * 0.65 { y = hh * 0.72; }
-        pts.push([x, y]);
+fn arc_pt(s, off, z, R, has_curve) {
+    if has_curve {
+        let th = s / R;
+        let cs = th.cos();
+        let sn = th.sin();
+        // Tangent is [cs, sn]; radial normal across wall width is [-sn, cs]
+        [R * sn - sn * off, R * (1.0 - cs) + cs * off, z]
+    } else {
+        [s, off, z]
     }
-    pts
-}
-
-fn sandbag(nm, m, c, bag_l, bag_w, bag_h, segs, yaw_deg) {
-    let hl = bag_l * 0.5;
-    let hw = bag_w * 0.5;
-    let hh = bag_h * 0.5;
-    let zc = hh * 0.7488;
-    let rings = [
-        [[-hl, 0.0, zc], [1.0, 0.0, 0.0], bag_ring(hw * 0.66, hh * 0.28, segs)],
-        [[-hl * 0.76, 0.0, zc], [1.0, 0.0, 0.0], bag_ring(hw * 0.96, hh * 0.92, segs)],
-        [[0.0, 0.0, zc], [1.0, 0.0, 0.0], bag_ring(hw, hh * 1.04, segs)],
-        [[hl * 0.76, 0.0, zc], [1.0, 0.0, 0.0], bag_ring(hw * 0.96, hh * 0.92, segs)],
-        [[hl, 0.0, zc], [1.0, 0.0, 0.0], bag_ring(hw * 0.66, hh * 0.28, segs)]
-    ];
-    loft_frames(nm, m, rings, true).turned([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], yaw_deg).moved(c)
 }
 
 fn make(s) {
@@ -65,7 +50,9 @@ fn make(s) {
     if seed < 1 || seed > 999 { throw `seed must be 1..999, not ${seed}`; }
 
     let dl = detail_level();
-    let segs = if dl >= 2 { 14 } else if dl == 1 { 10 } else { 7 };
+    let bag_nu = if dl >= 2 { 16 } else if dl == 1 { 12 } else { 8 };
+    let bag_nv = if dl >= 2 { 10 } else if dl == 1 { 8 } else { 6 };
+    let twine_segs = if dl >= 2 { 14 } else if dl == 1 { 10 } else { 8 };
     let m_a = if s.contains("paint") && s.paint != () { n::paint(s.paint) } else { mat("M_Burlap_A", [0.56, 0.47, 0.34], 0.0, 0.96, "cloth") };
     let m_b = mat("M_Burlap_B", [0.50, 0.42, 0.30], 0.0, 0.96, "cloth");
     let m_c = if s.contains("trim") && s.trim != () { n::paint(s.trim) } else { mat("M_Burlap_Cover", [0.42, 0.38, 0.28], 0.0, 0.94, "cloth") };
@@ -75,71 +62,148 @@ fn make(s) {
     let bag_l = 520.0;
     let bag_w = 340.0;
     let bag_h = 162.0;
+    let course_pitch = bag_h * 0.62;
 
     if st == "sack_pile" {
-        let planes = if dl >= 2 { 20 } else if dl == 1 { 14 } else { 8 };
-        let positions = [[0.0, 0.0, 0.0, 260.0], [380.0, 140.0, 0.0, 235.0], [-360.0, 180.0, 0.0, 225.0], [160.0, -320.0, 0.0, 210.0]];
-        let n_sacks = n::lo(courses.to_float(), 4.0).round().to_int();
+        // Varied slumped upright grain/cement sacks with tied cinched necks and twine bands
+        let specs = [
+            [0.0, 0.0, 500.0, 440.0, 680.0, 12.0],
+            [390.0, 130.0, 455.0, 405.0, 600.0, -34.0],
+            [-365.0, 175.0, 440.0, 390.0, 560.0, 52.0],
+            [145.0, -325.0, 420.0, 380.0, 520.0, -18.0]
+        ];
+        let n_sacks = n::hi(3.0, n::lo(courses.to_float(), 4.0)).round().to_int();
+        let s_nu = if dl >= 2 { 18 } else if dl == 1 { 14 } else { 10 };
+        let s_nv = if dl >= 2 { 26 } else if dl == 1 { 18 } else { 14 };
         for i in 0..n_sacks {
-            let p = positions[i];
-            let r = p[3];
-            let sh = r * 1.95;
+            let sp = specs[i];
+            let sl = sp[2];
+            let sw = sp[3];
+            let sh = sp[4];
+            let syaw = sp[5] + (dice(seed, i * 41 + 7) - 0.5) * 28.0;
             let sm = if i % 2 == 0 { m_a } else { m_b };
-            m.add(faceted_solid(`sack_body_${i}`, sm, [r, r * 0.88, sh * 0.56], planes, seed * 31 + i * 19, true).moved([p[0], p[1], 0.0]));
-            // Gathered neck collar + twine tie + flared sack mouth
-            let nz = sh * 0.86;
-            m.add(lathe(`sack_neck_${i}`, sm, [p[0], p[1], nz], [0.0, 0.0, 1.0], [
-                [0.0, -40.0], [r * 0.44, -20.0], [r * 0.24, 18.0], [r * 0.48, 86.0], [0.0, 72.0]
-            ], segs));
-            m.add(n::band(`sack_tie_${i}`, m_twine, [p[0], p[1], nz + 8.0], [0.0, 0.0, 1.0], r * 0.20, r * 0.30, 0.0, 18.0, segs));
+            let s_seed = seed * 37 + i * 19 + 3;
+            m.add(
+                sim_cloth_bag(`sack_body_${i}`, sm, sl, sw, sh, s_nu, s_nv, s_seed, true)
+                    .turned([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], syaw)
+                    .moved([sp[0], sp[1], 0.0])
+            );
+            // Twine tie collar wrapped snugly around the XPBD cinched neck (~0.784 * height)
+            let min_w = n::lo(sl, sw);
+            let neck_r = min_w * 0.195;
+            let tie_z = sh * 0.784 - 10.0;
+            m.add(n::band(`sack_tie_${i}`, m_twine, [sp[0], sp[1], tie_z], [0.0, 0.0, 1.0], neck_r * 0.76, neck_r * 1.18, 0.0, 20.0, twine_segs));
         }
         m.port("left", [-580.0, 0.0, 240.0], [-1.0, 0.0, 0.0], #{ kind: "barrier_chain", size: 360.0, gender: "sym", radius: 60.0 });
         m.port("right", [600.0, 0.0, 240.0], [1.0, 0.0, 0.0], #{ kind: "barrier_chain", size: 360.0, gender: "sym", radius: 60.0 });
         m.site("base", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [1200.0, 900.0]);
-        m.site("top", [0.0, 0.0, 1.0], [0.0, 0.0, 520.0], [600.0, 500.0]);
+        m.site("top", [0.0, 0.0, 1.0], [0.0, 0.0, 680.0], [600.0, 500.0]);
         m.report("sandbag_wall", #{ style: st, count: n_sacks, seed: seed });
     } else {
-        // Running-bond courses along straight or circular arc
-        let total_h = courses.to_float() * (bag_h * 0.84);
+        // Tightly overlapping staggered running-bond courses of XPBD pinched burlap sandbags
+        let top_z = (courses - 1).to_float() * course_pitch + bag_h;
         let eff_curve = if st == "curved_bunker" && curve_d == 0.0 { 48.0 } else { curve_d };
         let has_curve = eff_curve.abs() > 2.0;
         let arc_rad = eff_curve * PI() / 180.0;
         let R = if has_curve { len_x / arc_rad } else { 0.0 };
 
-        let cols = n::hi(2.0, (len_x / (bag_l * 0.90)).round()).round().to_int();
+        let cols = n::hi(2.0, (len_x / (bag_l * 0.88)).round()).round().to_int();
         let mut_idx = 0;
         for row in 0..courses {
-            let rz = row.to_float() * (bag_h * 0.84);
+            // Bottom course sits dead-flush at Z = 0.0
+            let rz = row.to_float() * course_pitch;
             let n_row = if row % 2 == 1 { n::hi(2.0, cols - 1.0).round().to_int() } else { cols };
             for col in 0..n_row {
                 let u = if n_row == 1 { 0.0 } else { (col.to_float() / (n_row - 1).to_float()) - 0.5 };
-                let x_arc = u * (len_x - bag_l * 0.86);
-                let jy = (dice(seed, row * 31 + col * 13) - 0.5) * 18.0;
-                let jyaw = (dice(seed, row * 17 + col * 29) - 0.5) * 5.0;
-                let pos = [x_arc, jy, rz];
-                let yaw = jyaw;
-                if has_curve {
-                    let th = x_arc / R;
-                    pos = [R * th.sin(), R * (1.0 - th.cos()) + jy, rz];
-                    yaw = -th * 180.0 / PI() + jyaw;
-                }
+                let s_arc = u * (len_x - bag_l * 0.84);
+                let jy = (dice(seed, row * 31 + col * 13) - 0.5) * 16.0;
+                let jyaw = (dice(seed, row * 17 + col * 29) - 0.5) * 6.0;
+                let jlen = bag_l * (0.96 + (dice(seed, row * 11 + col * 23) - 0.5) * 0.06);
+                let pos = arc_pt(s_arc, jy, rz, R, has_curve);
+                let yaw = if has_curve { (s_arc / R) * 180.0 / PI() + jyaw } else { jyaw };
                 let bm = if (row + col) % 2 == 0 { m_a } else { m_b };
-                // Alternate material + slight shrinkage along pitch so individual bags stay distinct & fast in CSG
-                m.add(sandbag(`bag_${row}_${col}`, bm, pos, bag_l * 0.98, bag_w, bag_h, segs, yaw));
+                let b_seed = seed * 97 + row * 31 + col * 13 + 1;
+                m.add(
+                    sim_cloth_bag(`bag_${row}_${col}`, bm, jlen, bag_w, bag_h, bag_nu, bag_nv, b_seed, false)
+                        .turned([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], yaw)
+                        .moved(pos)
+                );
                 mut_idx += 1;
             }
         }
-        // Draped rain cover strip on curved_bunker at medium/hero detail
+
+        // Curved XPBD draped rain cover seated cleanly above settled top bag domes
         if st == "curved_bunker" && dl >= 1 {
-            let cw = len_x * 0.62;
-            let cz = total_h + 4.0;
-            m.add(drape_canopy("top_cover", m_c, [[-cw * 0.5, -bag_w * 0.45, cz], [cw * 0.5, -bag_w * 0.45, cz], [cw * 0.5, bag_w * 0.45, cz], [-cw * 0.5, bag_w * 0.45, cz]], if dl >= 2 { 10 } else { 6 }, 5, 22.0, 6.0, 10.0));
+            let cw = len_x * 0.68;
+            let cu = if dl >= 2 { 15 } else { 11 };
+            let cv = if dl >= 2 { 9 } else { 7 };
+            let settled_h = bag_h * 0.87;
+            let cover_z = (courses - 1).to_float() * course_pitch + settled_h + 14.0;
+            let grid = [];
+            for i in 0..cu {
+                let u = i.to_float() / (cu - 1).to_float();
+                let s_arc = (u - 0.5) * cw;
+                let row_pts = [];
+                for j in 0..cv {
+                    let v = j.to_float() / (cv - 1).to_float();
+                    let ov = v * 2.0 - 1.0;
+                    let aov = ov.abs();
+                    let sign = if ov < 0.0 { -1.0 } else { 1.0 };
+                    let off = 0.0;
+                    let z = cover_z;
+                    if aov <= 0.42 {
+                        off = (ov / 0.42) * (bag_w * 0.50);
+                        z = cover_z;
+                    } else {
+                        let k = (aov - 0.42) / 0.58;
+                        off = sign * (bag_w * 0.50 + k * 28.0);
+                        z = cover_z - k * (bag_h * 1.40);
+                    }
+                    row_pts.push(arc_pt(s_arc, off, z, R, has_curve));
+                }
+                grid.push(row_pts);
+            }
+
+            // Curved-arc crest capsule colliders matching the actual top course domes
+            let caps = [];
+            let n_segs = 5;
+            for k in 0..n_segs {
+                let s0 = ((k.to_float() / n_segs.to_float()) - 0.5) * (cw * 1.04);
+                let s1 = (((k + 1).to_float() / n_segs.to_float()) - 0.5) * (cw * 1.04);
+                for side_off in [-bag_w * 0.28, bag_w * 0.28] {
+                    let a = arc_pt(s0, side_off, cover_z - 36.0, R, has_curve);
+                    let b = arc_pt(s1, side_off, cover_z - 36.0, R, has_curve);
+                    caps.push([a, b, 32.0]);
+                }
+            }
+
+            // Pin along the centerline crest so the cover hugs the curved wall with natural draped flanks
+            let mid_v = (cv - 1) / 2;
+            let pins = [
+                [0, mid_v],
+                [cu / 4, mid_v],
+                [cu / 2, mid_v],
+                [(3 * cu) / 4, mid_v],
+                [cu - 1, mid_v]
+            ];
+            m.add(sim_cloth_sheet(
+                "bunker_cover",
+                m_c,
+                grid, pins,
+                caps, [], 0.0,
+                1.018, 9810.0,
+                [80.0, 180.0, 0.0],
+                0.22,
+                if dl >= 2 { 65 } else { 45 },
+                10.0,
+                seed * 53 + 7
+            ));
         }
 
-        m.port("left", [-len_x * 0.5, 0.0, total_h * 0.5], [-1.0, 0.0, 0.0], #{ kind: "barrier_chain", size: bag_w, gender: "sym", radius: 64.0 });
-        m.port("right", [len_x * 0.5, 0.0, total_h * 0.5], [1.0, 0.0, 0.0], #{ kind: "barrier_chain", size: bag_w, gender: "sym", radius: 64.0 });
+        m.port("left", [-len_x * 0.5, 0.0, top_z * 0.5], [-1.0, 0.0, 0.0], #{ kind: "barrier_chain", size: bag_w, gender: "sym", radius: 64.0 });
+        m.port("right", [len_x * 0.5, 0.0, top_z * 0.5], [1.0, 0.0, 0.0], #{ kind: "barrier_chain", size: bag_w, gender: "sym", radius: 64.0 });
         m.site("base", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [len_x, bag_w]);
-        m.site("top", [0.0, 0.0, 1.0], [0.0, 0.0, total_h], [len_x * 0.85, bag_w * 0.8]);
+        m.site("top", [0.0, 0.0, 1.0], [0.0, 0.0, top_z], [len_x * 0.85, bag_w * 0.8]);
         m.report("sandbag_wall", #{ style: st, length: len_x, courses: courses, curve_deg: eff_curve, bags: mut_idx });
     }
     m

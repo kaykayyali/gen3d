@@ -207,7 +207,7 @@ fn phase_c_and_wave_e_cross_host_proof() {
         "strict": true,
         "items": [
             {"name": "truck", "gen": "vehicle_chassis", "spec": {"style": "pickup", "length": 5000, "width": 1920, "clearance": 370, "wheels": true}},
-            {"name": "cargo", "gen": "crate_box", "spec": {"size": [800, 520, 420], "style": "timber_crate", "lid": "none"}, "at": [0, -1350, 900]},
+            {"name": "cargo", "gen": "crate_box", "spec": {"size": [800, 520, 420], "style": "timber_crate", "lid": "none"}, "at": [0, -1350, 646]},
             {"name": "ham", "gen": "hand_tool", "spec": {"style": "hammer"}, "at": [1800, 0, 0]},
             {"name": "rail", "gen": "rail_mount", "spec": {"style": "rail_section", "slots": 12}, "at": [1800, 700, 0]},
             {"name": "scope", "gen": "rail_mount", "spec": {"style": "scope_optic"}, "at": [1800, 700, 11]}

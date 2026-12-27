@@ -153,3 +153,24 @@ wall_paint:
   vary:
     - {pattern: clouds, mm: 900, shade: 0.88, amount: 0.45}
     - {pattern: grunge, mm: 600, shade: 0.82, amount: 0.25}
+bark:
+  what: "deeply furrowed natural tree bark with mossy dark crevices"
+  wear: {crevices: {amount: 0.75, mm: 90, color: "#1a130b"}, dirt: 0.35, dust: 0.12}
+  bump: {pattern: woodGrain, mm: 36, amount: 0.72}
+  vary:
+    - {pattern: woodGrain, mm: 44, shade: 0.62, rough: 0.12, amount: 0.65}
+    - {pattern: grunge, mm: 220, shade: 0.72, rough: 0.15, amount: 0.45}
+foliage:
+  what: "natural botanical leaves and evergreen needle shoots"
+  wear: {crevices: 0.25, dust: 0.12}
+  bump: {pattern: cells, mm: 14, amount: 0.24}
+  vary:
+    - {pattern: clouds, mm: 65, shade: 0.84, rough: 0.10, amount: 0.45}
+    - {pattern: grunge, mm: 40, shade: 1.12, rough: 0.08, amount: 0.30}
+stone:
+  what: "fractured natural granite and basalt mineral rock"
+  wear: {crevices: 0.65, dirt: 0.28, dust: 0.22}
+  bump: {pattern: cells, mm: 48, amount: 0.58}
+  vary:
+    - {pattern: clouds, mm: 240, shade: 0.74, rough: 0.10, amount: 0.55}
+    - {pattern: grunge, mm: 140, shade: 1.16, rough: 0.14, amount: 0.42}

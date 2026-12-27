@@ -311,6 +311,81 @@ fn engine() -> Engine {
         if cs.len() != 4 { return Err(format!("drape_canopy {n}: corners must have 4 [x, y, z] points, got {}", cs.len()).into()); }
         organic::drape_canopy(n, m, [cs[0], cs[1], cs[2], cs[3]], nu.max(2) as usize, nv.max(2) as usize, f(&sag)?, f(&crease)?, f(&thickness)?).map_err(|e| e.into())
     });
+    // XPBD cloth & soft-body simulation (crates/shape/src/cloth.rs)
+    let parse_pins = |arr: &Array, who: &str| -> Result<Vec<(usize, usize)>, Box<EvalAltResult>> {
+        let mut out = Vec::with_capacity(arr.len());
+        for q in arr {
+            let p = q.clone().into_array().map_err(|t| format!("{who}: pin must be [u, v], not {t}"))?;
+            if p.len() != 2 { return Err(format!("{who}: pin must be [u, v]").into()); }
+            out.push((f(&p[0])?.max(0.0).round() as usize, f(&p[1])?.max(0.0).round() as usize));
+        }
+        Ok(out)
+    };
+    let parse_capsules = |arr: &Array, who: &str| -> Result<Vec<cloth::ClothCapsule>, Box<EvalAltResult>> {
+        let mut out = Vec::with_capacity(arr.len());
+        for q in arr {
+            let c = q.clone().into_array().map_err(|t| format!("{who}: capsule must be [a3, b3, r], not {t}"))?;
+            if c.len() != 3 { return Err(format!("{who}: capsule must be [a3, b3, r]").into()); }
+            let a = v3(&c[0].clone().into_array().map_err(|t| format!("{who}: capsule a3 must be [x,y,z], not {t}"))?)?;
+            let b = v3(&c[1].clone().into_array().map_err(|t| format!("{who}: capsule b3 must be [x,y,z], not {t}"))?)?;
+            out.push(cloth::ClothCapsule { a, b, r: f(&c[2])? });
+        }
+        Ok(out)
+    };
+    let parse_boxes = |arr: &Array, who: &str| -> Result<Vec<cloth::ClothBox>, Box<EvalAltResult>> {
+        let mut out = Vec::with_capacity(arr.len());
+        for q in arr {
+            let b = q.clone().into_array().map_err(|t| format!("{who}: box must be [lo3, hi3], not {t}"))?;
+            if b.len() != 2 { return Err(format!("{who}: box must be [lo3, hi3]").into()); }
+            let lo = v3(&b[0].clone().into_array().map_err(|t| format!("{who}: box lo3 must be [x,y,z], not {t}"))?)?;
+            let hi = v3(&b[1].clone().into_array().map_err(|t| format!("{who}: box hi3 must be [x,y,z], not {t}"))?)?;
+            out.push(cloth::ClothBox { lo, hi });
+        }
+        Ok(out)
+    };
+    let parse_floor = |d: &Dynamic| -> Result<Option<f64>, Box<EvalAltResult>> {
+        if d.is_unit() { Ok(None) } else { Ok(Some(f(d)?)) }
+    };
+    e.register_fn("sim_cloth_sheet", move |n: &str, m: Material, grid_arr: Array, pins_arr: Array, caps_arr: Array, boxes_arr: Array, floor_d: Dynamic, slack: Dynamic, gravity: Dynamic, wind_arr: Array, bend_stiff: Dynamic, iters: Dynamic, thickness: Dynamic, seed: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let mut grid = Vec::with_capacity(grid_arr.len());
+        for row_d in grid_arr {
+            let row = row_d.into_array().map_err(|t| format!("sim_cloth_sheet {n}: grid row must be array of [x,y,z], not {t}"))?;
+            grid.push(pts3(&row)?);
+        }
+        let pins = parse_pins(&pins_arr, n)?;
+        let caps = parse_capsules(&caps_arr, n)?;
+        let boxes = parse_boxes(&boxes_arr, n)?;
+        let floor_z = parse_floor(&floor_d)?;
+        cloth::sim_cloth_sheet(n, m, &grid, &pins, &caps, &boxes, floor_z, f(&slack)?, f(&gravity)?, v3(&wind_arr)?, f(&bend_stiff)?, f(&iters)?.max(1.0).round() as usize, f(&thickness)?, f(&seed)?.max(0.0).round() as u64).map_err(|e| e.into())
+    });
+    e.register_fn("sim_cloth_canopy", move |n: &str, m: Material, corners_arr: Array, nu: Dynamic, nv: Dynamic, pin_mode: &str, caps_arr: Array, boxes_arr: Array, floor_d: Dynamic, slack: Dynamic, wind_arr: Array, iters: Dynamic, thickness: Dynamic, seed: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let cs = pts3(&corners_arr)?;
+        if cs.len() != 4 { return Err(format!("sim_cloth_canopy {n}: corners must have 4 [x,y,z] points, got {}", cs.len()).into()); }
+        let caps = parse_capsules(&caps_arr, n)?;
+        let boxes = parse_boxes(&boxes_arr, n)?;
+        let floor_z = parse_floor(&floor_d)?;
+        cloth::sim_cloth_canopy(n, m, [cs[0], cs[1], cs[2], cs[3]], f(&nu)?.max(2.0).round() as usize, f(&nv)?.max(2.0).round() as usize, pin_mode, &caps, &boxes, floor_z, f(&slack)?, v3(&wind_arr)?, f(&iters)?.max(1.0).round() as usize, f(&thickness)?, f(&seed)?.max(0.0).round() as u64).map_err(|e| e.into())
+    });
+    e.register_fn("sim_cloth_bag", |n: &str, m: Material, length: Dynamic, width: Dynamic, height: Dynamic, nu: Dynamic, nv: Dynamic, seed: Dynamic, upright: bool| -> Result<Part, Box<EvalAltResult>> {
+        cloth::sim_cloth_bag(n, m, f(&length)?, f(&width)?, f(&height)?, f(&nu)?.max(4.0).round() as usize, f(&nv)?.max(4.0).round() as usize, f(&seed)?.max(0.0).round() as u64, upright).map_err(|e| e.into())
+    });
+    // Photorealistic botanical trees & volumetric 3D foliage (crates/shape/src/foliage.rs)
+    e.register_fn("fluted_branch", |n: &str, m: Material, p: Array, radii: Array, flare: Dynamic, flutes: Dynamic, twist: Dynamic, furrow: Dynamic, sides: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let rs: Vec<f64> = radii.iter().map(f).collect::<Result<_, _>>()?;
+        foliage::fluted_branch(n, m, &pts3(&p)?, &rs, f(&flare)?, f(&flutes)?.max(0.0).round() as usize, f(&twist)?, f(&furrow)?, f(&sides)?.max(4.0).round() as usize).map_err(|e| e.into())
+    });
+    e.register_fn("realistic_deciduous_tree", |n: &str, m_bark: Material, m_d: Material, m_m: Material, m_s: Material, height: Dynamic, canopy_r: Dynamic, detail: Dynamic, seed: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let parts = foliage::realistic_deciduous_tree(n, m_bark, m_d, m_m, m_s, f(&height)?, f(&canopy_r)?, f(&detail)?.round() as i32, f(&seed)?.max(0.0).round() as u64).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("realistic_conifer_tree", |n: &str, m_bark: Material, m_d: Material, m_m: Material, m_t: Material, height: Dynamic, canopy_r: Dynamic, detail: Dynamic, seed: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let parts = foliage::realistic_conifer_tree(n, m_bark, m_d, m_m, m_t, f(&height)?, f(&canopy_r)?, f(&detail)?.round() as i32, f(&seed)?.max(0.0).round() as u64).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("realistic_stump", |n: &str, m_bark: Material, m_heart: Material, height: Dynamic, radius: Dynamic, detail: Dynamic, seed: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let parts = foliage::realistic_stump(n, m_bark, m_heart, f(&height)?, f(&radius)?, f(&detail)?.round() as i32, f(&seed)?.max(0.0).round() as u64).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
     e.register_fn("join", |ps: Array| -> Result<Part, Box<EvalAltResult>> {
         let ps: Vec<Part> = ps.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| "join takes a list of parts".to_string())).collect::<Result<_, _>>()?;
         if ps.is_empty() { return Err("join: no parts".into()); }
