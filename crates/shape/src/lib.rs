@@ -605,6 +605,8 @@ pub struct ExportOpts {
     pub art_style: style::ArtStyle,
     /// Post-merge Palette Gradient Atlas (1 draw call per rigid group for opaque surfaces).
     pub atlas: bool,
+    /// The atlas holds each material's own colour, with no saturation lift and no light-to-dark run.
+    pub atlas_exact: bool,
     /// Godot-optimized profile: custom shader masks in TEXCOORD_2/3 (leaving COLOR_0 clean & TEXCOORD_1 free for LightmapGI).
     pub godot: bool,
     /// Emit Godot `-colonly` AABB box collision child nodes per rigid group.
@@ -846,7 +848,7 @@ pub fn glb_export(parts: &[Part], ports: &[Port], joins: &[V3], opts: &ExportOpt
     let palette = if let Some(ref shared) = opts.shared_atlas {
         Some((**shared).clone())
     } else if opts.atlas {
-        atlas::build_palette_atlas(parts, opts.art_style, 512)
+        atlas::build_palette_atlas(parts, opts.art_style, 512, opts.atlas_exact)
     } else {
         None
     };

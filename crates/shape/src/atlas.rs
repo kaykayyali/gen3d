@@ -92,6 +92,9 @@ pub struct ThemeSpec {
     pub brightness: Option<f64>,
     /// Linear RGB overrides keyed by material name (`M_NIND_Oxblood`) or substance (`concrete`, `wood`).
     pub overrides: HashMap<String, [f64; 3]>,
+    /// Keep every material's own colour: no saturation lift and no light-to-dark run up the asset, for a
+    /// program that shades the model itself (toon).
+    pub exact: bool,
 }
 
 #[derive(Clone)]
@@ -170,6 +173,7 @@ pub fn build_palette_atlas_from_materials(
             let ty = ((y.saturating_sub(inner_y0)) as f64 / (inner_y1 - inner_y0).max(1) as f64).clamp(0.0, 1.0);
             let h = 1.0 - ty; // 0 at bottom (low z), 1 at top (high z)
             let rgb = match art {
+                _ if theme.is_some_and(|t| t.exact) => base_col,
                 ArtStyle::Cartoony => {
                     let base = saturate(base_col, 1.18 * sat_mul);
                     let scale = (if h < 0.28 { 0.72 } else if h < 0.74 { 1.03 } else { 1.18 }) * bri_mul;
@@ -215,9 +219,9 @@ pub fn build_palette_atlas_from_materials(
 /// Build an embedded Palette Gradient Atlas (512x512 RGB PNGs for baseColor and metallicRoughness)
 /// from all opaque materials present in `parts`. Each material gets a padded vertical gradient cell
 /// with 4-pixel clamped gutters on all sides so linear filtering never bleeds across cells.
-pub fn build_palette_atlas(parts: &[Part], art: ArtStyle, size: usize) -> Option<PaletteAtlas> {
+pub fn build_palette_atlas(parts: &[Part], art: ArtStyle, size: usize, exact: bool) -> Option<PaletteAtlas> {
     let mats: Vec<Material> = parts.iter().map(|p| p.material).collect();
-    build_palette_atlas_from_materials(&mats, art, size, None)
+    build_palette_atlas_from_materials(&mats, art, size, Some(&ThemeSpec { exact, ..Default::default() }))
 }
 
 /// Remaps a part's UVs inside a padded PaletteAtlas cell:
@@ -244,7 +248,10 @@ pub fn remap_uvs_to_cell(p: &Part, cell: CellRect, z_min: f64, z_max: f64) -> Ve
         let e1 = sub(q[1], q[0]);
         let e2 = sub(q[2], q[0]);
         let n = unit(cross(e1, e2));
-        let u_axis = if len(e1) > 1e-9 { unit(e1) } else { [1.0, 0.0, 0.0] };
+        // U runs level, so on any face that is not level V alone carries height and the two triangles of one
+        // flat face get the same tint. An edge of the triangle would do only while no edge stands upright.
+        let level = cross([0.0, 0.0, 1.0], n);
+        let u_axis = if len(level) > 1e-3 { unit(level) } else if len(e1) > 1e-9 { unit(e1) } else { [1.0, 0.0, 0.0] };
         let v_axis = unit(cross(n, u_axis));
         let pu = q.map(|v| dot(sub(v, q[0]), u_axis));
         let pv = q.map(|v| dot(sub(v, q[0]), v_axis));
@@ -362,3 +369,37 @@ pub fn box_collider_mesh(lo: V3, hi: V3) -> (Vec<[f32; 3]>, Vec<u32>) {
 
 #[allow(dead_code)]
 fn _keep_add_used(a: V3, b: V3) -> V3 { add(a, b) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wall() -> Part {
+        let material = Material { name: "paint", color: [0.5, 0.2, 0.05], metallic: 0.0, roughness: 0.8, emissive: [0.0; 3], strength: 0.0, of: "" };
+        // one upright face, cut both ways: the edge each triangle starts with is level, upright and slanted in turn
+        let v = vec![[0.0, 0.0, 0.0], [600.0, 0.0, 0.0], [600.0, 0.0, 400.0], [0.0, 0.0, 400.0]];
+        Part { name: "wall".into(), material, v, t: vec![[0, 1, 2], [0, 2, 3], [1, 2, 0], [3, 0, 2]], uv: vec![] }
+    }
+
+    #[test]
+    fn height_alone_sets_the_tint_of_an_upright_face() {
+        let p = wall();
+        let cell = CellRect { u0: 0.1, v0: 0.2, u1: 0.4, v1: 0.8 };
+        for (t, uv) in p.t.iter().zip(remap_uvs_to_cell(&p, cell, 0.0, 400.0)) {
+            let q = t.map(|i| p.v[i as usize]);
+            for k in 0..3 {
+                let want = cell.v0 + (1.0 - q[k][2] / 400.0) * (cell.v1 - cell.v0);
+                assert!((uv[k][1] - want).abs() < 1e-9, "a corner at height {} has v {}, wanted {want}", q[k][2], uv[k][1]);
+            }
+        }
+    }
+
+    #[test]
+    fn an_exact_atlas_is_each_material_s_own_colour() {
+        let p = wall();
+        let mk = |exact| build_palette_atlas(&[p.clone()], ArtStyle::Styled, 64, exact).unwrap().albedo_png;
+        let own = crate::png_rgb(64, 64, &[0.5, 0.2, 0.05].map(linear_to_srgb_u8).repeat(64 * 64));
+        assert!(mk(true) == own);
+        assert!(mk(false) != own);
+    }
+}
