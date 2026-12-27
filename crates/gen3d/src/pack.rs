@@ -49,6 +49,7 @@ impl ThemeYaml {
             saturation: self.saturation,
             brightness: self.brightness,
             overrides: self.overrides.clone(),
+            exact: false,
         }
     }
 }
@@ -396,6 +397,7 @@ pub fn run(args: &[String]) {
             recipe: recipe.clone(),
             art_style: art,
             atlas: use_atlas,
+            atlas_exact: false,
             godot: f_godot,
             collision: f_collision,
             motions: m.motions.clone(),
