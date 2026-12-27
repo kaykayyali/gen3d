@@ -275,6 +275,42 @@ fn engine() -> Engine {
         if p.windows(2).any(|q| len(sub(q[1], q[0])) < 1e-6) { return Err(format!("hollow_tube {n}: two points in a row are the same").into()); }
         Ok(Part::sweep(n, m, &frames(&p), sides.clamp(3, 192) as usize, Some(w), |_, _| r))
     });
+    // K6: convex plane-clipped organic faceted solid (boulders, cliffs, foliage lobes, sacks)
+    e.register_fn("faceted_solid", |n: &str, m: Material, size_xyz: Array, planes: i64, seed: i64, flat_bottom: bool| -> Result<Part, Box<EvalAltResult>> {
+        organic::faceted_solid(n, m, v3(&size_xyz)?, planes.max(6) as usize, seed.max(0) as u64, flat_bottom).map_err(|e| e.into())
+    });
+    // K7: tapered tubular branch sweep & multi-branch skeleton
+    e.register_fn("tapered_tube", |n: &str, m: Material, p: Array, radii: Array, sides: i64| -> Result<Part, Box<EvalAltResult>> {
+        let rs: Vec<f64> = radii.iter().map(f).collect::<Result<_, _>>()?;
+        organic::tapered_tube(n, m, &pts3(&p)?, &rs, sides.clamp(3, 64) as usize).map_err(|e| e.into())
+    });
+    e.register_fn("branch_skeleton", |n: &str, m: Material, branches: Array, sides: i64| -> Result<Array, Box<EvalAltResult>> {
+        let mut parsed = Vec::with_capacity(branches.len());
+        for b in branches {
+            let pair = b.into_array().map_err(|t| format!("branch_skeleton {n}: each branch is [pts3, radii], not {t}"))?;
+            if pair.len() != 2 { return Err(format!("branch_skeleton {n}: each branch is [pts3, radii]").into()); }
+            let p = pts3(&pair[0].clone().into_array().map_err(|t| format!("branch_skeleton {n}: pts3 must be an array, not {t}"))?)?;
+            let r_arr = pair[1].clone().into_array().map_err(|t| format!("branch_skeleton {n}: radii must be an array, not {t}"))?;
+            let r: Vec<f64> = r_arr.iter().map(f).collect::<Result<_, _>>()?;
+            parsed.push((p, r));
+        }
+        let parts = organic::branch_skeleton(n, m, &parsed, sides.clamp(3, 64) as usize).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
+    // K8: thickened catenary/pinned cloth sheets (tents, tarps, awnings, rain covers)
+    e.register_fn("drape_sheet", |n: &str, m: Material, grid_arr: Array, thickness: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let mut grid = Vec::with_capacity(grid_arr.len());
+        for row_d in grid_arr {
+            let row = row_d.into_array().map_err(|t| format!("drape_sheet {n}: each grid row is an array of [x, y, z], not {t}"))?;
+            grid.push(pts3(&row)?);
+        }
+        organic::drape_sheet(n, m, &grid, f(&thickness)?).map_err(|e| e.into())
+    });
+    e.register_fn("drape_canopy", |n: &str, m: Material, corners_arr: Array, nu: i64, nv: i64, sag: Dynamic, crease: Dynamic, thickness: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let cs = pts3(&corners_arr)?;
+        if cs.len() != 4 { return Err(format!("drape_canopy {n}: corners must have 4 [x, y, z] points, got {}", cs.len()).into()); }
+        organic::drape_canopy(n, m, [cs[0], cs[1], cs[2], cs[3]], nu.max(2) as usize, nv.max(2) as usize, f(&sag)?, f(&crease)?, f(&thickness)?).map_err(|e| e.into())
+    });
     e.register_fn("join", |ps: Array| -> Result<Part, Box<EvalAltResult>> {
         let ps: Vec<Part> = ps.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| "join takes a list of parts".to_string())).collect::<Result<_, _>>()?;
         if ps.is_empty() { return Err("join: no parts".into()); }

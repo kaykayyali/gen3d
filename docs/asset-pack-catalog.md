@@ -2,7 +2,7 @@
 purpose: 18-pack Godot 4 mega polygon capability benchmark mapping real-world genres to gen3d kernels, reusable sub-assemblies, and pipeline waves
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-26
+last-reviewed: 2026-12-27
 ---
 # Best of GODOT 4 Mega Polygon Assets Bundle — `gen3d` Capability & Decomposition Benchmark
 
@@ -14,11 +14,12 @@ Source: Humble Bundle **"Best of GODOT 4 Mega Polygon Assets Bundle"** (18 Animp
 
 | Metric | Current State |
 |---|---|
-| **Public Rhai scripts (`scripts/*.rhai`, excluding `_*.rhai`)** | **62** generators (plus 4 private helper libraries: `_arch`, `_conn`, `_lib`, `_works`) |
+| **Public Rhai scripts (`scripts/*.rhai`, excluding `_*.rhai`)** | **93** generators (plus 6 private helper libraries: `_arch`, `_conn`, `_hardware`, `_lib`, `_standards`, `_works`) |
 | **Rust core generators (`crates/gen-*`)** | **8** (`run`, `plate`, `turned`, `case`, `body`, `lamp`, `kit`, `mount`) |
 | **Shipped Phase 2 geometry kernels (`crates/shape/src/poly.rs`)** | `extrude` (concave + inner holes), `profile_sweep` (open/closed mitered), `loft_frames` (arbitrary 3D frames), `hollow_tube`, `mirrored` (winding/UV/Site/Port/Motion safe) |
 | **Shipped style & export modes** | `--art-style realistic \| styled \| cartoony`, embedded 512Ã—512 Palette Gradient Atlas, `--godot` (`TEXCOORD_2`/`TEXCOORD_3` shader masks, clean `COLOR_0`, free `TEXCOORD_1`), opt-in `--collision` (`-colonly` AABB), lossless recipe replay, pivoted `MOTION_*_turn\|slide` nodes |
-| **Missing kernels (Wave E only)** | `K6` convex `faceted_solid`, `K7` `branch_skeleton` helper, `K8` `drape_sheet`, optional `K9` `text_mesh` |
+| **Shipped Wave E organic/fabric kernels (`crates/shape/src/organic.rs`)** | `K6` `faceted_solid`, `K7` `tapered_tube` / `branch_skeleton`, `K8` `drape_sheet` / `drape_canopy` (all closed manifold, exposed to Rhai) |
+| **Remaining optional kernel** | Optional `K9` `text_mesh` (extruded 3D signage glyphs) |
 | **Buildable right now (0 new Rust kernels)** | **Waves Aâ€“D** (~75â€“80% of all bundle archetypes) |
 
 > **Status Legend**

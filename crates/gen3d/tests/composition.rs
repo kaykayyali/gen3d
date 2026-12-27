@@ -170,3 +170,59 @@ fn phase_b_civil_and_cargo_cross_host_proof() {
     assert_eq!(code, 0, "crate_box make failed: {rep}");
     assert_eq!(rep["motions"], json!(1), "expected 1 unified crate_box lid pivot motion, got: {rep}");
 }
+
+#[test]
+fn phase_c_and_wave_e_cross_host_proof() {
+    // 1. Catalog exposes all 12 Phase C + Wave E sub-assemblies
+    let (c1, cat) = run_gen3d(&["catalog", "--role", "sub_assembly"], None);
+    assert_eq!(c1, 0, "{cat}");
+    let names: Vec<&str> = cat["items"].as_array().unwrap().iter()
+        .filter_map(|i| i["name"].as_str())
+        .collect();
+    for expected in [
+        "pressure_vessel", "sign_fixture", "barrier_block", "control_console",
+        "vehicle_wheel", "vehicle_chassis", "hand_tool", "rail_mount",
+        "rock_cluster", "branch_tree", "tarp_canopy", "sandbag_wall",
+    ] {
+        assert!(names.contains(&expected), "catalog missing Phase C/E sub_assembly {expected}; got {names:?}");
+    }
+
+    // 2. Track C1 street station: path_deck (Y=0..4000, crown Z=165, sidewalks X=±3000..±4100 Z=265)
+    check_strict_scene("phase_c1_street_station", json!({
+        "strict": true,
+        "items": [
+            {"name": "road", "gen": "path_deck", "spec": {"mode": "road_2lane", "length": 4000, "turn_deg": 0}},
+            {"name": "jersey", "gen": "barrier_block", "spec": {"style": "jersey", "length": 2400}, "at": [0, 2000, 165]},
+            {"name": "bollard", "gen": "barrier_block", "spec": {"style": "bollard"}, "at": [3550, 1200, 265]},
+            {"name": "pole", "gen": "pole_mast", "spec": {"height": 5400, "arm": "cantilever"}, "at": [3550, 2400, 265]},
+            {"name": "sig", "gen": "sign_fixture", "spec": {"style": "traffic_signal"}, "at": [3550, 2060, 2600]},
+            {"name": "desk_kit", "gen": "control_console", "spec": {"style": "angled_desk", "kit_insert": true}, "at": [-3550, 2000, 265]},
+            {"name": "rack", "gen": "control_console", "spec": {"style": "server_rack"}, "at": [-3550, 3100, 265]},
+            {"name": "cyl", "gen": "pressure_vessel", "spec": {"style": "cylinder"}, "at": [-3550, 1000, 265]}
+        ]
+    }));
+
+    // 3. Track C2 vehicle + cargo + tool + typed Picatinny rail/scope stack
+    check_strict_scene("phase_c2_vehicle_and_rail", json!({
+        "strict": true,
+        "items": [
+            {"name": "truck", "gen": "vehicle_chassis", "spec": {"style": "pickup", "length": 5000, "width": 1920, "clearance": 370, "wheels": true}},
+            {"name": "cargo", "gen": "crate_box", "spec": {"size": [800, 520, 420], "style": "timber_crate", "lid": "none"}, "at": [0, -1350, 900]},
+            {"name": "ham", "gen": "hand_tool", "spec": {"style": "hammer"}, "at": [1800, 0, 0]},
+            {"name": "rail", "gen": "rail_mount", "spec": {"style": "rail_section", "slots": 12}, "at": [1800, 700, 0]},
+            {"name": "scope", "gen": "rail_mount", "spec": {"style": "scope_optic"}, "at": [1800, 700, 11]}
+        ]
+    }));
+
+    // 4. Track E field camp: tarp_canopy + sandbag_wall + rock_cluster + branch_tree
+    check_strict_scene("phase_e_field_camp", json!({
+        "strict": true,
+        "items": [
+            {"name": "tent", "gen": "tarp_canopy", "spec": {"style": "a_frame_tent"}},
+            {"name": "bags", "gen": "sandbag_wall", "spec": {"style": "curved_bunker", "length": 2200, "courses": 4}, "at": [0, -2400, 0]},
+            {"name": "rocks", "gen": "rock_cluster", "spec": {"style": "boulder"}, "at": [2800, 1000, 0]},
+            {"name": "crys", "gen": "rock_cluster", "spec": {"style": "crystal_deposit"}, "at": [2800, -1400, 0]},
+            {"name": "tree", "gen": "branch_tree", "spec": {"style": "deciduous"}, "at": [-3200, 1200, 0]}
+        ]
+    }));
+}

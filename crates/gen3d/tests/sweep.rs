@@ -166,6 +166,21 @@ swept! {
     pallet_skid "pallet_skid" |d| json!({"size": [d.f(650.0, 2200.0), d.f(650.0, 1500.0)], "height": d.f(115.0, 195.0), "material": d.of(&["timber", "steel"]), "runner": d.of(&["block", "stringer"])});
     crate_box "crate_box" |d| { let lid = d.of(&["open", "shut", "none"]); json!({"size": [d.f(320.0, 1800.0), d.f(280.0, 1200.0), d.f(240.0, 1000.0)], "style": d.of(&["timber_crate", "steel_trunk", "ammo_can"]), "lid": lid, "open_deg": if lid == "open" { d.f(10.0, 100.0) } else { 0.0 }, "handles": d.of(&[true, false]), "latch": d.of(&[true, false])}) };
     table_frame "table_frame" |d| { let h = d.f(480.0, 2000.0); json!({"size": [d.f(680.0, 2800.0), d.f(440.0, 1400.0), h], "style": d.of(&["workbench", "cart", "scaffold"]), "feet": d.of(&["leveling", "plate", "socket"]), "shelf_h": if d.n(0, 1) == 1 && h > 520.0 { d.f(140.0, h - 220.0) } else { 0.0 }}) };
+    // Phase C1 vessels, signage, barriers & console sub-assemblies (D-14, D-15, D-10, D-11)
+    pressure_vessel "pressure_vessel" |d| { let st = d.of(&["cylinder", "jerrycan", "extinguisher_tank"]); let r = if st == "extinguisher_tank" { d.f(80.0, 110.0) } else { d.f(85.0, 220.0) }; let h = if st == "jerrycan" { d.f(390.0, 560.0) } else if st == "extinguisher_tank" { d.f(480.0, 820.0) } else { d.f(720.0, 1600.0) }; json!({"style": st, "radius": r, "height": h, "guard": d.of(&[true, false])}) };
+    sign_fixture "sign_fixture" |d| { let st = d.of(&["road_sign", "traffic_signal", "lightbox"]); json!({"style": st, "shape": d.of(&["octagon", "diamond", "rect"]), "size": if st == "traffic_signal" { json!([d.f(300.0, 440.0), d.f(780.0, 1200.0)]) } else { json!([d.f(360.0, 1400.0), d.f(320.0, 1000.0)]) }, "bracket": d.of(&["pole", "wall", "none"])}) };
+    barrier_block "barrier_block" |d| json!({"style": d.of(&["jersey", "bollard", "barricade"]), "length": d.f(800.0, 3200.0), "height": d.f(680.0, 1150.0), "stripes": d.of(&[true, false])});
+    control_console "control_console" |d| { let st = d.of(&["angled_desk", "server_rack", "wall_kiosk"]); let sz = match st { "server_rack" => json!([d.f(560.0, 960.0), d.f(620.0, 1050.0), d.f(1400.0, 2300.0)]), "wall_kiosk" => json!([d.f(420.0, 820.0), d.f(230.0, 360.0), d.f(480.0, 920.0)]), _ => json!([d.f(900.0, 1800.0), d.f(600.0, 1000.0), d.f(1100.0, 1600.0)]) }; json!({"style": st, "size": sz, "kit_insert": d.of(&[true, false])}) };
+    // Phase C2 vehicles, hand tools & modular rail hardware (D-14, D-15, D-10, D-11)
+    vehicle_wheel "vehicle_wheel" |d| json!({"style": d.of(&["offroad", "street", "heavy_truck", "trailer"]), "diameter": d.f(480.0, 1150.0), "width": d.f(160.0, 380.0), "lugs": d.n(4, 10), "brake_rotor": d.of(&[true, false])});
+    vehicle_chassis "vehicle_chassis" |d| { let st = d.of(&["pickup", "van", "sedan", "trailer"]); json!({"style": st, "length": if st == "trailer" { d.f(2600.0, 4800.0) } else { d.f(3800.0, 6200.0) }, "width": d.f(1600.0, 2300.0), "clearance": d.f(260.0, 460.0), "wheels": false}) };
+    hand_tool "hand_tool" |d| json!({"style": d.of(&["hammer", "wrench", "axe", "crowbar", "shovel", "pickaxe"]), "length": d.of(&[0.0, 420.0, 680.0])});
+    rail_mount "rail_mount" |d| json!({"style": d.of(&["rail_section", "scope_optic", "suppressor", "foregrip"]), "length": 0, "slots": d.n(6, 20)});
+    // Wave E organic & fabric pilots using pure-Rust K6/K7/K8 kernels
+    rock_cluster "rock_cluster" |d| json!({"style": d.of(&["boulder", "cliff", "crystal_deposit"]), "size": [d.f(800.0, 3200.0), d.f(700.0, 2800.0), d.f(600.0, 2400.0)], "count": d.n(1, 6), "seed": d.n(1, 200)});
+    branch_tree "branch_tree" |d| { let st = d.of(&["deciduous", "conifer", "dead_stump"]); json!({"style": st, "height": if st == "dead_stump" { d.f(650.0, 1400.0) } else { d.f(3200.0, 9000.0) }, "canopy_r": d.f(1000.0, 3000.0), "seed": d.n(1, 200)}) };
+    tarp_canopy "tarp_canopy" |d| json!({"style": d.of(&["a_frame_tent", "pole_awning", "lean_to"]), "size": [d.f(1500.0, 4200.0), d.f(1500.0, 4200.0), d.f(1100.0, 2800.0)], "sag": d.f(25.0, 140.0), "guys": d.of(&[true, false])});
+    sandbag_wall "sandbag_wall" |d| json!({"style": d.of(&["straight_wall", "curved_bunker", "sack_pile"]), "length": d.f(1200.0, 3200.0), "courses": d.n(2, 5), "curve_deg": d.of(&[-45.0, 0.0, 45.0]), "seed": d.n(1, 200)});
 }
 
 #[test]

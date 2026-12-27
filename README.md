@@ -2,7 +2,7 @@
 purpose: What gen3d is and how to run it
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-26
+last-reviewed: 2026-12-27
 ---
 
 # gen3d
@@ -38,7 +38,7 @@ gen3d measure thing.glb --against fine.glb    # triangles, size, walls, sharp ed
 
 | Path | What |
 |---|---|
-| `crates/shape` | meshes, booleans, polygon extrude/profile sweep/loft/mirror kernels, UVs, style/palette-atlas export, checks, glTF and STL |
+| `crates/shape` | meshes, booleans, polygon extrude/profile sweep/loft/mirror and organic/fabric kernels (`K6`–`K8`), UVs, style/palette-atlas export, checks, glTF and STL |
 | `crates/gen-*` | the generators in Rust; `gen-script` runs the Rhai ones |
 | `crates/gen3d` | the program, scenes, slots and cuts |
 | `scripts/` | the generators in Rhai (and private `_*.rhai` construction kits) |

@@ -12,6 +12,7 @@ pub mod relief;
 pub mod style;
 pub mod atlas;
 pub mod poly;
+pub mod organic;
 pub type V3 = [f64; 3];
 /// One UV unit is this many millimetres on the surface, on every part (NAGER's panel tile is 150 cm).
 pub const UV_TILE_MM: f64 = 1500.0;
