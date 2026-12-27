@@ -119,3 +119,54 @@ fn wave0_sub_assemblies_mount_on_multiple_distinct_hosts() {
     assert_eq!(code, 0, "roof_skylight_hatch make failed: {rep}");
     assert_eq!(rep["motions"], json!(1), "expected 1 unified hatch pivot motion, got: {rep}");
 }
+
+#[test]
+fn phase_b_civil_and_cargo_cross_host_proof() {
+    // 1. Catalog exposes all 8 Phase B sub-assemblies
+    let (c1, cat) = run_gen3d(&["catalog", "--role", "sub_assembly"], None);
+    assert_eq!(c1, 0, "{cat}");
+    let names: Vec<&str> = cat["items"].as_array().unwrap().iter()
+        .filter_map(|i| i["name"].as_str())
+        .collect();
+    for expected in [
+        "stair_flight", "railing_fence", "path_deck", "pole_mast",
+        "caster_wheel", "pallet_skid", "crate_box", "table_frame",
+    ] {
+        assert!(names.contains(&expected), "catalog missing Phase B sub_assembly {expected}; got {names:?}");
+    }
+
+    // 2. Industrial street corner (B1 + Wave A): road deck + pole mast + stair flight + sloped railing
+    check_strict_scene("phase_b1_street_corner", json!({
+        "strict": true,
+        "items": [
+            {"name": "road", "gen": "path_deck", "spec": {"mode": "road_2lane", "length": 4000, "turn_deg": 0}},
+            {"name": "pole", "gen": "pole_mast", "spec": {"height": 5400, "arm": "cantilever"}, "at": [3550, 1200, 265]},
+            {"name": "stair", "gen": "stair_flight", "spec": {"width": 1000, "steps": 6, "landing_bot": true, "landing_top": true}, "at": [-3550, 400, 265]},
+            {"name": "fence", "gen": "railing_fence", "spec": {"length": 1800, "height": 1020, "style": "industrial_tube", "toe_kick": true}, "at": [-3550, 2800, 265], "turn": [0, 0, 90]}
+        ]
+    }));
+
+    // 3. Rolling cargo station (B2 + Wave 0): table_frame on 4x caster_wheel + pallet_skid + hinged crate_box
+    check_strict_scene("phase_b2_rolling_cargo", json!({
+        "strict": true,
+        "items": [
+            {"name": "c_fl", "gen": "caster_wheel", "spec": {"wheel_d": 150, "mount": "plate"}, "at": [-768, -368, 0]},
+            {"name": "c_fr", "gen": "caster_wheel", "spec": {"wheel_d": 150, "mount": "plate"}, "at": [768, -368, 0]},
+            {"name": "c_bl", "gen": "caster_wheel", "spec": {"wheel_d": 150, "mount": "plate"}, "at": [-768, 368, 0]},
+            {"name": "c_br", "gen": "caster_wheel", "spec": {"wheel_d": 150, "mount": "plate"}, "at": [768, 368, 0]},
+            {"name": "cart", "gen": "table_frame", "spec": {"size": [1600, 800, 860], "style": "cart", "feet": "socket", "shelf_h": 220}, "at": [0, 0, 192]},
+            {"name": "pal", "gen": "pallet_skid", "spec": {"size": [1200, 800], "material": "timber"}, "at": [0, 0, 1052]},
+            {"name": "box", "gen": "crate_box", "spec": {"size": [800, 520, 420], "style": "steel_trunk", "lid": "open", "open_deg": 40}, "at": [0, 0, 1196]}
+        ]
+    }));
+
+    // 4. Verify crate_box folds strap_hinge x2 into 1 unified motion group
+    let out = std::env::temp_dir().join(format!("gen3d_comp_{}_crate_pivot.glb", std::process::id()));
+    let (code, rep) = run_gen3d(
+        &["make", "crate_box", "-", "--out", out.to_str().unwrap()],
+        Some(&json!({"size": [800, 520, 460], "style": "steel_trunk", "lid": "open", "open_deg": 42}).to_string()),
+    );
+    let _ = std::fs::remove_file(&out);
+    assert_eq!(code, 0, "crate_box make failed: {rep}");
+    assert_eq!(rep["motions"], json!(1), "expected 1 unified crate_box lid pivot motion, got: {rep}");
+}

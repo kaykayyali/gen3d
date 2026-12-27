@@ -156,6 +156,16 @@ swept! {
     strap_hinge "strap_hinge" |d| { let kr = d.f(10.0, 22.0); json!({"leaf_len": d.f(90.0, 420.0), "leaf_w": d.f(38.0, 96.0), "knuckle_r": kr, "knuckle_w": d.f(44.0, 116.0), "reach": d.f(28.0, 110.0), "drop": d.f(kr + 22.0, 86.0), "open": d.f(0.0, 115.0), "paint": d.of(&["steel", "iron", "oxblood"])}) };
     structural_column "structural_column" |d| json!({"height": d.f(700.0, 7200.0), "section": d.of(&["ibeam", "box", "round", "timber"]), "width": d.f(90.0, 420.0), "depth": d.f(90.0, 420.0), "baseplate": d.of(&[true, false]), "cap": d.of(&[true, false]), "bolts": d.of(&[true, false])});
     electrical_box "electrical_box" |d| json!({"size": [d.f(100.0, 460.0), d.f(120.0, 600.0), d.f(52.0, 200.0)], "style": d.of(&["junction", "disconnect", "switch"]), "glands": d.of(&["bottom", "top", "both", "none"]), "paint": d.of(&["iron", "steel", "galv"])});
+    // Phase B1 civil & circulation sub-assemblies (D-14, D-15, D-10, D-11)
+    stair_flight "stair_flight" |d| json!({"width": d.f(650.0, 2200.0), "steps": d.n(3, 18), "rise": d.f(155.0, 200.0), "run": d.f(230.0, 320.0), "material": d.of(&["steel", "concrete", "timber"]), "stringer": d.of(&["channel", "solid", "open"]), "landing_bot": d.of(&[true, false]), "landing_top": d.of(&[true, false])});
+    railing_fence "railing_fence" |d| json!({"length": d.f(700.0, 3800.0), "height": d.f(850.0, 2400.0), "style": d.of(&["industrial_tube", "picket", "mesh_frame", "balcony", "barbed_security"]), "slope_deg": d.of(&[-32.0, -15.0, 0.0, 15.0, 32.0]), "toe_kick": d.of(&[true, false])});
+    path_deck "path_deck" |d| json!({"mode": d.of(&["road_2lane", "rail_track", "conveyor_bed"]), "length": d.f(1500.0, 6000.0), "turn_deg": d.of(&[-60.0, -30.0, 0.0, 30.0, 60.0]), "curbs": d.of(&[true, false]), "markings": d.of(&[true, false])});
+    pole_mast "pole_mast" |d| json!({"height": d.f(2600.0, 10000.0), "base_r": d.f(85.0, 200.0), "material": d.of(&["galv", "steel", "timber"]), "base": d.of(&["octagon", "round", "flanged"]), "arm": d.of(&["none", "cantilever", "double", "cross_arm"]), "access_hatch": d.of(&[true, false])});
+    // Phase B2 cargo, mobility & frame sub-assemblies (D-14, D-15, D-10, D-11)
+    caster_wheel "caster_wheel" |d| json!({"wheel_d": d.f(70.0, 280.0), "wheel_w": d.f(26.0, 74.0), "swivel_deg": d.f(0.0, 360.0), "brake": d.of(&[true, false]), "mount": d.of(&["plate", "stem"]), "wheel": d.of(&["spoked", "solid"])});
+    pallet_skid "pallet_skid" |d| json!({"size": [d.f(650.0, 2200.0), d.f(650.0, 1500.0)], "height": d.f(115.0, 195.0), "material": d.of(&["timber", "steel"]), "runner": d.of(&["block", "stringer"])});
+    crate_box "crate_box" |d| { let lid = d.of(&["open", "shut", "none"]); json!({"size": [d.f(320.0, 1800.0), d.f(280.0, 1200.0), d.f(240.0, 1000.0)], "style": d.of(&["timber_crate", "steel_trunk", "ammo_can"]), "lid": lid, "open_deg": if lid == "open" { d.f(10.0, 100.0) } else { 0.0 }, "handles": d.of(&[true, false]), "latch": d.of(&[true, false])}) };
+    table_frame "table_frame" |d| { let h = d.f(480.0, 2000.0); json!({"size": [d.f(680.0, 2800.0), d.f(440.0, 1400.0), h], "style": d.of(&["workbench", "cart", "scaffold"]), "feet": d.of(&["leveling", "plate", "socket"]), "shelf_h": if d.n(0, 1) == 1 && h > 520.0 { d.f(140.0, h - 220.0) } else { 0.0 }}) };
 }
 
 #[test]
