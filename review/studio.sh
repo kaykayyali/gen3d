@@ -1,5 +1,5 @@
 #!/bin/bash
-# studio.sh [--bake scene.json|-] [--size N] [--worn X] [--cpu-bake] [--exact-uv] [--full-check] [--no-cache] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]
+# studio.sh [--bake scene.json|-] [--size N] [--worn X] [--cpu-bake] [--exact-uv] [--full-check] [--no-cache] [--preview] [--room pale|dark|auto|studio|night] <model.glb> <out_dir> [close-up names] [shots.json]
 # Review pictures (studio.py): six sides, close-ups, every join from two sides, big faces square-on
 # and on a UV grid; then sheet.png, sheet_close.png, sheet_joins.png, sheet_faces.png and sheet_uv.png. shots.json holds
 # points to see as joins and cameras of your own (studio.py says how). Every picture is stamped: BAKED and its map size, or PREVIEW. A picture more than 30% near-black
@@ -15,8 +15,8 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; FULL=""; NOCACHE=""; SIZE=""; WORN=""; CPU_BAKE=""; ROOM=pale; ARGS=()
 while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --size) SIZE="--size $2"; shift 2;; --worn) WORN="--worn $2"; shift 2;; --cpu-bake) CPU_BAKE=1; shift;; --exact-uv) EXACT=--exact-uv; shift;; --full-check) FULL=--full-check; shift;; --no-cache) NOCACHE=--no-cache; shift;; --preview) PREVIEW=1; shift;; --room) ROOM="$2"; shift 2;; *) ARGS+=("$1"); shift;; esac; done
 set -- "${ARGS[@]}"
-case "$ROOM" in pale|dark|auto) ;; *) echo "--room is pale, dark or auto" >&2; exit 2;; esac
-[ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--size N] [--worn X] [--cpu-bake] [--exact-uv] [--full-check] [--no-cache] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]" >&2; exit 2; }
+case "$ROOM" in pale|dark|auto|studio|night) ;; *) echo "--room is pale, dark, auto, studio or night" >&2; exit 2;; esac
+[ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--size N] [--worn X] [--cpu-bake] [--exact-uv] [--full-check] [--no-cache] [--preview] [--room pale|dark|auto|studio|night] <model.glb> <out_dir> [close-up names] [shots.json]" >&2; exit 2; }
 M="$1"; mkdir -p "$2"
 rm -f "$2"/{front,back,left,right,top,bottom}.png "$2"/{close,join,face,uv,sheet}*.png   # an older run's pictures are not this model's
 if [ -n "$BAKE" ]; then

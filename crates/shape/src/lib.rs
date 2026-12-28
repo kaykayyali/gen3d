@@ -7,6 +7,9 @@ use std::f64::consts::TAU;
 pub mod bvh;
 pub mod touch;
 pub mod verify;
+pub mod render;
+#[cfg(feature = "gpu")]
+pub mod render_gpu;
 pub mod csg;
 pub mod materials;
 pub mod quality;
@@ -1135,7 +1138,7 @@ fn wear() -> [Vec<u8>; 2] {
 }
 /// An RGB PNG, stored without compression.
 fn png(n: usize, rgb: &[u8]) -> Vec<u8> { png_rgb(n, n, rgb) }
-pub(crate) fn png_rgb(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
+pub fn png_rgb(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     fn crc(d: &[u8]) -> u32 { let mut c = 0xFFFF_FFFFu32; for &b in d { c ^= b as u32; for _ in 0..8 { c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }; } } !c }
     let mut raw = Vec::with_capacity(h * (3 * w + 1));
     for y in 0..h { raw.push(0); raw.extend(&rgb[y * 3 * w..(y + 1) * 3 * w]); }

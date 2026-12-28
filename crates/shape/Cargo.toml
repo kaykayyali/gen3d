@@ -4,8 +4,15 @@ version.workspace = true
 edition.workspace = true
 description = "Solid parts shared by every generator: sweep, revolve, disc, UVs, checks, GLB and STL"
 
+[features]
+default = []
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 yaml_serde = "0.10"
 manifold-rust = "=0.19.8"
+wgpu = { version = "24", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
