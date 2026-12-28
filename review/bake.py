@@ -219,9 +219,21 @@ LAYERS = {"paint": {"stain": STAIN, "rim": ("#a58a62", 0.8, 0.0, 0.8, -0.002), "
           "other": {"dirt": DIRT}}
 
 
+def on_last_effect(run):
+    """Session.run, where the effect "@last" is the one the step before it made: its number is not known beforehand."""
+    def step(self, cid, params, *a, **k):
+        if params.get("effect") == "@last": params = {**params, "effect": self.last_effect}
+        got = run(self, cid, params, *a, **k)
+        if isinstance(got, dict) and got.get("effect") is not None: self.last_effect = got["effect"]
+        return got
+    return step
+
+
 def grained(reach):
     """tc.py's layers with a recipe's `bump` and `vary` put between the base and the wear. The patterns are laid through the
     model from three sides, not along its UVs, so they cross a seam unbroken and are as large as the recipe says on every part.
+    A pattern may say how it is laid instead ("lay", the settings of TextureCraft's layer.fill.projection): the grain of a
+    barrel's staves runs along them only when it goes round the barrel (cylindrical), whatever side is looked at.
     reach: half the model's diagonal in mm, the size TextureCraft gives one mark at scale 1."""
     plain = tc.layer_steps
     def steps(f, base_dir, work, scraped=None):
@@ -232,13 +244,14 @@ def grained(reach):
         if b:
             a = b.get("amount", 0.2) * 0.02
             out.append(("layer.fill.set", {"channel": "height", **pattern(b), "low": -a, "high": a}))
-            out.append(("layer.fill.projection", {"projection": "triplanar"}))
+            out.append(("layer.fill.projection", {"projection": "triplanar", **(b.get("lay") or {})}))
         min_rough = max(0.88, f["roughness"] - 0.04) if _is_textile(f) else 0.04
         for i, p in enumerate(f.get("vary") or []):
             c = [max(0.0, min(1.0, x * p.get("shade", 1.0))) for x in f["color"]]
             r = max(min_rough, min(1.0, f["roughness"] + p.get("rough", 0.0)))
             out += [("layer.add.fill", {"name": f"{p['pattern']} {i + 1}", "color": c, "roughness": r, "metallic": f["metallic"]}),
                     ("_mask", [("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.35, **pattern(p)}),
+                               *([("layer.fill.projection", {"effect": "@last", **p["lay"]})] if p.get("lay") else []),
                                *([("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": 0.6, "contrast": p["patchy"]})] if p.get("patchy") else [])]),
                     ("layer.blend", {"channel": "all", "opacity": p.get("amount", 0.3)})]
         st = stuff(f)
@@ -633,6 +646,7 @@ def main():
             return {}
         if not pictures: pictures.update(wear.masks(path, out_dir, size, worn, report=seen, only_kinds=only_kinds))
         return {m: pictures[Path(out_dir).name][m] for m in amounts if m in pictures.get(Path(out_dir).name, {})}
+    tc.Session.run = on_last_effect(tc.Session.run)
     tc.UNDER, scrape.masks = set(wear.KINDS), shaped
     with _tc_gpu_lock():
         rep = tc.bake(uv, fin, work / "tc", A.size,

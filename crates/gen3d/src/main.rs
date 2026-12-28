@@ -209,12 +209,12 @@ fn main() {
     let (out, qual, tris, soft, ref_, levels) = (opt("--out"), opt("--quality"), opt("--triangles"), opt("--soften"), opt("--against"), opt("--levels"));
     let (state, art_arg, role_arg, kind_arg) = (opt("--condition"), opt("--art-style"), opt("--role"), opt("--kind"));
     let mut flag = |name: &str| a.iter().position(|x| x == name).map(|i| { a.remove(i); true }).unwrap_or(false);
-    let (f_atlas, f_no_atlas, f_godot, f_collision, f_quick) = (flag("--atlas"), flag("--no-atlas"), flag("--godot"), flag("--collision"), flag("--quick"));
-    if f_atlas && f_no_atlas { no(2, vec!["give --atlas or --no-atlas, not both".into()]) }
+    let (f_atlas, f_no_atlas, f_exact, f_godot, f_collision, f_quick) = (flag("--atlas"), flag("--no-atlas"), flag("--atlas-exact"), flag("--godot"), flag("--collision"), flag("--quick"));
+    if (f_atlas || f_exact) && f_no_atlas { no(2, vec!["give --atlas (or --atlas-exact) or --no-atlas, not both".into()]) }
     let art_cli = art_arg.as_deref().map(|s| shape::style::ArtStyle::parse(s).unwrap_or_else(|e| no(2, vec![e])));
     let art_default = art_cli.unwrap_or(shape::style::ArtStyle::Realistic);
     shape::style::set(art_default);
-    let atlas_cli: Option<bool> = if f_atlas { Some(true) } else if f_no_atlas { Some(false) } else { None };
+    let atlas_cli: Option<bool> = if f_atlas || f_exact { Some(true) } else if f_no_atlas { Some(false) } else { None };
     let soften = soft.map(|x| x.parse::<f64>().unwrap_or_else(|_| no(2, vec!["--soften takes a radius in mm".into()])));
     let tris = tris.map(|x| x.parse::<usize>().unwrap_or_else(|_| no(2, vec!["--triangles takes a number".into()])));
     if qual.is_some() && tris.is_some() { no(2, vec!["give --quality or --triangles, not both".into()]) }
@@ -245,8 +245,8 @@ fn main() {
         if let Err(e) = r { no(2, vec![format!("cannot read {file}: {e}")]) }
         t
     };
-    let make_opts = |art: shape::style::ArtStyle, atlas: bool, godot: bool, collision: bool| shape::ExportOpts {
-        art_style: art, atlas, godot, collision, ..Default::default()
+    let make_opts = |art: shape::style::ArtStyle, atlas: bool, atlas_exact: bool, godot: bool, collision: bool| shape::ExportOpts {
+        art_style: art, atlas, atlas_exact, godot, collision, ..Default::default()
     };
     let atlas_default = atlas_cli.unwrap_or_else(|| art_default.default_atlas());
     let run = |g: &str, spec: &str| {
@@ -255,7 +255,7 @@ fn main() {
         m.report["quality"] = json!({"tolerance_mm": t.map(|t| (t * 1000.0).round() / 1000.0)});
         m.report["art_style"] = json!(art_default.as_str());
         let recipe = json!({"generator": g, "spec": serde_json::from_str::<Value>(spec).unwrap_or(Value::Null), "tolerance_mm": t, "soften": soften,
-            "condition": cond_cli, "art_style": art_default.as_str(), "atlas": atlas_default, "godot": f_godot, "collision": f_collision});
+            "condition": cond_cli, "art_style": art_default.as_str(), "atlas": atlas_default, "atlas_exact": f_exact, "godot": f_godot, "collision": f_collision});
         (m, recipe)
     };
     let glb = |f: &str| measure::read(f).unwrap_or_else(|e| no(2, vec![e]));
@@ -272,7 +272,7 @@ fn main() {
         ["make", g, file] if out.is_some() => {
             let (mut m, recipe) = run(g, &read(file));
             let out = out.unwrap();
-            let opts = make_opts(art_default, atlas_default, f_godot, f_collision);
+            let opts = make_opts(art_default, atlas_default, f_exact, f_godot, f_collision);
             write(&m, &out, &recipe, &opts);
             m.report["files"] = json!(out.split(',').collect::<Vec<_>>());
             stop(0, m.report)
@@ -291,11 +291,12 @@ fn main() {
             let art = art_cli.unwrap_or_else(|| recipe["art_style"].as_str().and_then(|s| shape::style::ArtStyle::parse(s).ok()).unwrap_or(shape::style::ArtStyle::Realistic));
             shape::style::set(art);
             let atlas = atlas_cli.or_else(|| recipe["atlas"].as_bool()).unwrap_or_else(|| art.default_atlas());
+            let exact = f_exact || recipe["atlas_exact"].as_bool().unwrap_or(false);
             let godot = f_godot || recipe["godot"].as_bool().unwrap_or(false);
             let collision = f_collision || recipe["collision"].as_bool().unwrap_or(false);
             let cond = if !cond_cli.is_null() { cond_cli.clone() } else { recipe["condition"].clone() };
             if let Err(e) = shape::materials::condition(&cond) { no(1, e) }
-            let opts = make_opts(art, atlas, godot, collision);
+            let opts = make_opts(art, atlas, exact, godot, collision);
             let out = out.unwrap();
             let list: Vec<String> = if w[0] == "refine" { vec![qual.clone().unwrap_or_else(|| no(2, vec!["refine needs --quality".into()]))] } else { levels.clone().unwrap_or("hero,game,draft".into()).split(',').map(String::from).collect() };
             let mut done = vec![];
@@ -304,7 +305,7 @@ fn main() {
                 let mut m = build(g, &spec, soften).unwrap_or_else(|e| no(1, e));
                 let file = if w[0] == "refine" { out.clone() } else { format!("{out}_{q}.glb") };
                 let r = json!({"generator": g, "spec": recipe["spec"], "tolerance_mm": quality::tol(), "soften": soften,
-                    "condition": cond, "art_style": art.as_str(), "atlas": atlas, "godot": godot, "collision": collision});
+                    "condition": cond, "art_style": art.as_str(), "atlas": atlas, "atlas_exact": exact, "godot": godot, "collision": collision});
                 write(&m, &file, &r, &opts);
                 m.report = json!({"quality": q, "art_style": art.as_str(), "file": file, "triangles": m.parts.iter().map(|p| p.t.len()).sum::<usize>()});
                 done.push(m.report);
@@ -346,6 +347,6 @@ fn main() {
             if let Some(o) = m.report.as_object_mut() { o.remove("sites"); }
             stop(0, m.report)
         }
-        _ => no(2, vec!["use: gen3d list | catalog [--role r] [--kind k] | standards | audit [--quick] | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--no-atlas] [--godot] [--collision] | check <g> <spec> | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] | pack check|build <manifest.yaml> [--out dir] [--art-style s] [--quality q] [--godot] [--collision] [--lods] [--theme t] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
+        _ => no(2, vec!["use: gen3d list | catalog [--role r] [--kind k] | standards | audit [--quick] | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--atlas-exact|--no-atlas] [--godot] [--collision] | check <g> <spec> | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] | pack check|build <manifest.yaml> [--out dir] [--art-style s] [--quality q] [--godot] [--collision] [--lods] [--theme t] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
     }
 }
