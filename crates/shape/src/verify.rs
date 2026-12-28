@@ -49,6 +49,8 @@ pub struct MaterialUvReport {
     pub max_stretch: f64,
     pub texels_per_mm: f64,
     pub overlap_pairs: usize,
+    pub uv_occupancy: f64,
+    pub mip_bleed_cells: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -58,6 +60,8 @@ pub struct UvCheckReport {
     pub total_outside_0_1: usize,
     pub total_folded_uv: usize,
     pub total_overlap_pairs: usize,
+    pub total_mip_bleed_cells: usize,
+    pub min_uv_occupancy: f64,
     pub max_part_p90_stretch: f64,
     pub parts_folded_uv: BTreeMap<String, usize>,
     pub parts_over_stretch: BTreeMap<String, f64>,
@@ -353,7 +357,117 @@ fn uv_triangle_stretch(pts: [V3; 3], uv: [[f64; 2]; 3]) -> Option<f64> {
     Some((lam_max / lam_min).sqrt())
 }
 
-/// Pure-Rust UV report matching `uv_report.py` + `mesh_check.py` (per-part folds & p90 stretch, per-material 2D BVH overlaps).
+/// Per-material 2D UV occupancy and mip-1 bleed rasterizer (`R = min(tex_size, 1024)`).
+/// Connected UV islands are grouped via union-find over quantized UV vertex keys (`1e-5`).
+/// A cell touched by >= 2 distinct islands indicates a `< 2 px` gutter at 2048 (guaranteed mip-1 bleed).
+fn rasterize_uv_occupancy_and_bleed(tris: &[UvTri2], grid_res: usize, grid: &mut Vec<u32>) -> (f64, usize) {
+    if tris.is_empty() || grid_res == 0 {
+        return (0.0, 0);
+    }
+    let n = tris.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            let px = parent[x];
+            parent[x] = parent[px];
+            x = px;
+        }
+        x
+    }
+    let mut vert_owner: std::collections::HashMap<(i64, i64), usize> = std::collections::HashMap::with_capacity(n * 2);
+    for (ti, t) in tris.iter().enumerate() {
+        for uv in &t.uv {
+            let key = ((uv[0] * 1e5).round() as i64, (uv[1] * 1e5).round() as i64);
+            if let Some(&other) = vert_owner.get(&key) {
+                let ra = find(&mut parent, ti);
+                let rb = find(&mut parent, other);
+                if ra != rb {
+                    parent[ra] = rb;
+                }
+            } else {
+                vert_owner.insert(key, ti);
+            }
+        }
+    }
+    let mut island_id: Vec<u32> = Vec::with_capacity(n);
+    let mut root_to_id: std::collections::HashMap<usize, u32> = std::collections::HashMap::new();
+    let mut next_id = 1u32;
+    for ti in 0..n {
+        let r = find(&mut parent, ti);
+        let id = *root_to_id.entry(r).or_insert_with(|| {
+            let cur = next_id;
+            next_id = next_id.saturating_add(1);
+            cur
+        });
+        island_id.push(id);
+    }
+
+    let cells = grid_res * grid_res;
+    grid.clear();
+    grid.resize(cells, 0);
+    let r_f = grid_res as f64;
+    let max_i = (grid_res - 1) as isize;
+    let mut occupied = 0usize;
+    let mut bleed = 0usize;
+
+    for (ti, t) in tris.iter().enumerate() {
+        let owner = island_id[ti];
+        let [a, mut b, mut c] = t.uv;
+        let area2 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if area2.abs() <= 1e-16 {
+            continue;
+        }
+        if area2 < 0.0 {
+            std::mem::swap(&mut b, &mut c);
+        }
+        // Conservative cell bounds (a triangle intersecting any part of cell [px/R, (px+1)/R] x [py/R, (py+1)/R]).
+        let x0 = ((t.lo[0] * r_f).floor() as isize).clamp(0, max_i) as usize;
+        let x1 = ((t.hi[0] * r_f).ceil() as isize).clamp(0, max_i) as usize;
+        let y0 = ((t.lo[1] * r_f).floor() as isize).clamp(0, max_i) as usize;
+        let y1 = ((t.hi[1] * r_f).ceil() as isize).clamp(0, max_i) as usize;
+
+        let e0x = b[0] - a[0];
+        let e0y = b[1] - a[1];
+        let e1x = c[0] - b[0];
+        let e1y = c[1] - b[1];
+        let e2x = a[0] - c[0];
+        let e2y = a[1] - c[1];
+        // Half-cell support margin for conservative square-cell intersection (catches sub-texel gutters straddling a cell boundary).
+        let h_inv = 0.5 / r_f;
+        let m0 = -h_inv * (e0x.abs() + e0y.abs()) - 1e-12;
+        let m1 = -h_inv * (e1x.abs() + e1y.abs()) - 1e-12;
+        let m2 = -h_inv * (e2x.abs() + e2y.abs()) - 1e-12;
+        let eps = -1e-12;
+        for py in y0..=y1 {
+            let cy = (py as f64 + 0.5) / r_f;
+            let row = py * grid_res;
+            for px in x0..=x1 {
+                let cx = (px as f64 + 0.5) / r_f;
+                let w0 = e0x * (cy - a[1]) - e0y * (cx - a[0]);
+                if w0 < m0 { continue; }
+                let w1 = e1x * (cy - b[1]) - e1y * (cx - b[0]);
+                if w1 < m1 { continue; }
+                let w2 = e2x * (cy - c[1]) - e2y * (cx - c[0]);
+                if w2 < m2 { continue; }
+                if w0 >= eps && w1 >= eps && w2 >= eps {
+                    occupied += 1;
+                }
+                let slot = &mut grid[row + px];
+                if *slot == 0 {
+                    *slot = owner;
+                } else if *slot != owner && *slot != u32::MAX {
+                    *slot = u32::MAX;
+                    bleed += 1;
+                }
+            }
+        }
+    }
+    // Note: `occupied` counts center-covered pixels; clamp <= cells in case of overlapping UV islands.
+    (round3((occupied.min(cells)) as f64 / cells as f64), bleed)
+}
+
+/// Pure-Rust UV report matching `uv_report.py` + `mesh_check.py` (per-part folds & p90 stretch, per-material 2D BVH overlaps),
+/// plus 2D rasterized UV occupancy and mip-1 bleed cell detection.
 pub fn check_uvs(parts: &[Part], tex_size: u32, overlap_texels: f64, max_uv_stretch: f64) -> UvCheckReport {
     struct Accum {
         triangles: usize,
@@ -442,9 +556,14 @@ pub fn check_uvs(parts: &[Part], tex_size: u32, overlap_texels: f64, max_uv_stre
         }
     }
     let min_overlap_area = overlap_texels / ((tex_size as f64) * (tex_size as f64));
+    let grid_res = (tex_size as usize).clamp(64, 1024);
+    let mut raster_grid: Vec<u32> = Vec::new();
     let mut materials = BTreeMap::new();
-    let (mut total_zero, mut total_overlaps) = (0, 0);
+    let (mut total_zero, mut total_overlaps, mut total_bleed) = (0, 0, 0);
+    let mut min_occ = 1.0_f64;
+    let mut any_mat = false;
     for (name, mut acc) in by_mat {
+        any_mat = true;
         acc.stretches.sort_by(f64::total_cmp);
         let p90 = if acc.stretches.is_empty() {
             1.0
@@ -459,9 +578,12 @@ pub fn check_uvs(parts: &[Part], tex_size: u32, overlap_texels: f64, max_uv_stre
         } else {
             0.0
         };
+        let (uv_occupancy, mip_bleed_cells) = rasterize_uv_occupancy_and_bleed(&acc.uv_tris, grid_res, &mut raster_grid);
         let overlap_pairs = count_uv_overlaps(acc.uv_tris, min_overlap_area);
         total_zero += acc.zero_area_uv;
         total_overlaps += overlap_pairs;
+        total_bleed += mip_bleed_cells;
+        min_occ = min_occ.min(uv_occupancy);
         materials.insert(
             name,
             MaterialUvReport {
@@ -473,6 +595,8 @@ pub fn check_uvs(parts: &[Part], tex_size: u32, overlap_texels: f64, max_uv_stre
                 max_stretch: round3(max_st),
                 texels_per_mm: round3(texels_per_mm),
                 overlap_pairs,
+                uv_occupancy,
+                mip_bleed_cells,
             },
         );
     }
@@ -482,6 +606,8 @@ pub fn check_uvs(parts: &[Part], tex_size: u32, overlap_texels: f64, max_uv_stre
         total_outside_0_1: total_outside,
         total_folded_uv: total_folded,
         total_overlap_pairs: total_overlaps,
+        total_mip_bleed_cells: total_bleed,
+        min_uv_occupancy: if any_mat { min_occ } else { 0.0 },
         max_part_p90_stretch: round3(max_part_p90),
         parts_folded_uv,
         parts_over_stretch,
@@ -527,7 +653,10 @@ pub fn check_self_intersections(parts: &[Part]) -> MeshProofReport {
             if n_dot < COPLANAR_COS {
                 continue;
             }
-            if dot(sub(tb.pts[0], ta.pts[0]), ta.nrm).abs() > COPLANAR_DIST_MM {
+            // Symmetric plane-distance check (order-independent across BVH leaves).
+            let pd_ab = dot(sub(tb.pts[0], ta.pts[0]), ta.nrm).abs();
+            let pd_ba = dot(sub(ta.pts[0], tb.pts[0]), tb.nrm).abs();
+            if pd_ab.min(pd_ba) > COPLANAR_DIST_MM {
                 continue;
             }
             let drop_axis = if ta.nrm[0].abs() >= ta.nrm[1].abs() && ta.nrm[0].abs() >= ta.nrm[2].abs() {
@@ -1000,6 +1129,32 @@ mod tests {
 
         let vrep = verify_assembly(&[p1], &[], &VerifyOpts { uv_packed: true, ..Default::default() });
         assert!(!vrep.ok_strict, "uv_packed strict mode must fail on folded UV");
+    }
+
+    #[test]
+    fn verify_uv_mip_bleed_distinguishes_gutter_vs_tight_islands() {
+        // Two disjoint islands separated by 0.004 (~8 px at 2048, 4 cells at 1024) -> zero mip-1 bleed.
+        let mut p_ok = box_p("ok_gut", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        p_ok.t.truncate(2);
+        p_ok.uv = vec![
+            [[0.10, 0.10], [0.20, 0.10], [0.10, 0.20]],
+            [[0.204, 0.10], [0.304, 0.10], [0.204, 0.20]],
+        ];
+        let r_ok = check_uvs(&[p_ok], 2048, 0.25, 2.0);
+        assert_eq!(r_ok.total_overlap_pairs, 0);
+        assert_eq!(r_ok.total_mip_bleed_cells, 0);
+        assert!(r_ok.min_uv_occupancy > 0.0);
+
+        // Two disjoint vertical-edge islands 0.0002 apart (~0.4 px at 2048, sharing the same 1024 cell column) -> 0 polygon overlap, >0 mip-1 bleed.
+        let mut p_bleed = box_p("tight_gut", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        p_bleed.t.truncate(2);
+        p_bleed.uv = vec![
+            [[0.10, 0.10], [0.1999, 0.10], [0.1999, 0.30]],
+            [[0.2001, 0.10], [0.30, 0.10], [0.2001, 0.30]],
+        ];
+        let r_bleed = check_uvs(&[p_bleed], 2048, 0.25, 2.0);
+        assert_eq!(r_bleed.total_overlap_pairs, 0, "non-overlapping polygons must not trigger polygon overlap");
+        assert!(r_bleed.total_mip_bleed_cells > 0, "0.4 px gutter must trigger mip-1 bleed cell");
     }
 
     #[test]

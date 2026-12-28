@@ -17,7 +17,7 @@ Pillow, as the skill's scrape.py does.
 
 Wear is painted from the shape of the part, with one setting, --worn: wear.py, described in WEAR.md.
 """
-import argparse, array, contextlib, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, array, contextlib, hashlib, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 
@@ -30,8 +30,10 @@ def skill_dir():
 
 SKILL = skill_dir()
 sys.path.insert(0, str(SKILL))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import glb, tc  # noqa: E402
 import scrape, wear  # noqa: E402  (numpy and scipy, as the skill's own scrape.py)
+import micro_detail, uv_dedup  # noqa: E402
 
 KEPT = ("scratches", "oil", "dust", "stains", "watermarks")   # marks of the material, not of the shape
 NONFERROUS_NAMES = {"brass", "copper", "galvanized", "zinc", "chrome", "brushed_steel", "aluminium", "aluminum", "anodized_aluminum", "anodized"}
@@ -298,9 +300,9 @@ Q = 1e-5   # 10 micrometres: the same point in both files
 def key(p): return (round(p[0] / Q), round(p[1] / Q), round(p[2] / Q))
 
 
-def retarget(engine_glb, tc_glb, out, size):
+def retarget(engine_glb, tc_glb, out, size, dedup_plan=None):
     """The engine's model with TextureCraft's UVs and materials: each corner of each triangle takes the UV that
-    TextureCraft gave the same corner of the same triangle."""
+    TextureCraft gave the same corner of the same triangle. Cloned hardware parts reuse their prototype's baked UVs."""
     ji, bi = glb.read(engine_glb)
     jo, bo = glb.read(tc_glb)
     # TextureCraft's triangles, by material and corner positions
@@ -374,8 +376,10 @@ def retarget(engine_glb, tc_glb, out, size):
         accs.append(a); return len(accs) - 1
     missing = 0
     meshes = []
+    clones_map = (dedup_plan or {}).get("clones") or {}
     for mi, mesh in enumerate(ji["meshes"]):
         node = next(i for i, n in enumerate(ji["nodes"]) if n.get("mesh") == mi)
+        clone_info = clones_map.get(str(node))
         m = wi[node]
         prims = []
         for p in mesh["primitives"]:
@@ -386,15 +390,31 @@ def retarget(engine_glb, tc_glb, out, size):
             W = [key(w) for w in W_raw]
             verts, idx, seen = [], [], {}
             for t in range(0, len(I), 3):
-                c = (W[I[t]], W[I[t + 1]], W[I[t + 2]])
-                hit = uvs.get((mat, frozenset(c)))
-                if hit is not None:
-                    tri_uvs = (hit[c[0]], hit[c[1]], hit[c[2]])
+                tri_i = t // 3
+                if clone_info is not None and tri_i < len(clone_info.get("proto_tri_world", ())):
+                    pw = clone_info["proto_tri_world"][tri_i]
+                    perm = clone_info["tri_map"][tri_i][1]
+                    pc = (key(pw[0]), key(pw[1]), key(pw[2]))
+                    hit = uvs.get((mat, frozenset(pc)))
+                    if hit is not None:
+                        tri_uvs = (hit[pc[perm[0]]], hit[pc[perm[1]]], hit[pc[perm[2]]])
+                    else:
+                        fhit = fallback_match(mat, (tuple(pw[0]), tuple(pw[1]), tuple(pw[2])))
+                        if fhit is not None:
+                            tri_uvs = (fhit[perm[0]], fhit[perm[1]], fhit[perm[2]])
+                        else:
+                            missing += 1
+                            tri_uvs = ((0.0, 0.0), (0.0, 0.0), (0.0, 0.0))
                 else:
-                    tri_uvs = fallback_match(mat, (W_raw[I[t]], W_raw[I[t + 1]], W_raw[I[t + 2]]))
-                    if tri_uvs is None:
-                        missing += 1
-                        tri_uvs = ((0.0, 0.0), (0.0, 0.0), (0.0, 0.0))
+                    c = (W[I[t]], W[I[t + 1]], W[I[t + 2]])
+                    hit = uvs.get((mat, frozenset(c)))
+                    if hit is not None:
+                        tri_uvs = (hit[c[0]], hit[c[1]], hit[c[2]])
+                    else:
+                        tri_uvs = fallback_match(mat, (W_raw[I[t]], W_raw[I[t + 1]], W_raw[I[t + 2]]))
+                        if tri_uvs is None:
+                            missing += 1
+                            tri_uvs = ((0.0, 0.0), (0.0, 0.0), (0.0, 0.0))
                 for k in range(3):
                     uv = tri_uvs[k]
                     vk = (I[t + k], round(uv[0], 6), round(uv[1], 6))
@@ -470,8 +490,11 @@ def retarget(engine_glb, tc_glb, out, size):
     else: j.pop("extensionsUsed", None)
     j.pop("extensionsRequired", None)
     # the mark studio.sh looks for: only a model that went through the texture-bake route is shown as a result
-    j.setdefault("asset", {}).setdefault("extras", {}).update(baked="texture-bake", baked_size=size,
+    extras = j.setdefault("asset", {}).setdefault("extras", {})
+    extras.update(baked="texture-bake", baked_size=size,
         bare=[m["name"] for m in ji["materials"] if m.get("pbrMetallicRoughness", {}).get("metallicFactor", 1.0) > 0.5 or "KHR_materials_transmission" in m.get("extensions", {})])   # for studio.py room=auto
+    if dedup_plan and dedup_plan.get("groups"):
+        extras["shared_uv_groups"] = dedup_plan["groups"]
     glb.write(out, j, bytes(new))
     return missing
 
@@ -495,10 +518,13 @@ def smallest_feature(f):
     return min(cand, key=lambda t: t[0])
 
 
-def feature_diagnostics(finishes_map, per_mm, size):
+def feature_diagnostics(finishes_map, per_mm, size, micro_plan=None):
     """Report macro vs effective detail texel density, smallest represented feature, and Nyquist undersampling."""
     macro = {m: round(size * d, 2) for m, d in per_mm.items()}
-    detail = dict(macro)
+    detail = {}
+    for m, mac in macro.items():
+        mp = (micro_plan or {}).get(m)
+        detail[m] = round(max(mac, float(mp["texels_per_mm"])), 2) if mp else mac
     smallest, too_coarse, unresolved = {}, {}, {}
     for m, eff in detail.items():
         f = finishes_map.get(m, {})
@@ -596,6 +622,54 @@ def _find_gen3d_bin():
     return shutil.which("gen3d")
 
 
+def _cache_dir():
+    return Path(os.environ.get("GEN3D_BAKE_CACHE") or (Path.home() / ".cache" / "gen3d" / "bake"))
+
+
+def _sha256_bytes(h, tag, data):
+    h.update(tag.encode("utf-8"))
+    h.update(b"\0")
+    h.update(str(len(data)).encode("ascii"))
+    h.update(b"\0")
+    h.update(data)
+    h.update(b"\0")
+
+
+def _sha256_files(paths, params=None):
+    """Content-addressed SHA-256 across input files, code files, and canonical JSON params."""
+    h = hashlib.sha256()
+    if params is not None:
+        _sha256_bytes(h, "params", json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    for p in paths:
+        if p is None:
+            continue
+        pp = Path(p)
+        if pp.is_file():
+            _sha256_bytes(h, str(pp.name), pp.read_bytes())
+        else:
+            _sha256_bytes(h, str(pp.name), b"<missing>")
+    return h.hexdigest()
+
+
+def _atomic_write_bytes(path, data):
+    rp = Path(path)
+    rp.parent.mkdir(parents=True, exist_ok=True)
+    tmp = rp.with_name(f".{rp.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, rp)
+
+
+def _atomic_write_json(path, payload):
+    _atomic_write_bytes(path, (json.dumps(payload, sort_keys=True, indent=1) + "\n").encode("utf-8"))
+
+
+def _load_json_safe(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
+
+
 def _emit_report(payload, report_path=None):
     txt = json.dumps(payload, indent=1)
     if report_path:
@@ -607,6 +681,216 @@ def _emit_report(payload, report_path=None):
     print(txt, flush=True)
 
 
+def _run_bake(A):
+    t0 = time.time()
+    here = Path(__file__).resolve().parent
+    cache_enabled = (not A.no_cache) and (os.environ.get("GEN3D_NO_CACHE") != "1")
+    cache_root = _cache_dir()
+    cache_status = {"uv": "disabled", "proof": "not_run", "bake": "disabled", "dir": str(cache_root)}
+
+    scene = json.loads(Path(A.scene).read_text(encoding="utf-8")) if A.scene != "-" else {}
+    ji, _ = glb.read(A.glb)
+    work = Path(A.keep) if A.keep else Path(tempfile.mkdtemp(prefix="h3d-bake-"))
+    work.mkdir(parents=True, exist_ok=True)
+    uv = work / "uv.glb"
+    hw_reuse = not A.no_hardware_uv_reuse
+
+    # Stage A: content-addressed UV pack + optional hardware UV deduplication.
+    uv_code = [here / "bake.py", here / "uv_dedup.py", SKILL / "uv_pack.py", SKILL / "uv_report.py", SKILL / "glb.py"]
+    uv_key = _sha256_files([A.glb, *uv_code], {"exact_uv": bool(A.exact_uv), "hardware_uv_reuse": hw_reuse})
+    uv_cdir = cache_root / "uv" / uv_key[:2] / uv_key
+    uv_meta = None
+    if cache_enabled and (uv_cdir / "uv.glb").is_file() and (uv_cdir / "uv_meta.json").is_file():
+        uv_meta = _load_json_safe(uv_cdir / "uv_meta.json")
+        if uv_meta and all(k in uv_meta for k in ("packed", "warning", "per_mm", "uvr", "uv_gate_rc", "dedup_plan")):
+            shutil.copy2(uv_cdir / "uv.glb", uv)
+            cache_status["uv"] = "hit"
+        else:
+            uv_meta = None
+    if uv_meta is None:
+        if cache_enabled:
+            cache_status["uv"] = "miss"
+        dedup_plan = {"dedup_active": False, "stats": {"groups": 0, "cloned_parts": 0, "saved_triangles": 0}, "clones": {}, "groups": {}}
+        pack_in = Path(A.glb)
+        if hw_reuse:
+            cand_in = work / "pack_in.glb"
+            dedup_plan = uv_dedup.prepare_pack_glb(A.glb, str(cand_in), glb)
+            if dedup_plan.get("dedup_active"):
+                pack_in = cand_in
+        r = subprocess.run([sys.executable, str(SKILL / "uv_pack.py"), str(pack_in), str(uv), "--own", *(["--exact"] if A.exact_uv else [])], capture_output=True, text=True)
+        if r.returncode: sys.exit(r.stdout + r.stderr)
+        packed = json.loads(r.stdout.splitlines()[-1])
+        warning = packed.get("warning", "").replace("--exact", "--exact-uv")
+        per_mm = density(uv)
+        gate_size = A.size or next((n for n in (1024, 2048) if n * min(per_mm.values()) >= DENSITY), 4096)
+        gate = subprocess.run([sys.executable, str(SKILL / "uv_report.py"), str(uv), "--size", str(gate_size), "--json"], capture_output=True, text=True)
+        uvr = json.loads(gate.stdout)
+        uv_meta = {"packed": packed, "warning": warning, "per_mm": per_mm, "uvr": uvr, "uv_gate_rc": gate.returncode, "dedup_plan": dedup_plan}
+        if cache_enabled:
+            uv_cdir.mkdir(parents=True, exist_ok=True)
+            _atomic_write_bytes(uv_cdir / "uv.glb", uv.read_bytes())
+            _atomic_write_json(uv_cdir / "uv_meta.json", uv_meta)
+
+    packed = uv_meta["packed"]
+    warning = uv_meta["warning"]
+    if warning: print("WARNING: " + warning, file=sys.stderr)
+    t_uv = time.time()
+    per_mm = uv_meta["per_mm"]
+    uvr = uv_meta["uvr"]
+    uv_gate_rc = int(uv_meta["uv_gate_rc"])
+    dedup_plan = uv_meta["dedup_plan"]
+    if not A.size:
+        A.size = next((n for n in (1024, 2048) if n * min(per_mm.values()) >= DENSITY), 4096)
+
+    # Stage P: mesh and UV proof (8 strict gates): pure-Rust BVH (`gen3d measure --proof --uv-packed --strict`) by default,
+    # falling back to legacy Blender `mesh_check.py` when `--blender-check` is set or no gen3d binary is available.
+    mesh, proven, mesh_gate_label = {}, True, "not run"
+    if A.full_check:
+        gen3d_bin = None if A.blender_check else _find_gen3d_bin()
+        proof_code = [Path(gen3d_bin)] if gen3d_bin else [SKILL / "mesh_check.py"]
+        proof_key = _sha256_files([uv, *proof_code], {"size": A.size, "blender_check": bool(A.blender_check)})
+        proof_cdir = cache_root / "proof" / proof_key[:2] / proof_key
+        p_meta = None
+        if cache_enabled and (proof_cdir / "proof_meta.json").is_file():
+            p_meta = _load_json_safe(proof_cdir / "proof_meta.json")
+            if p_meta and all(k in p_meta for k in ("proven", "mesh", "mesh_gate_label")):
+                cache_status["proof"] = "hit"
+            else:
+                p_meta = None
+        if p_meta is None:
+            cache_status["proof"] = "miss" if cache_enabled else "disabled"
+            if gen3d_bin:
+                mc = subprocess.run(
+                    [gen3d_bin, "measure", str(uv), "--proof", "--uv-packed", "--strict", "--size", str(A.size)],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                )
+                try:
+                    rep_proof = json.loads(mc.stdout).get("proof", {})
+                    si = rep_proof.get("self_intersections", {})
+                    uvp = rep_proof.get("uvs", {})
+                    mesh = {
+                        "same_mesh_crossings": si.get("same_mesh_crossings", 0),
+                        "coplanar_pairs": si.get("coplanar_pairs", 0),
+                        "degenerate_triangles": si.get("degenerate_triangles", 0),
+                        "zero_area_uv": uvp.get("total_zero_area_uv", 0),
+                        "uv_outside_0_1": uvp.get("total_outside_0_1", 0),
+                        "uv_overlap_pairs": uvp.get("total_overlap_pairs", 0),
+                        "uv_folded_triangles": uvp.get("total_folded_uv", 0),
+                        "max_part_p90_stretch": uvp.get("max_part_p90_stretch", 0.0),
+                        "total_mip_bleed_cells": uvp.get("total_mip_bleed_cells", 0),
+                        "min_uv_occupancy": uvp.get("min_uv_occupancy", 0.0),
+                        "crossing_samples": si.get("crossing_samples", []),
+                        "coplanar_samples": si.get("coplanar_samples", []),
+                    }
+                except json.JSONDecodeError:
+                    mesh = {"error": (mc.stdout + mc.stderr)[-1500:]}
+                proven = mc.returncode == 0
+                mesh_gate_label = "pass (rust-bvh)" if proven else "fail"
+            else:
+                mc = subprocess.run([sys.executable, str(SKILL / "mesh_check.py"), "--glb", str(uv), "--self-intersections", "--strict",
+                                     "--texture-size", str(A.size), "--coplanar-budget", "10000000"], capture_output=True, text=True)
+                line = next((l for l in mc.stdout.splitlines() if l.startswith("GEOMETRY_REPORT ")), "")
+                mesh = json.JSONDecoder().raw_decode(line[len("GEOMETRY_REPORT "):])[0] if line else {"error": (mc.stdout + mc.stderr)[-1500:]}
+                proven = mc.returncode == 0
+                mesh_gate_label = "pass (blender)" if proven else "fail"
+            p_meta = {"proven": proven, "mesh": mesh, "mesh_gate_label": mesh_gate_label}
+            if cache_enabled:
+                proof_cdir.mkdir(parents=True, exist_ok=True)
+                _atomic_write_json(proof_cdir / "proof_meta.json", p_meta)
+        proven = bool(p_meta["proven"])
+        mesh = p_meta["mesh"]
+        mesh_gate_label = p_meta["mesh_gate_label"]
+
+    if uv_gate_rc or not proven:
+        keys = ("same_mesh_crossings", "coplanar_pairs", "degenerate_triangles", "zero_area_uv", "uv_outside_0_1", "uv_overlap_pairs", "uv_folded_triangles", "max_part_p90_stretch", "crossing_samples", "coplanar_samples", "truncated", "error")
+        _emit_report({"ok": False, "out": None, "refused": "the UV or mesh gate failed; nothing was baked",
+                      "uv_gate": "pass" if uv_gate_rc == 0 else {m: x for m, x in uvr.items() if not x["pass"]},
+                      "mesh_gate": (mesh_gate_label if A.full_check else "not run") if proven else {k: (mesh.get(k) if not isinstance(mesh.get(k), list) else mesh[k][:8]) for k in keys if mesh.get(k)},
+                      "uv_glb": str(uv), "cache": cache_status,
+                      "hardware_uv_reuse": dedup_plan.get("stats", {})}, A.report)
+        sys.exit(1)
+
+    worn = how_worn(A.worn, scene)
+    fin = finishes(ji["materials"], scene.get("materials", {}), worn)
+    micro_enabled = not A.no_micro_detail
+    # Stage B: content-addressed TextureCraft bake + wear + retarget + tiling micro-detail injection.
+    bake_code = [here / "bake.py", here / "wear.py", here / "micro_detail.py", SKILL / "tc.py", SKILL / "scrape.py", SKILL / "glb.py"]
+    bake_params = {
+        "uv_key": uv_key,
+        "fin": fin,
+        "size": A.size,
+        "worn": worn,
+        "micro_detail": micro_enabled,
+        "cpu_bake": os.environ.get("TC_CPU_BAKE", ""),
+    }
+    bake_key = _sha256_files([uv, A.glb, *bake_code], bake_params)
+    bake_cdir = cache_root / "bake" / bake_key[:2] / bake_key
+    b_meta = None
+    if cache_enabled and (bake_cdir / "baked.glb").is_file() and (bake_cdir / "bake_meta.json").is_file():
+        b_meta = _load_json_safe(bake_cdir / "bake_meta.json")
+        if b_meta and all(k in b_meta for k in ("ok", "texture_sets", "triangles_without_uv", "diag", "stalls", "worn_report", "project")):
+            Path(A.out).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(bake_cdir / "baked.glb", A.out)
+            cache_status["bake"] = "hit"
+        else:
+            b_meta = None
+
+    if b_meta is None:
+        if cache_enabled:
+            cache_status["bake"] = "miss"
+        only_kinds = {m: {k for k, v in f["wear"].items() if v > 0} for m, f in fin.items()}
+        tc.layer_steps, seen, pictures = grained(half_diagonal(uv)), {}, {}
+        def shaped(path, out_dir, size, amounts, seed=7):      # the skill asks kind by kind; the shape is read once
+            if not any(only_kinds.values()):
+                return {}
+            if not pictures: pictures.update(wear.masks(path, out_dir, size, worn, report=seen, only_kinds=only_kinds))
+            return {m: pictures[Path(out_dir).name][m] for m in amounts if m in pictures.get(Path(out_dir).name, {})}
+        tc.Session.run = on_last_effect(tc.Session.run)
+        tc.UNDER, scrape.masks = set(wear.KINDS), shaped
+        with _tc_gpu_lock():
+            rep = tc.bake(uv, fin, work / "tc", A.size,
+                          base_dir=Path(A.scene).parent if A.scene != "-" else Path("."))
+        t1 = time.time()
+        missing = retarget(A.glb, rep["textured_glb"], A.out, A.size, dedup_plan=dedup_plan)
+        micro_plan = micro_detail.plan_micro_detail(fin, per_mm, A.size) if micro_enabled else {}
+        if micro_plan:
+            micro_detail.inject_micro_detail(A.out, micro_plan, glb)
+        diag = feature_diagnostics(fin, per_mm, A.size, micro_plan=micro_plan)
+        ok = rep["ok"] and missing == 0
+        b_meta = {
+            "ok": ok,
+            "texture_sets": rep["texture_sets"],
+            "triangles_without_uv": missing,
+            "stalls": rep["stalls"],
+            "worn_report": {"setting": worn, **seen, "share": rep["worn"]},
+            "diag": diag,
+            "micro_detail": {m: {k: v for k, v in s.items() if k in ("pattern", "tile_mm", "tile_px", "texels_per_mm", "feature_mm")} for m, s in micro_plan.items()},
+            "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},
+            "project": rep["project"],
+        }
+        if cache_enabled and ok:
+            bake_cdir.mkdir(parents=True, exist_ok=True)
+            _atomic_write_bytes(bake_cdir / "baked.glb", Path(A.out).read_bytes())
+            _atomic_write_json(bake_cdir / "bake_meta.json", b_meta)
+
+    diag = b_meta["diag"]
+    ok = bool(b_meta["ok"])
+    _emit_report({
+        "ok": ok, "out": A.out, "texture_sets": b_meta["texture_sets"], "triangles_without_uv": b_meta["triangles_without_uv"],
+        "uv_gate": "pass", "mesh_gate": mesh_gate_label if A.full_check else "not run: --full-check", "size": A.size,
+        "texels_per_mm": diag["macro_texels_per_mm"], **diag,
+        "micro_detail": b_meta.get("micro_detail", {}),
+        "hardware_uv_reuse": dedup_plan.get("stats", {}),
+        "cache": cache_status,
+        "uv_packing": packed.get("packing"), **({"warning": warning} if warning else {}),
+        "stalls": b_meta["stalls"], "worn": b_meta["worn_report"],
+        "seconds": {"uv": round(t_uv - t0, 1), "total": round(time.time() - t0, 2), **(b_meta.get("seconds") if cache_status["bake"] != "hit" else {"bake_cached": True})},
+        "project": b_meta["project"],
+    }, A.report)
+    if not A.keep: shutil.rmtree(work, ignore_errors=True)
+    return 0 if ok else 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("scene"); ap.add_argument("glb"); ap.add_argument("out")
@@ -615,94 +899,12 @@ def main():
     ap.add_argument("--exact-uv", action="store_true", help="the original, slower UV packing, for a picture-perfect model")
     ap.add_argument("--full-check", action="store_true", help="also prove the mesh (pure-Rust BVH fast path by default; pass --blender-check for legacy Blender mesh_check.py)")
     ap.add_argument("--blender-check", action="store_true", help="with --full-check, force legacy Blender mesh_check.py instead of pure-Rust gen3d measure --proof")
+    ap.add_argument("--no-cache", action="store_true", help="bypass the content-addressed stage cache")
+    ap.add_argument("--no-hardware-uv-reuse", action="store_true", help="do not deduplicate repeated small hardware UVs before packing")
+    ap.add_argument("--no-micro-detail", action="store_true", help="skip tiling micro-detail normal/roughness injection (TEXCOORD_1)")
     ap.add_argument("--report", help="write bake report JSON atomically to this path")
     A = ap.parse_args()
-    t0 = time.time()
-    scene = json.loads(Path(A.scene).read_text(encoding="utf-8")) if A.scene != "-" else {}
-    ji, _ = glb.read(A.glb)
-    work = Path(A.keep) if A.keep else Path(tempfile.mkdtemp(prefix="h3d-bake-"))
-    work.mkdir(parents=True, exist_ok=True)
-    uv = work / "uv.glb"
-    r = subprocess.run([sys.executable, str(SKILL / "uv_pack.py"), A.glb, str(uv), "--own", *(["--exact"] if A.exact_uv else [])], capture_output=True, text=True)
-    if r.returncode: sys.exit(r.stdout + r.stderr)
-    packed = json.loads(r.stdout.splitlines()[-1])
-    warning = packed.get("warning", "").replace("--exact", "--exact-uv")
-    if warning: print("WARNING: " + warning, file=sys.stderr)
-    t_uv = time.time()
-    per_mm = density(uv)   # texels a millimetre on a map one texel wide
-    if not A.size: A.size = next((n for n in (1024, 2048) if n * min(per_mm.values()) >= DENSITY), 4096)
-    gate = subprocess.run([sys.executable, str(SKILL / "uv_report.py"), str(uv), "--size", str(A.size), "--json"], capture_output=True, text=True)
-    uvr = json.loads(gate.stdout)
-    # Mesh and UV proof (8 strict gates): pure-Rust BVH (`gen3d measure --proof --uv-packed --strict`) by default,
-    # falling back to legacy Blender `mesh_check.py` when `--blender-check` is set or no gen3d binary is available.
-    mesh, proven, mesh_gate_label = {}, True, "not run"
-    if A.full_check:
-        gen3d_bin = None if A.blender_check else _find_gen3d_bin()
-        if gen3d_bin:
-            mc = subprocess.run(
-                [gen3d_bin, "measure", str(uv), "--proof", "--uv-packed", "--strict", "--size", str(A.size)],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
-            )
-            try:
-                rep_proof = json.loads(mc.stdout).get("proof", {})
-                si = rep_proof.get("self_intersections", {})
-                uvp = rep_proof.get("uvs", {})
-                mesh = {
-                    "same_mesh_crossings": si.get("same_mesh_crossings", 0),
-                    "coplanar_pairs": si.get("coplanar_pairs", 0),
-                    "degenerate_triangles": si.get("degenerate_triangles", 0),
-                    "zero_area_uv": uvp.get("total_zero_area_uv", 0),
-                    "uv_outside_0_1": uvp.get("total_outside_0_1", 0),
-                    "uv_overlap_pairs": uvp.get("total_overlap_pairs", 0),
-                    "uv_folded_triangles": uvp.get("total_folded_uv", 0),
-                    "max_part_p90_stretch": uvp.get("max_part_p90_stretch", 0.0),
-                    "crossing_samples": si.get("crossing_samples", []),
-                    "coplanar_samples": si.get("coplanar_samples", []),
-                }
-            except json.JSONDecodeError:
-                mesh = {"error": (mc.stdout + mc.stderr)[-1500:]}
-            proven = mc.returncode == 0
-            mesh_gate_label = "pass (rust-bvh)" if proven else "fail"
-        else:
-            mc = subprocess.run([sys.executable, str(SKILL / "mesh_check.py"), "--glb", str(uv), "--self-intersections", "--strict",
-                                 "--texture-size", str(A.size), "--coplanar-budget", "10000000"], capture_output=True, text=True)
-            line = next((l for l in mc.stdout.splitlines() if l.startswith("GEOMETRY_REPORT ")), "")
-            mesh = json.JSONDecoder().raw_decode(line[len("GEOMETRY_REPORT "):])[0] if line else {"error": (mc.stdout + mc.stderr)[-1500:]}
-            proven = mc.returncode == 0
-            mesh_gate_label = "pass (blender)" if proven else "fail"
-    if gate.returncode or not proven:
-        keys = ("same_mesh_crossings", "coplanar_pairs", "degenerate_triangles", "zero_area_uv", "uv_outside_0_1", "uv_overlap_pairs", "uv_folded_triangles", "max_part_p90_stretch", "crossing_samples", "coplanar_samples", "truncated", "error")
-        _emit_report({"ok": False, "out": None, "refused": "the UV or mesh gate failed; nothing was baked",
-                      "uv_gate": "pass" if gate.returncode == 0 else {m: x for m, x in uvr.items() if not x["pass"]},
-                      "mesh_gate": (mesh_gate_label if A.full_check else "not run") if proven else {k: (mesh.get(k) if not isinstance(mesh.get(k), list) else mesh[k][:8]) for k in keys if mesh.get(k)},
-                      "uv_glb": str(uv)}, A.report)
-        sys.exit(1)
-    worn = how_worn(A.worn, scene)
-    fin = finishes(ji["materials"], scene.get("materials", {}), worn)
-    only_kinds = {m: {k for k, v in f["wear"].items() if v > 0} for m, f in fin.items()}
-    tc.layer_steps, seen, pictures = grained(half_diagonal(uv)), {}, {}
-    def shaped(path, out_dir, size, amounts, seed=7):      # the skill asks kind by kind; the shape is read once
-        if not any(only_kinds.values()):
-            return {}
-        if not pictures: pictures.update(wear.masks(path, out_dir, size, worn, report=seen, only_kinds=only_kinds))
-        return {m: pictures[Path(out_dir).name][m] for m in amounts if m in pictures.get(Path(out_dir).name, {})}
-    tc.Session.run = on_last_effect(tc.Session.run)
-    tc.UNDER, scrape.masks = set(wear.KINDS), shaped
-    with _tc_gpu_lock():
-        rep = tc.bake(uv, fin, work / "tc", A.size,
-                      base_dir=Path(A.scene).parent if A.scene != "-" else Path("."))
-    t1 = time.time()
-    missing = retarget(A.glb, rep["textured_glb"], A.out, A.size)
-    diag = feature_diagnostics(fin, per_mm, A.size)
-    ok = rep["ok"] and missing == 0
-    _emit_report({"ok": ok, "out": A.out, "texture_sets": rep["texture_sets"], "triangles_without_uv": missing,
-                  "uv_gate": "pass", "mesh_gate": mesh_gate_label if A.full_check else "not run: --full-check", "size": A.size,
-                  "texels_per_mm": diag["macro_texels_per_mm"], **diag,
-                  "uv_packing": packed.get("packing"), **({"warning": warning} if warning else {}), "stalls": rep["stalls"], "worn": {"setting": worn, **seen, "share": rep["worn"]},
-                  "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},
-                  "project": rep["project"]}, A.report)
-    if not A.keep: shutil.rmtree(work, ignore_errors=True)
-    sys.exit(0 if ok else 1)
+    sys.exit(_run_bake(A))
 
 
 if __name__ == "__main__":

@@ -354,6 +354,197 @@ class Milestone1B(unittest.TestCase):
         src = (Path(__file__).resolve().parent / "bake.py").read_text(encoding="utf-8")
         self.assertIn('"--blender-check"', src)
         self.assertIn('"--uv-packed"', src)
+        self.assertIn('"--no-cache"', src)
+        self.assertIn('"--no-hardware-uv-reuse"', src)
+        self.assertIn('"--no-micro-detail"', src)
+
+    def test_stage_cache_hit_invalidation_and_no_cache(self):
+        import json, os
+        from types import SimpleNamespace
+        from unittest import mock
+
+        d = Path(self.dir.name) / "cache_test"
+        d.mkdir(parents=True, exist_ok=True)
+        cache_dir = d / "cache"
+        in_glb = multi_model(d / "in.glb", [({"name": "M_Paint"}, [box((0, 0, 0), (.4, .4, .4), n=1)])])
+        scene_file = d / "scene.json"
+        scene_file.write_text(json.dumps({"worn": 0.5}), encoding="utf-8")
+        out1, out2, out3 = d / "out1.glb", d / "out2.glb", d / "out3.glb"
+        rep1, rep2, rep3 = d / "r1.json", d / "r2.json", d / "r3.json"
+
+        calls = {"uv": 0, "tc": 0, "proof": 0}
+
+        def fake_subproc(cmd, *a, **kw):
+            s = " ".join(str(x) for x in cmd)
+            if "uv_pack.py" in s:
+                calls["uv"] += 1
+                dst = Path(cmd[3])
+                dst.write_bytes(Path(cmd[2]).read_bytes())
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"out": str(dst), "packing": "fast"}) + "\n", stderr="")
+            if "uv_report.py" in s:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"M_Paint": {"pass": True}}), stderr="")
+            if "--uv-packed" in s:
+                calls["proof"] += 1
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"proof": {"self_intersections": {}, "uvs": {}}}), stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        def fake_tc_bake(uv_path, fin, tc_dir, size, base_dir=None):
+            calls["tc"] += 1
+            tc_dir = Path(tc_dir)
+            tc_dir.mkdir(parents=True, exist_ok=True)
+            tglb = tc_dir / "textured.glb"
+            tglb.write_bytes(Path(uv_path).read_bytes())
+            return {"ok": True, "textured_glb": str(tglb), "texture_sets": 1, "stalls": 0, "worn": {}, "seconds": {"tc": 0.1}, "project": "test"}
+
+        def run_once(out_p, rep_p, worn=0.5, no_cache=False):
+            args = SimpleNamespace(
+                scene=str(scene_file), glb=str(in_glb), out=str(out_p), size=1024,
+                keep=str(d / "work"), worn=worn, exact_uv=False, full_check=True,
+                blender_check=False, no_cache=no_cache, no_hardware_uv_reuse=True,
+                no_micro_detail=True, report=str(rep_p),
+            )
+            with mock.patch.dict(os.environ, {"GEN3D_BAKE_CACHE": str(cache_dir)}, clear=False):
+                with mock.patch.object(bake.subprocess, "run", side_effect=fake_subproc):
+                    with mock.patch.object(bake.tc, "bake", side_effect=fake_tc_bake):
+                        with mock.patch.object(bake, "_find_gen3d_bin", return_value=str(in_glb)):
+                            rc = bake._run_bake(args)
+            self.assertEqual(rc, 0)
+            return json.loads(rep_p.read_text(encoding="utf-8"))
+
+        # Run 1: miss -> populates cache.
+        r1 = run_once(out1, rep1)
+        self.assertEqual((r1["cache"]["uv"], r1["cache"]["proof"], r1["cache"]["bake"]), ("miss", "miss", "miss"))
+        self.assertEqual(calls, {"uv": 1, "tc": 1, "proof": 1})
+
+        # Run 2: exact repeat -> full cache hit, byte-identical output.
+        r2 = run_once(out2, rep2)
+        self.assertEqual((r2["cache"]["uv"], r2["cache"]["proof"], r2["cache"]["bake"]), ("hit", "hit", "hit"))
+        self.assertEqual(calls, {"uv": 1, "tc": 1, "proof": 1})
+        self.assertEqual(out1.read_bytes(), out2.read_bytes())
+
+        # Run 3: changing --worn invalidates bake stage only (uv + proof remain hit).
+        r3 = run_once(out3, rep3, worn=0.9)
+        self.assertEqual((r3["cache"]["uv"], r3["cache"]["proof"], r3["cache"]["bake"]), ("hit", "hit", "miss"))
+        self.assertEqual(calls, {"uv": 1, "tc": 2, "proof": 1})
+
+        # Run 4: changing 1 byte in a hashed script invalidates cache.
+        orig_sha = bake._sha256_files
+        def bump_script_sha(paths, params=None):
+            return orig_sha(paths, {**(params or {}), "_script_bump": 1})
+        with mock.patch.object(bake, "_sha256_files", side_effect=bump_script_sha):
+            r4 = run_once(d / "out4.glb", d / "r4.json", worn=0.9)
+        self.assertEqual((r4["cache"]["uv"], r4["cache"]["proof"], r4["cache"]["bake"]), ("miss", "miss", "miss"))
+
+        # Run 5: --no-cache bypasses cache completely.
+        r5 = run_once(d / "out5.glb", d / "r5.json", worn=0.9, no_cache=True)
+        self.assertEqual((r5["cache"]["uv"], r5["cache"]["proof"], r5["cache"]["bake"]), ("disabled", "disabled", "disabled"))
+
+    def test_hardware_uv_dedup_clones_bolts_keeps_wheels_unique(self):
+        import uv_dedup
+        d = Path(self.dir.name) / "dedup_test"
+        d.mkdir(parents=True, exist_ok=True)
+
+        # Build 8 translated & arbitrarily rotated lug_bolt_* parts + 4 identical wheel_tire_* parts (>250 mm / non-hardware).
+        def rot_piece(piece, ang_rad, offset):
+            c, s = np.cos(ang_rad), np.sin(ang_rad)
+            R = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+            T, N = piece
+            return T @ R.T + np.asarray(offset), N @ R.T
+
+        bolt_base = tube(0.012, 0.025, seg=6, at=(0, 0, 0), axis=1, rows=1)
+        tire_base = tube(0.32, 0.24, seg=12, at=(0, 0, 0), axis=2, rows=1)
+        mats, meshes, nodes, views, accs, bin_data = [{"name": "M_Bolt"}, {"name": "M_Tire"}], [], [], [], [], bytearray()
+
+        def add_part(name, mi, piece):
+            T, N = piece[0].astype(np.float32), piece[1].astype(np.float32)
+            n = len(T)
+            U = np.zeros((n, 3, 2), dtype=np.float32)
+            for ti in range(n):
+                U[ti] = [[0.0, 0.0], [0.5, 0.0], [0.0, 0.5]]
+            a0 = len(accs)
+            for arr, typ in ((T, "VEC3"), (N, "VEC3"), (U, "VEC2")):
+                flat = arr.reshape(n * 3, -1)
+                views.append({"buffer": 0, "byteOffset": len(bin_data), "byteLength": flat.nbytes})
+                accs.append({"bufferView": len(views) - 1, "componentType": 5126, "count": n * 3, "type": typ,
+                             "min": flat.min(0).tolist(), "max": flat.max(0).tolist()})
+                bin_data.extend(flat.tobytes())
+            idx = array.array("I", range(n * 3)).tobytes()
+            views.append({"buffer": 0, "byteOffset": len(bin_data), "byteLength": len(idx)})
+            accs.append({"bufferView": len(views) - 1, "componentType": 5125, "count": n * 3, "type": "SCALAR"})
+            bin_data.extend(idx)
+            meshes.append({"name": name, "primitives": [{"attributes": {"POSITION": a0, "NORMAL": a0 + 1, "TEXCOORD_0": a0 + 2}, "indices": a0 + 3, "material": mi}]})
+            nodes.append({"name": name, "mesh": len(meshes) - 1})
+
+        for i in range(8):
+            add_part(f"lug_bolt_{i}", 0, rot_piece(bolt_base, i * 0.73, (0.2 * i, 0.0, 0.0)))
+        for i in range(4):
+            add_part(f"wheel_tire_{i}", 1, rot_piece(tire_base, 0.0, (1.5 * i, 0.0, 1.0)))
+
+        src = d / "src.glb"
+        pack_in = d / "pack_in.glb"
+        out = d / "out.glb"
+        glb.write(src, {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}],
+                        "nodes": nodes, "materials": mats, "buffers": [{"byteLength": len(bin_data)}],
+                        "bufferViews": views, "accessors": accs, "meshes": meshes}, bytes(bin_data))
+
+        plan = uv_dedup.prepare_pack_glb(str(src), str(pack_in), glb)
+        self.assertTrue(plan["dedup_active"])
+        self.assertEqual(plan["stats"]["groups"], 1)
+        self.assertEqual(plan["stats"]["cloned_parts"], 7)
+        # Ensure all 4 wheel_tire_* stay unique (none in clones).
+        clone_names = {c["clone_name"] for c in plan["clones"].values()}
+        for i in range(4):
+            self.assertNotIn(f"wheel_tire_{i}", clone_names)
+
+        # Simulate tc_glb returning packed UVs only for kept nodes (1 bolt + 4 tires).
+        missing = bake.retarget(str(src), str(pack_in), str(out), 1024, dedup_plan=plan)
+        self.assertEqual(missing, 0)
+        j_out, _ = glb.read(out)
+        self.assertIn("shared_uv_groups", j_out["asset"]["extras"])
+        self.assertEqual(len(j_out["meshes"]), 12)
+
+    def test_micro_detail_periodic_tiles_and_nyquist_elimination(self):
+        import io, micro_detail
+        from PIL import Image
+
+        # All 6 core periodic patterns produce valid tiles whose wrap seams match interior variance.
+        for pat in ("weave", "brushed", "noise", "woodGrain", "cells", "stripes"):
+            h = micro_detail.heightfield(pat, tile_px=128, cycles=8)
+            self.assertEqual(h.shape, (128, 128))
+            seam_x = float(np.abs(h[:, 0] - h[:, -1]).mean())
+            step_x = float(np.abs(np.diff(h, axis=1)).mean())
+            self.assertLess(seam_x, max(step_x * 2.5, 0.15), pat)
+            n_png, r_png = micro_detail.normal_and_roughness_pngs(pat, tile_px=128, cycles=8)
+            self.assertEqual(Image.open(io.BytesIO(n_png)).size, (128, 128))
+            self.assertEqual(Image.open(io.BytesIO(r_png)).size, (128, 128))
+
+        fin = {
+            "M_Canvas": {"class": "textile", "bump": {"pattern": "weave", "mm": 4.0, "amount": 0.4}},
+            "M_Steel": {"class": "nonferrous", "bump": {"pattern": "brushed", "mm": 12.0, "amount": 0.1}},
+        }
+        per_mm = {"M_Canvas": 0.2 / 2048.0, "M_Steel": 0.2 / 2048.0}
+        plan = micro_detail.plan_micro_detail(fin, per_mm, 2048)
+        self.assertIn("M_Canvas", plan)
+        diag_before = bake.feature_diagnostics(fin, per_mm, 2048)
+        self.assertIn("M_Canvas", diag_before["too_coarse"])
+        diag_after = bake.feature_diagnostics(fin, per_mm, 2048, micro_plan=plan)
+        self.assertEqual(diag_after["too_coarse"], {})
+        self.assertEqual(diag_after["unresolved_undersampling"], {})
+
+        # Inject into GLB and verify TEXCOORD_1 + KHR_texture_transform + extras.micro_detail.
+        d = Path(self.dir.name) / "md_test"
+        d.mkdir(parents=True, exist_ok=True)
+        gpath = multi_model(d / "canvas.glb", [({"name": "M_Canvas"}, [box((0, 0, 0), (1.0, 1.0, 0.2), n=1)])])
+        upgraded = micro_detail.inject_micro_detail(str(gpath), plan, glb)
+        self.assertEqual(upgraded, 1)
+        jm, _ = glb.read(gpath)
+        self.assertIn("TEXCOORD_1", jm["meshes"][0]["primitives"][0]["attributes"])
+        self.assertIn("KHR_texture_transform", jm["extensionsUsed"])
+        md = jm["materials"][0]["extras"]["micro_detail"]
+        self.assertEqual(md["texCoord"], 1)
+        self.assertEqual(md["pattern"], "weave")
+        self.assertIn("normalTexture", md)
+        self.assertIn("roughnessTexture", md)
 
 
 if __name__ == "__main__":

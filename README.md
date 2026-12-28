@@ -43,5 +43,5 @@ gen3d measure thing.glb [--against fine.glb] [--proof] [--strict] [--uv-packed] 
 | `crates/gen3d` | the program, scenes, slots and cuts |
 | `scripts/` | the generators in Rhai (and private `_*.rhai` construction kits) |
 | `crates/gen3d/tests/proto/` | stand-in machines and room topics that only the compose tests use (no briefs, not generators of the program) |
-| `review/` | bake a model and take its review pictures (`BAKED <size>` for realistic PBR, `ATLAS <size>` for palette-atlas styled/cartoony). `studio.sh --room dark` (or `auto`) lights bare metal and glass; `pale` is the default. `test_metal.py` checks that metal and glass come through the bake |
+| `review/` | bake a model and take its review pictures (`BAKED <size>` for realistic PBR, `ATLAS <size>` for palette-atlas styled/cartoony). Includes content-addressed stage cache (`--no-cache`), scoped hardware UV reuse (`uv_dedup.py`, `--no-hardware-uv-reuse`), and tiling `TEXCOORD_1` micro-detail PBR (`micro_detail.py`, `--no-micro-detail`). `studio.sh --room dark` (or `auto`) lights bare metal and glass; `pale` is the default. `test_metal.py` checks that metal and glass come through the bake |
 | `docs/slots.md` | design of slots, joins, runs and struts |

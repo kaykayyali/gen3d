@@ -1,31 +1,31 @@
 #!/bin/bash
-# studio.sh [--bake scene.json|-] [--size N] [--worn X] [--cpu-bake] [--exact-uv] [--full-check] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]
+# studio.sh [--bake scene.json|-] [--size N] [--worn X] [--cpu-bake] [--exact-uv] [--full-check] [--no-cache] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]
 # Review pictures (studio.py): six sides, close-ups, every join from two sides, big faces square-on
 # and on a UV grid; then sheet.png, sheet_close.png, sheet_joins.png, sheet_faces.png and sheet_uv.png. shots.json holds
 # points to see as joins and cameras of your own (studio.py says how). Every picture is stamped: BAKED and its map size, or PREVIEW. A picture more than 30% near-black
 # fails the run (HaBB's NAGER-RETRO-018/019: a dark render hides what it should show). A model is shown only once baked (bake.py marks it): --bake bakes it here first (scene for the
 # finishes, or - for the defaults); --preview renders an unbaked model.
 # --exact-uv bakes with the original, slower UV packing, for a picture-perfect model; without it the bake warns.
-# --size N passes map size (1024/2048/4096) to bake.py; --worn X overrides wear (0..1); --cpu-bake sets TC_CPU_BAKE=1.
+# --size N passes map size (1024/2048/4096) to bake.py; --worn X overrides wear (0..1); --cpu-bake sets TC_CPU_BAKE=1; --no-cache bypasses stage cache.
 # --full-check also proves the mesh before the bake, slowly: for a new or changed generator, not for every model it makes.
 # --room: the light of the soft pictures. pale (the default) is even, for shapes and paint; dark is a dark room with bright lamps, for
 # bare metal and glass; auto takes dark when over a tenth of the surface is one of these. The square-on faces are lit the same in every room.
 # blender.sh says where it renders: on a graphics card, of this machine unless LOOK_HOST names another.
 set -e
-HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; FULL=""; SIZE=""; WORN=""; CPU_BAKE=""; ROOM=pale; ARGS=()
-while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --size) SIZE="--size $2"; shift 2;; --worn) WORN="--worn $2"; shift 2;; --cpu-bake) CPU_BAKE=1; shift;; --exact-uv) EXACT=--exact-uv; shift;; --full-check) FULL=--full-check; shift;; --preview) PREVIEW=1; shift;; --room) ROOM="$2"; shift 2;; *) ARGS+=("$1"); shift;; esac; done
+HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; FULL=""; NOCACHE=""; SIZE=""; WORN=""; CPU_BAKE=""; ROOM=pale; ARGS=()
+while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --size) SIZE="--size $2"; shift 2;; --worn) WORN="--worn $2"; shift 2;; --cpu-bake) CPU_BAKE=1; shift;; --exact-uv) EXACT=--exact-uv; shift;; --full-check) FULL=--full-check; shift;; --no-cache) NOCACHE=--no-cache; shift;; --preview) PREVIEW=1; shift;; --room) ROOM="$2"; shift 2;; *) ARGS+=("$1"); shift;; esac; done
 set -- "${ARGS[@]}"
 case "$ROOM" in pale|dark|auto) ;; *) echo "--room is pale, dark or auto" >&2; exit 2;; esac
-[ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--size N] [--worn X] [--cpu-bake] [--exact-uv] [--full-check] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]" >&2; exit 2; }
+[ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--size N] [--worn X] [--cpu-bake] [--exact-uv] [--full-check] [--no-cache] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]" >&2; exit 2; }
 M="$1"; mkdir -p "$2"
 rm -f "$2"/{front,back,left,right,top,bottom}.png "$2"/{close,join,face,uv,sheet}*.png   # an older run's pictures are not this model's
 if [ -n "$BAKE" ]; then
   [ -f "$2/bake.json" ] && mv -f "$2/bake.json" "$2/bake.prev.json"
   rm -f "$2"/bake.json.tmp
   if [ -n "$CPU_BAKE" ]; then
-    TC_CPU_BAKE=1 python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" --report "$2/bake.json" $SIZE $WORN $EXACT $FULL > /dev/null || { [ -f "$2/bake.json" ] && cat "$2/bake.json" >&2; exit 1; }
+    TC_CPU_BAKE=1 python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" --report "$2/bake.json" $SIZE $WORN $EXACT $FULL $NOCACHE > /dev/null || { [ -f "$2/bake.json" ] && cat "$2/bake.json" >&2; exit 1; }
   else
-    python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" --report "$2/bake.json" $SIZE $WORN $EXACT $FULL > /dev/null || { [ -f "$2/bake.json" ] && cat "$2/bake.json" >&2; exit 1; }
+    python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" --report "$2/bake.json" $SIZE $WORN $EXACT $FULL $NOCACHE > /dev/null || { [ -f "$2/bake.json" ] && cat "$2/bake.json" >&2; exit 1; }
   fi
   M="$2/baked.glb"
 fi
