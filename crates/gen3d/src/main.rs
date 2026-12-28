@@ -207,9 +207,15 @@ fn main() {
     }
     let mut opt = |name: &str| a.iter().position(|x| x == name).map(|i| { if i + 1 >= a.len() { no(2, vec![format!("{name} needs a value")]) } let v = a.remove(i + 1); a.remove(i); v });
     let (out, qual, tris, soft, ref_, levels) = (opt("--out"), opt("--quality"), opt("--triangles"), opt("--soften"), opt("--against"), opt("--levels"));
-    let (state, art_arg, role_arg, kind_arg) = (opt("--condition"), opt("--art-style"), opt("--role"), opt("--kind"));
+    let (state, art_arg, role_arg, kind_arg, size_arg) = (opt("--condition"), opt("--art-style"), opt("--role"), opt("--kind"), opt("--size"));
+    let (png_out, env_arg, renderer_arg, res_arg) = (opt("--png"), opt("--env"), opt("--renderer"), opt("--res"));
+    let tex_size: u32 = size_arg.map(|x| x.parse::<u32>().unwrap_or_else(|_| no(2, vec!["--size takes a texture size in pixels".into()]))).unwrap_or(2048);
+    let tile_size: usize = res_arg.map(|x| x.parse::<usize>().unwrap_or_else(|_| no(2, vec!["--res takes a tile size in pixels".into()]))).unwrap_or(512).clamp(128, 1024);
+    let env_preset = env_arg.as_deref().map(|s| shape::render::LightingPreset::parse(s).unwrap_or_else(|e| no(2, vec![e]))).unwrap_or(shape::render::LightingPreset::Studio);
+    let renderer_mode = renderer_arg.as_deref().map(|s| shape::render::RendererMode::parse(s).unwrap_or_else(|e| no(2, vec![e]))).unwrap_or(shape::render::RendererMode::Auto);
+    let render_opts = shape::render::RenderOpts { preset: env_preset, tile_size, renderer: renderer_mode, tex_size };
     let mut flag = |name: &str| a.iter().position(|x| x == name).map(|i| { a.remove(i); true }).unwrap_or(false);
-    let (f_atlas, f_no_atlas, f_exact, f_godot, f_collision, f_quick) = (flag("--atlas"), flag("--no-atlas"), flag("--atlas-exact"), flag("--godot"), flag("--collision"), flag("--quick"));
+    let (f_atlas, f_no_atlas, f_exact, f_godot, f_collision, f_quick, f_proof, f_strict, f_uv_packed) = (flag("--atlas"), flag("--no-atlas"), flag("--atlas-exact"), flag("--godot"), flag("--collision"), flag("--quick"), flag("--proof"), flag("--strict"), flag("--uv-packed"));
     if (f_atlas || f_exact) && f_no_atlas { no(2, vec!["give --atlas (or --atlas-exact) or --no-atlas, not both".into()]) }
     let art_cli = art_arg.as_deref().map(|s| shape::style::ArtStyle::parse(s).unwrap_or_else(|e| no(2, vec![e])));
     let art_default = art_cli.unwrap_or(shape::style::ArtStyle::Realistic);
@@ -282,6 +288,27 @@ fn main() {
             let mut r = measure::report(&m.parts);
             r["quality"] = m.report["quality"].clone();
             r["art_style"] = json!(art_default.as_str());
+            let mut proof_val: Option<shape::verify::VerifyReport> = None;
+            let _ = proof_val.is_some();
+            if f_proof {
+                let seps = m.separables();
+                let sep_refs: Vec<&str> = seps.iter().map(String::as_str).collect();
+                let opts = shape::verify::VerifyOpts { tex_size, uv_packed: f_uv_packed, ..Default::default() };
+                let proof = shape::verify::verify_assembly(&m.parts, &sep_refs, &opts);
+                let ok_strict = proof.ok_strict;
+                r["proof"] = serde_json::to_value(&proof).unwrap();
+                proof_val = Some(proof);
+                if let Some(ref pout) = png_out {
+                    let rr = shape::render::render_outputs(&m.parts, &render_opts, pout, proof_val.as_ref()).unwrap_or_else(|e| no(1, vec![e]));
+                    r["render"] = serde_json::to_value(&rr).unwrap();
+                }
+                if f_strict && !ok_strict {
+                    stop(1, r);
+                }
+            } else if let Some(ref pout) = png_out {
+                let rr = shape::render::render_outputs(&m.parts, &render_opts, pout, None).unwrap_or_else(|e| no(1, vec![e]));
+                r["render"] = serde_json::to_value(&rr).unwrap();
+            }
             stop(0, r)
         }
         ["refine", file] | ["lod", file] if out.is_some() => {
@@ -312,10 +339,38 @@ fn main() {
             }
             stop(0, json!({"ok": true, "made": done}))
         }
+        ["render", file] if out.is_some() || png_out.is_some() => {
+            let a = glb(file);
+            let target = out.as_deref().or(png_out.as_deref()).unwrap();
+            let proof = if f_proof {
+                let opts = shape::verify::VerifyOpts { tex_size, uv_packed: f_uv_packed, ..Default::default() };
+                Some(shape::verify::verify_assembly(&a.parts, &[], &opts))
+            } else {
+                None
+            };
+            let rr = shape::render::render_outputs_with_extras(&a.parts, &a.extras, &render_opts, target, proof.as_ref()).unwrap_or_else(|e| no(1, vec![e]));
+            stop(0, json!({"ok": true, "triangles": a.parts.iter().map(|p| p.t.len()).sum::<usize>(), "parts": a.parts.len(), "render": rr}))
+        }
         ["measure", file] => {
             let a = glb(file);
             let mut r = measure::report(&a.parts);
             if let Some(f) = ref_ { r["against"] = measure::against(&a.parts, &glb(&f).parts); }
+            if f_proof {
+                let opts = shape::verify::VerifyOpts { tex_size, uv_packed: f_uv_packed, ..Default::default() };
+                let proof = shape::verify::verify_assembly(&a.parts, &[], &opts);
+                let ok_strict = proof.ok_strict;
+                r["proof"] = serde_json::to_value(&proof).unwrap();
+                if let Some(ref pout) = png_out {
+                    let rr = shape::render::render_outputs_with_extras(&a.parts, &a.extras, &render_opts, pout, Some(&proof)).unwrap_or_else(|e| no(1, vec![e]));
+                    r["render"] = serde_json::to_value(&rr).unwrap();
+                }
+                if f_strict && !ok_strict {
+                    stop(1, r);
+                }
+            } else if let Some(ref pout) = png_out {
+                let rr = shape::render::render_outputs_with_extras(&a.parts, &a.extras, &render_opts, pout, None).unwrap_or_else(|e| no(1, vec![e]));
+                r["render"] = serde_json::to_value(&rr).unwrap();
+            }
             stop(0, r)
         }
         // for the comparison only: the mesh decimated by the boolean kernel instead of made again
@@ -347,6 +402,6 @@ fn main() {
             if let Some(o) = m.report.as_object_mut() { o.remove("sites"); }
             stop(0, m.report)
         }
-        _ => no(2, vec!["use: gen3d list | catalog [--role r] [--kind k] | standards | audit [--quick] | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--atlas-exact|--no-atlas] [--godot] [--collision] | check <g> <spec> | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] | pack check|build <manifest.yaml> [--out dir] [--art-style s] [--quality q] [--godot] [--collision] [--lods] [--theme t] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
+        _ => no(2, vec!["use: gen3d list | catalog [--role r] [--kind k] | standards | audit [--quick] | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--atlas-exact|--no-atlas] [--godot] [--collision] | check <g> <spec> [--proof] [--strict] [--uv-packed] [--size N] [--png dir|file] [--env studio|night] [--renderer auto|cpu|gpu] [--res N] | render <x.glb> --out dir|file [--env studio|night] [--renderer auto|cpu|gpu] [--res N] [--proof] | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] [--proof] [--strict] [--uv-packed] [--size N] [--png dir|file] [--env studio|night] [--renderer auto|cpu|gpu] [--res N] | pack check|build <manifest.yaml> [--out dir] [--art-style s] [--quality q] [--godot] [--collision] [--lods] [--theme t] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
     }
 }

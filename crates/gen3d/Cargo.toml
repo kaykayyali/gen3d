@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 description = "Command line over the generators: list, params, make"
 
+[features]
+default = []
+gpu = ["shape/gpu"]
+
 [dependencies]
 shape = { path = "../shape" }
 gen-run = { path = "../gen-run" }
