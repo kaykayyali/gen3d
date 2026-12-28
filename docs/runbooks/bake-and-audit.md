@@ -17,14 +17,14 @@ Run multi-generator batches on WhiteBoi without Cargo `.pdb` locks, TextureCraft
 
 | Stage | Concurrency | Action |
 |---|---|---|
-| 1. CPU proof | `1` Cargo writer | Run targeted `cargo test --test composition` + `cargo test --test sweep -- <gen>` and confirm `shape::touch` connectivity (`assembly_connected`) and `make.json` parity. Fix gaps or intersections before touching Blender. |
+| 1. CPU proof | `1` Cargo writer | Run `gen3d check <gen> <spec> --proof --strict`, targeted `cargo test --test composition` + `cargo test --test sweep -- <gen>`, and confirm `shape::touch` connectivity (`assembly_connected`) and `make.json` parity. Fix gaps or intersections before touching Blender. |
 | 2. Fast preview | up to `3` concurrent | Run `review/studio.sh --preview <model.glb> <out_dir>` with fast UV packing; inspect `sheet.png`, `sheet_joins.png`, and `sheet_close.png`. |
-| 3. Hero bake | `1` GPU bake (`gen3d_tc_gpu.lock`) | Run parallel CPU `mesh_check.py --self-intersections --strict --coplanar-budget 10000000` pre-flight on >40k-tri meshes, then `review/studio.sh --bake <scene> --size 2048 [--worn X] [--cpu-bake] [--exact-uv] <model.glb> <out_dir>`. |
+| 3. Hero bake | `1` GPU bake (`gen3d_tc_gpu.lock`) | Run `review/bake.py --full-check` (pure-Rust `gen3d measure --proof --uv-packed --strict` verified 16/16 against Blender `mesh_check.py`, plus 2D UV occupancy and mip-1 bleed reporting; `--blender-check` forces legacy Blender). Stages (`uv`, `proof`, `bake`) are content-addressed cached under `GEN3D_BAKE_CACHE` (`~/.cache/gen3d/bake`, `--no-cache` to bypass). Repeated small hardware (`<= 250 mm`) reuses prototype UVs (`--no-hardware-uv-reuse` to disable), and undersampled materials receive tiling `TEXCOORD_1` micro-detail normal/roughness maps (`#20`, `--no-micro-detail` to disable) via `review/studio.sh --bake <scene> --size 2048 [--worn X] [--cpu-bake] [--exact-uv] [--no-cache] <model.glb> <out_dir>`. |
 | 4. Streaming audit | overlaps stage 3 | Hand each finished `baked.glb` and contact sheets to an independent reviewer immediately while the next asset bakes. |
 
 Set `TC_CPU_BAKE=1` (or pass `--cpu-bake`) when TextureCraft GPU bakes stall repeatedly (`agent-base#241` cuts GPU stall timeout `90 s -> 35 s`). Keep `GEN3D_WEAR_WORKERS=1` on Windows to avoid scipy thread-safety crashes.
 
 ## Verify
 
-- `bake.json` parses as valid JSON with `ok: true`, `triangles_without_uv: 0`, and `mesh_gate == "pass"` (from pre-flight or `--full-check`).
-- Review `too_coarse` / `unresolved_undersampling` and open `sheet.png`, `sheet_close.png`, `sheet_joins.png`, `sheet_faces.png`, and `sheet_uv.png` before marking a generator done.
+- `bake.json` parses as valid JSON with `ok: true`, `triangles_without_uv: 0`, `too_coarse: {}` (with tiling micro-detail enabled), and `mesh_gate` starting with `"pass"` (`"pass (rust-bvh)"` or `"pass (blender)"` from `--full-check`).
+- Check `cache` (`uv`/`proof`/`bake`), `hardware_uv_reuse`, `micro_detail`, and `unresolved_undersampling`, and open `sheet.png`, `sheet_close.png`, `sheet_joins.png`, `sheet_faces.png`, and `sheet_uv.png` before marking a generator done.

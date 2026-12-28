@@ -20,12 +20,91 @@ pub fn read(path: &str) -> Result<Glb, String> {
     let jl = word(12);
     let j: Value = serde_json::from_slice(&d[20..20 + jl]).map_err(|e| e.to_string())?;
     let bin = &d[28 + jl..];
-    let data = |a: &Value| -> Vec<u32> {
+    let read_u32 = |a: &Value| -> Vec<u32> {
         let a = &j["accessors"][a.as_u64().unwrap() as usize];
         let v = &j["bufferViews"][a["bufferView"].as_u64().unwrap() as usize];
-        let n = a["count"].as_u64().unwrap() as usize * match a["type"].as_str().unwrap() { "VEC3" => 3, "VEC2" => 2, _ => 1 };
-        let o = v["byteOffset"].as_u64().unwrap_or(0) as usize;
-        (0..n).map(|i| u32::from_le_bytes(bin[o + 4 * i..o + 4 * i + 4].try_into().unwrap())).collect()
+        let comp = a["componentType"].as_u64().unwrap_or(5125);
+        let elem = match a["type"].as_str().unwrap_or("SCALAR") { "VEC3" => 3, "VEC2" => 2, "VEC4" => 4, _ => 1 };
+        let count = a["count"].as_u64().unwrap() as usize;
+        let base = v["byteOffset"].as_u64().unwrap_or(0) as usize + a["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let csize = match comp { 5121 => 1usize, 5123 => 2usize, _ => 4usize };
+        let stride = v["byteStride"].as_u64().map(|s| s as usize).filter(|&s| s > 0).unwrap_or(elem * csize);
+        let mut out = Vec::with_capacity(count * elem);
+        for i in 0..count {
+            let row = base + i * stride;
+            for k in 0..elem {
+                let p = row + k * csize;
+                out.push(match comp {
+                    5121 => bin[p] as u32,
+                    5123 => u16::from_le_bytes(bin[p..p + 2].try_into().unwrap()) as u32,
+                    _ => u32::from_le_bytes(bin[p..p + 4].try_into().unwrap()),
+                });
+            }
+        }
+        out
+    };
+    let read_f64 = |a: &Value| -> Vec<f64> {
+        let a = &j["accessors"][a.as_u64().unwrap() as usize];
+        let v = &j["bufferViews"][a["bufferView"].as_u64().unwrap() as usize];
+        let elem = match a["type"].as_str().unwrap_or("SCALAR") { "VEC3" => 3, "VEC2" => 2, "VEC4" => 4, _ => 1 };
+        let count = a["count"].as_u64().unwrap() as usize;
+        let base = v["byteOffset"].as_u64().unwrap_or(0) as usize + a["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let stride = v["byteStride"].as_u64().map(|s| s as usize).filter(|&s| s > 0).unwrap_or(elem * 4);
+        let mut out = Vec::with_capacity(count * elem);
+        for i in 0..count {
+            let row = base + i * stride;
+            for k in 0..elem {
+                let p = row + k * 4;
+                out.push(f32::from_le_bytes(bin[p..p + 4].try_into().unwrap()) as f64);
+            }
+        }
+        out
+    };
+    type Mat4 = [[f64; 4]; 4];
+    let ident: Mat4 = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mul_m4 = |a: Mat4, b: Mat4| -> Mat4 {
+        let mut c = [[0.0; 4]; 4];
+        for r in 0..4 {
+            for col in 0..4 {
+                c[r][col] = (0..4).map(|k| a[r][k] * b[k][col]).sum();
+            }
+        }
+        c
+    };
+    let node_mat = |n: &Value| -> Mat4 {
+        if let Some(m) = n["matrix"].as_array().filter(|a| a.len() == 16) {
+            // glTF matrices are column-major.
+            let mut out = [[0.0; 4]; 4];
+            for col in 0..4 {
+                for r in 0..4 {
+                    out[r][col] = m[col * 4 + r].as_f64().unwrap_or(0.0);
+                }
+            }
+            return out;
+        }
+        let t = n["translation"].as_array()
+            .map(|a| [0, 1, 2].map(|k| a.get(k).and_then(Value::as_f64).unwrap_or(0.0)))
+            .unwrap_or([0.0, 0.0, 0.0]);
+        let s = n["scale"].as_array()
+            .map(|a| [0, 1, 2].map(|k| a.get(k).and_then(Value::as_f64).unwrap_or(1.0)))
+            .unwrap_or([1.0, 1.0, 1.0]);
+        let [qx, qy, qz, qw] = n["rotation"].as_array()
+            .map(|a| [0, 1, 2, 3].map(|k| a.get(k).and_then(Value::as_f64).unwrap_or(if k == 3 { 1.0 } else { 0.0 })))
+            .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        let (xx, yy, zz) = (qx * qx, qy * qy, qz * qz);
+        let (xy, xz, yz) = (qx * qy, qx * qz, qy * qz);
+        let (wx, wy, wz) = (qw * qx, qw * qy, qw * qz);
+        [
+            [(1.0 - 2.0 * (yy + zz)) * s[0], 2.0 * (xy - wz) * s[1], 2.0 * (xz + wy) * s[2], t[0]],
+            [2.0 * (xy + wz) * s[0], (1.0 - 2.0 * (xx + zz)) * s[1], 2.0 * (yz - wx) * s[2], t[1]],
+            [2.0 * (xz - wy) * s[0], 2.0 * (yz + wx) * s[1], (1.0 - 2.0 * (xx + yy)) * s[2], t[2]],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
     };
     let nodes = j["nodes"].as_array().cloned().unwrap_or_default();
     let mut parent: Vec<Option<usize>> = vec![None; nodes.len()];
@@ -34,15 +113,24 @@ pub fn read(path: &str) -> Result<Glb, String> {
             if let Some(ci) = c.as_u64() { parent[ci as usize] = Some(ni); }
         }
     }
-    let world_shift = |mut ni: usize| -> [f64; 3] {
-        let mut s = [0.0; 3];
+    let world_mat = |mut ni: usize| -> Mat4 {
+        let mut chain = vec![];
         loop {
-            if let Some(tr) = nodes[ni]["translation"].as_array() {
-                for k in 0..3 { s[k] += tr[k].as_f64().unwrap_or(0.0); }
-            }
+            chain.push(node_mat(&nodes[ni]));
             match parent[ni] { Some(p) => ni = p, None => break }
         }
-        s
+        let mut m = ident;
+        for local in chain.into_iter().rev() {
+            m = mul_m4(m, local);
+        }
+        m
+    };
+    let apply_m4 = |m: Mat4, p: [f64; 3]| -> [f64; 3] {
+        [
+            m[0][0] * p[0] + m[0][1] * p[1] + m[0][2] * p[2] + m[0][3],
+            m[1][0] * p[0] + m[1][1] * p[1] + m[1][2] * p[2] + m[1][3],
+            m[2][0] * p[0] + m[2][1] * p[1] + m[2][2] * p[2] + m[2][3],
+        ]
     };
     let read_mat = |mi: Option<u64>| -> Material {
         let Some(m) = mi.and_then(|i| j["materials"].get(i as usize)) else { return FITTING };
@@ -55,21 +143,20 @@ pub fn read(path: &str) -> Result<Glb, String> {
         Material::new(name, c, metal, rough).of(of)
     };
     let meshes = j["meshes"].as_array().ok_or("no meshes")?;
-    let mut mesh_shift: HashMap<usize, [f64; 3]> = HashMap::new();
+    let mut mesh_xf: HashMap<usize, Mat4> = HashMap::new();
     for (ni, n) in nodes.iter().enumerate() {
-        if let Some(mi) = n["mesh"].as_u64() { mesh_shift.entry(mi as usize).or_insert_with(|| world_shift(ni)); }
+        if let Some(mi) = n["mesh"].as_u64() { mesh_xf.entry(mi as usize).or_insert_with(|| world_mat(ni)); }
     }
     let mut parts = vec![];
     for (mi, m) in meshes.iter().enumerate() {
         let mname = m["name"].as_str().unwrap_or("");
         if mname.ends_with("-colonly") { continue; }
-        let sh = mesh_shift.get(&mi).copied().unwrap_or([0.0; 3]);
+        let xf = mesh_xf.get(&mi).copied().unwrap_or(ident);
         let prims = m["primitives"].as_array().cloned().unwrap_or_default();
         for (pi, p) in prims.iter().enumerate() {
             let (Some(ap), Some(ai)) = (p["attributes"].get("POSITION"), p.get("indices")) else { continue };
-            let (pos, ix) = (data(ap), data(ai));
-            let uv = p["attributes"].get("TEXCOORD_0").map(&data);
-            let f = |x: u32| f32::from_bits(x) as f64;
+            let (pos, ix) = (read_f64(ap), read_u32(ai));
+            let uv = p["attributes"].get("TEXCOORD_0").map(&read_f64);
             let mat = read_mat(p["material"].as_u64());
             let total_tris = ix.len() / 3;
             let slices: Vec<usize> = p["extras"]["part_tris"].as_array()
@@ -89,10 +176,11 @@ pub fn read(path: &str) -> Result<Glb, String> {
                     for k in 0..3 {
                         let vi = c[k] as usize;
                         let po = vi * 3;
-                        let pt = [(f(pos[po]) + sh[0]) * 1000.0, -(f(pos[po + 2]) + sh[2]) * 1000.0, (f(pos[po + 1]) + sh[1]) * 1000.0];
+                        let wp = apply_m4(xf, [pos[po], pos[po + 1], pos[po + 2]]);
+                        let pt = [wp[0] * 1000.0, -wp[2] * 1000.0, wp[1] * 1000.0];
                         let key = pt.map(|x| (x * 1e4).round() as i64 as u64);
                         tri[k] = *at.entry(key).or_insert_with(|| { v.push(pt); v.len() as u32 - 1 });
-                        tuv[k] = match &uv { Some(u) => [f(u[vi * 2]), f(u[vi * 2 + 1])], None => [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]][k] };
+                        tuv[k] = match &uv { Some(u) => [u[vi * 2], u[vi * 2 + 1]], None => [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]][k] };
                     }
                     t.push(tri);
                     uvs.push(tuv);
@@ -123,16 +211,19 @@ pub fn report(parts: &[Part]) -> Value {
             // only edges that stick out catch the light or a hand
             if deg >= 60.0 && dot(cross(n, m), sub(p.v[b as usize], p.v[a as usize])) > 0.0 { sharp += 1; sharp_mm += len(sub(p.v[b as usize], p.v[a as usize])); sharpest = sharpest.max(deg); }
         }
-        // thinnest wall: from the middle of a sample of triangles straight inwards to the far side
+        // thinnest wall: from the middle of a sample of triangles straight inwards to the far side (BVH accelerated)
+        let bvh = shape::bvh::MeshBvh::from_part(p);
         let step = (p.t.len() / 1500).max(1);
-        let tris: Vec<[V3; 3]> = p.t.iter().map(|t| t.map(|i| p.v[i as usize])).collect();
-        for i in (0..tris.len()).step_by(step) {
-            let [a, b, c] = tris[i];
+        for i in (0..p.t.len()).step_by(step) {
+            let [a, b, c] = p.t[i].map(|k| p.v[k as usize]);
             if len(cross(sub(b, a), sub(c, a))) < 2.0 { continue; }
             let d = mul(normal[i], -1.0);
             let o = add(mul(add(a, add(b, c)), 1.0 / 3.0), mul(d, 0.01));
-            let near = tris.iter().enumerate().filter(|(j, _)| dot(normal[*j], d) > 0.7).filter_map(|(_, t)| shape::touch::hit(o, d, *t)).filter(|&h| h > 0.0).fold(f64::MAX, f64::min);
-            if near < f64::MAX { walls.push(near + 0.01); }
+            if let Some(rh) = bvh.raycast_first(o, d, 0.0, f64::MAX) {
+                if dot(rh.normal, d) > 0.7 {
+                    walls.push(rh.t + 0.01);
+                }
+            }
         }
     }
     walls.sort_by(f64::total_cmp);
@@ -166,25 +257,17 @@ fn samples(parts: &[Part], n: usize) -> Vec<(V3, [f64; 2])> {
 /// Both ways between two surfaces: the worst and the 99th percentile distance, and how far the texture has slid.
 pub fn against(a: &[Part], b: &[Part]) -> Value {
     let one = |from: &[Part], to: &[Part]| -> (Vec<f64>, Vec<f64>, (f64, V3)) {
-        let tris: Vec<([V3; 3], [[f64; 2]; 3], V3, V3)> = to.iter().flat_map(|p| p.t.iter().zip(&p.uv).map(move |(t, u)| {
-            let q = t.map(|i| p.v[i as usize]);
-            (q, *u, [0, 1, 2].map(|k| q[0][k].min(q[1][k]).min(q[2][k])), [0, 1, 2].map(|k| q[0][k].max(q[1][k]).max(q[2][k])))
-        })).collect();
+        let bvh = shape::bvh::MeshBvh::from_parts(to);
         let (mut d, mut slide) = (vec![], vec![]);
         let mut worst = (0.0, [0.0; 3]);
         for (q, uv) in samples(from, 3000) {
-            let (mut best, mut at, mut tri) = (f64::MAX, q, 0);
-            for (i, (t, _, lo, hi)) in tris.iter().enumerate() {
-                let gap: f64 = (0..3).map(|k| (lo[k] - q[k]).max(q[k] - hi[k]).max(0.0).powi(2)).sum();
-                if gap >= best * best { continue; }
-                let c = shape::touch::on_tri(q, *t);
-                let x = len(sub(c, q));
-                if x < best { best = x; at = c; tri = i; }
-            }
-            d.push(best);
-            if best > worst.0 { worst = (best, q); }
-            let (t, u, ..) = &tris[tri];
-            let (e, f, w) = (sub(t[1], t[0]), sub(t[2], t[0]), sub(at, t[0]));
+            let Some(ch) = bvh.closest_point(q, f64::MAX) else { continue };
+            d.push(ch.dist);
+            if ch.dist > worst.0 { worst = (ch.dist, q); }
+            let p_hit = &to[ch.part_idx];
+            let t = p_hit.t[ch.tri_idx].map(|i| p_hit.v[i as usize]);
+            let u = &p_hit.uv[ch.tri_idx];
+            let (e, f, w) = (sub(t[1], t[0]), sub(t[2], t[0]), sub(ch.point, t[0]));
             let z = cross(e, f); let zz = dot(z, z);
             if zz < 1e-12 { continue; }
             let (s, r) = (dot(cross(w, f), z) / zz, dot(cross(e, w), z) / zz);

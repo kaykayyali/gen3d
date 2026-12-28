@@ -56,6 +56,105 @@ for m in {s.material for o in obs for s in o.material_slots if s.material}:
         t = m.node_tree; o = node(t, "OUTPUT_MATERIAL"); ray, clear, mix = (t.nodes.new("ShaderNode" + k) for k in ("LightPath", "BsdfTransparent", "MixShader"))
         t.links.new(ray.outputs["Is Shadow Ray"], mix.inputs[0]); t.links.new(b.outputs[0], mix.inputs[1]); t.links.new(clear.outputs[0], mix.inputs[2]); t.links.new(mix.outputs[0], o.inputs["Surface"])
 
+# Wire tiling micro-detail normal + roughness maps (kaykayyali/gen3d#20) stored in glTF `extras.micro_detail`.
+_doc_mats = {mt.get("name"): mt for mt in doc.get("materials", [])}
+_md_mats = {n: mt["extras"]["micro_detail"] for n, mt in _doc_mats.items() if (mt.get("extras") or {}).get("micro_detail")}
+if _md_mats:
+    import atexit, shutil, tempfile
+    _md_dir = tempfile.mkdtemp(prefix="gen3d-md-")
+    atexit.register(lambda: shutil.rmtree(_md_dir, ignore_errors=True))
+    _bin_off = 20 + struct.unpack("<I", raw[12:16])[0] + 8
+    _img_cache = {}
+    def _load_glb_tex(tex_idx):
+        if tex_idx in _img_cache:
+            return _img_cache[tex_idx]
+        img_idx = doc["textures"][tex_idx]["source"]
+        im_meta = doc["images"][img_idx]
+        bv = doc["bufferViews"][im_meta["bufferView"]]
+        start = _bin_off + bv.get("byteOffset", 0)
+        p = os.path.join(_md_dir, f"tex_{tex_idx}.png")
+        with open(p, "wb") as fh:
+            fh.write(raw[start:start + bv["byteLength"]])
+        bim = bpy.data.images.load(p, check_existing=True)
+        bim.colorspace_settings.name = "Non-Color"
+        bim.pack()
+        _img_cache[tex_idx] = bim
+        return bim
+    for o in obs:
+        uv_layers = list(o.data.uv_layers)
+        if len(uv_layers) < 2:
+            continue
+        uv1_name = uv_layers[1].name
+        for slot in o.material_slots:
+            mat = slot.material
+            if not mat or mat.get("_gen3d_md_wired"):
+                continue
+            spec = _md_mats.get(mat.name) or _md_mats.get(mat.name.split(".")[0])
+            if not spec:
+                continue
+            t = mat.node_tree
+            b = node(t, "BSDF_PRINCIPLED")
+            rep = float(spec.get("repeat", 1.0))
+            uvm = t.nodes.new("ShaderNodeUVMap"); uvm.uv_map = uv1_name
+            mapping = t.nodes.new("ShaderNodeMapping")
+            mapping.inputs["Scale"].default_value = (rep, rep, 1.0)
+            t.links.new(uvm.outputs["UV"], mapping.inputs["Vector"])
+            # Micro normal map (blended with existing macro normal when linked).
+            ntex_info = spec.get("normalTexture")
+            if ntex_info and "index" in ntex_info:
+                nim = t.nodes.new("ShaderNodeTexImage")
+                nim.image = _load_glb_tex(int(ntex_info["index"]))
+                nim.extension = "REPEAT"
+                t.links.new(mapping.outputs["Vector"], nim.inputs["Vector"])
+                nmap = t.nodes.new("ShaderNodeNormalMap")
+                nmap.uv_map = uv1_name
+                nmap.inputs["Strength"].default_value = float(spec.get("strength", 0.5))
+                t.links.new(nim.outputs["Color"], nmap.inputs["Color"])
+                n_in = b.inputs["Normal"]
+                if n_in.is_linked:
+                    prev_sock = n_in.links[0].from_socket
+                    for ln in list(n_in.links):
+                        t.links.remove(ln)
+                    vadd = t.nodes.new("ShaderNodeVectorMath"); vadd.operation = "ADD"
+                    vnorm = t.nodes.new("ShaderNodeVectorMath"); vnorm.operation = "NORMALIZE"
+                    t.links.new(prev_sock, vadd.inputs[0])
+                    t.links.new(nmap.outputs["Normal"], vadd.inputs[1])
+                    t.links.new(vadd.outputs["Vector"], vnorm.inputs[0])
+                    t.links.new(vnorm.outputs["Vector"], n_in)
+                else:
+                    t.links.new(nmap.outputs["Normal"], n_in)
+            # Micro roughness delta centered at 0.5 (= 0.0).
+            rtex_info = spec.get("roughnessTexture")
+            if rtex_info and "index" in rtex_info:
+                rim = t.nodes.new("ShaderNodeTexImage")
+                rim.image = _load_glb_tex(int(rtex_info["index"]))
+                rim.extension = "REPEAT"
+                t.links.new(mapping.outputs["Vector"], rim.inputs["Vector"])
+                sub_n = t.nodes.new("ShaderNodeMath"); sub_n.operation = "SUBTRACT"
+                sub_n.inputs[1].default_value = 0.5
+                t.links.new(rim.outputs["Color"], sub_n.inputs[0])
+                mul_n = t.nodes.new("ShaderNodeMath"); mul_n.operation = "MULTIPLY"
+                mul_n.inputs[1].default_value = 2.0 * float(spec.get("rough_delta", 0.08))
+                t.links.new(sub_n.outputs["Value"], mul_n.inputs[0])
+                r_in = b.inputs["Roughness"]
+                add_n = t.nodes.new("ShaderNodeMath"); add_n.operation = "ADD"
+                if r_in.is_linked:
+                    prev_r = r_in.links[0].from_socket
+                    for ln in list(r_in.links):
+                        t.links.remove(ln)
+                    t.links.new(prev_r, add_n.inputs[0])
+                else:
+                    add_n.inputs[0].default_value = r_in.default_value
+                t.links.new(mul_n.outputs["Value"], add_n.inputs[1])
+                clamp_n = t.nodes.new("ShaderNodeClamp")
+                fin_cls = ((_doc_mats.get(mat.name) or _doc_mats.get(mat.name.split(".")[0]) or {}).get("extras", {}).get("finish", {}).get("class") or "").lower()
+                clamp_n.inputs["Min"].default_value = 0.88 if fin_cls == "textile" else 0.04
+                clamp_n.inputs["Max"].default_value = 1.0
+                t.links.new(add_n.outputs["Value"], clamp_n.inputs["Value"])
+                t.links.new(clamp_n.outputs["Result"], r_in)
+            mat["_gen3d_md_wired"] = True
+    print("RENDER micro_detail mats:", sorted(_md_mats.keys()))
+
 
 def hull(os):
     p = [o.matrix_world @ Vector(c) for o in os for c in o.bound_box]
