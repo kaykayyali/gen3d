@@ -157,6 +157,10 @@ pub fn assembly_connected(parts: &[Part], separable: &[&str], max_gap_mm: f64) -
     if active.len() <= 1 {
         return Ok(());
     }
+    let bvhs: Vec<crate::bvh::MeshBvh> = active.iter().map(|p| crate::bvh::MeshBvh::from_part(p)).collect();
+    let bounds: Vec<(V3, V3)> = active.iter().map(|p| p.bounds()).collect();
+    let reach = max_gap_mm.max(TOUCH_MM);
+    let reach_sq = reach * reach;
     let mut visited = vec![false; active.len()];
     let mut q = std::collections::VecDeque::from([0usize]);
     visited[0] = true;
@@ -165,7 +169,11 @@ pub fn assembly_connected(parts: &[Part], separable: &[&str], max_gap_mm: f64) -
             if visited[j] {
                 continue;
             }
-            if touch(active[i], active[j]) || min_distance(active[i], active[j]) <= max_gap_mm {
+            if crate::bvh::aabb_aabb_dist_sq(bounds[i].0, bounds[i].1, bounds[j].0, bounds[j].1) > reach_sq {
+                continue;
+            }
+            let d = min_distance_bvh(active[i], &bvhs[i], active[j], &bvhs[j]);
+            if d <= reach {
                 visited[j] = true;
                 q.push_back(j);
             }
@@ -183,30 +191,47 @@ pub fn assembly_connected(parts: &[Part], separable: &[&str], max_gap_mm: f64) -
     Ok(())
 }
 
+fn min_distance_bvh(a: &Part, ba: &crate::bvh::MeshBvh, b: &Part, bb: &crate::bvh::MeshBvh) -> f64 {
+    if a.v.is_empty() || b.v.is_empty() {
+        return f64::MAX;
+    }
+    let (a_b, b_b) = (a.bounds(), b.bounds());
+    let inside = |p: &Part, q_bvh: &crate::bvh::MeshBvh, (p0, p1): (V3, V3), (q0, q1): (V3, V3)| {
+        (0..3).all(|k| p0[k] >= q0[k] && p1[k] <= q1[k]) && q_bvh.holds(p.v[0])
+    };
+    if inside(a, bb, a_b, b_b) || inside(b, ba, b_b, a_b) {
+        return 0.0;
+    }
+    ba.min_distance_to(bb)
+}
+
 /// True when two solids touch, cross, or one lies inside the other.
 pub fn touch(a: &Part, b: &Part) -> bool {
     let ((a0, a1), (b0, b1)) = (a.bounds(), b.bounds());
-    let (lo, hi): (Vec<f64>, Vec<f64>) = (0..3).map(|i| (a0[i].max(b0[i]) - TOUCH_MM, a1[i].min(b1[i]) + TOUCH_MM)).unzip();
-    if (0..3).any(|i| lo[i] > hi[i]) { return false; }
-    let pick = |p: &Part| (0..p.t.len()).map(|i| p.tri_at(i)).filter(|t| (0..3).all(|k| t.iter().any(|v| v[k] >= lo[k]) && t.iter().any(|v| v[k] <= hi[k]))).collect::<Vec<_>>();
-    let (ta, tb) = (pick(a), pick(b));
-    let bx = |t: &[V3; 3]| { let mut o = ([f64::MAX; 3], [f64::MIN; 3]); for v in t { for k in 0..3 { o.0[k] = o.0[k].min(v[k]); o.1[k] = o.1[k].max(v[k]); } } o };
-    let bb: Vec<_> = tb.iter().map(bx).collect();
-    for s in &ta {
-        let (s0, s1) = bx(s);
-        for (t, (t0, t1)) in tb.iter().zip(&bb) {
-            if (0..3).any(|k| s0[k] > t1[k] + TOUCH_MM || t0[k] > s1[k] + TOUCH_MM) { continue; }
-            for (p, q) in [(s, t), (t, s)] {
-                for k in 0..3 {
-                    if len(sub(p[k], on_tri(p[k], *q))) <= TOUCH_MM { return true; }
-                    let d = sub(p[(k + 1) % 3], p[k]);
-                    if hit(p[k], d, *q).is_some_and(|x| (0.0..=1.0).contains(&x)) { return true; }
+    if (0..3).any(|i| a0[i].max(b0[i]) - TOUCH_MM > a1[i].min(b1[i]) + TOUCH_MM) {
+        return false;
+    }
+    let ba = crate::bvh::MeshBvh::from_part(a);
+    let bb = crate::bvh::MeshBvh::from_part(b);
+    for (ia, ib) in ba.overlap_pairs(&bb, TOUCH_MM) {
+        let s = ba.tris[ia].pts;
+        let t = bb.tris[ib].pts;
+        for (p, q) in [(s, t), (t, s)] {
+            for k in 0..3 {
+                if len(sub(p[k], on_tri(p[k], q))) <= TOUCH_MM {
+                    return true;
+                }
+                let d = sub(p[(k + 1) % 3], p[k]);
+                if hit(p[k], d, q).is_some_and(|x| (0.0..=1.0).contains(&x)) {
+                    return true;
                 }
             }
         }
     }
-    let inside = |p: &Part, q: &Part, (p0, p1): (V3, V3), (q0, q1): (V3, V3)| (0..3).all(|k| p0[k] >= q0[k] && p1[k] <= q1[k]) && q.holds(p.v[0]);
-    inside(a, b, (a0, a1), (b0, b1)) || inside(b, a, (b0, b1), (a0, a1))
+    let inside = |p: &Part, q_bvh: &crate::bvh::MeshBvh, (p0, p1): (V3, V3), (q0, q1): (V3, V3)| {
+        (0..3).all(|k| p0[k] >= q0[k] && p1[k] <= q1[k]) && q_bvh.holds(p.v[0])
+    };
+    inside(a, &bb, (a0, a1), (b0, b1)) || inside(b, &ba, (b0, b1), (a0, a1))
 }
 
 /// Nearest distance between two solids' surfaces, roughly (from corners), and where.
@@ -215,38 +240,14 @@ pub fn apart(a: &Part, b: &Part) -> f64 {
     a.v.iter().step_by(step).map(|&p| len(sub(p, b.nearest(p).0))).fold(f64::MAX, f64::min)
 }
 
-fn aabb_dist_sq(a: &(V3, V3), b: &(V3, V3)) -> f64 {
-    (0..3).map(|k| (a.0[k] - b.1[k]).max(b.0[k] - a.1[k]).max(0.0).powi(2)).sum()
-}
-
 /// Exact surface-to-surface minimum distance between two solids (0.0 if intersecting/contained).
 pub fn min_distance(a: &Part, b: &Part) -> f64 {
-    if a.v.is_empty() || b.v.is_empty() { return f64::MAX; }
-    if touch(a, b) {
-        // Check if strictly penetrating or within TOUCH_MM; compute exact point-triangle minimum too
-        if a.holds(b.v[0]) || b.holds(a.v[0]) { return 0.0; }
+    if a.v.is_empty() || b.v.is_empty() {
+        return f64::MAX;
     }
-    let (ba, bb) = (a.bounds(), b.bounds());
-    let mut best = f64::MAX;
-    if aabb_dist_sq(&ba, &bb) > 0.0 {
-        // Lower bound still useful, proceed to exact vertex/centroid/midpoint queries
-    }
-    let check_pts = |src: &Part, dst: &Part, dst_b: &(V3, V3), best: &mut f64| {
-        for &p in &src.v {
-            let lb = (0..3).map(|k| (p[k] - dst_b.1[k]).max(dst_b.0[k] - p[k]).max(0.0).powi(2)).sum::<f64>().sqrt();
-            if lb >= *best { continue; }
-            *best = best.min(len(sub(p, dst.nearest(p).0)));
-        }
-        for i in 0..src.t.len() {
-            let tri = src.tri_at(i);
-            let c = mul(add(tri[0], add(tri[1], tri[2])), 1.0 / 3.0);
-            let lb = (0..3).map(|k| (c[k] - dst_b.1[k]).max(dst_b.0[k] - c[k]).max(0.0).powi(2)).sum::<f64>().sqrt();
-            if lb < *best { *best = best.min(len(sub(c, dst.nearest(c).0))); }
-        }
-    };
-    check_pts(a, b, &bb, &mut best);
-    check_pts(b, a, &ba, &mut best);
-    best
+    let ba = crate::bvh::MeshBvh::from_part(a);
+    let bb = crate::bvh::MeshBvh::from_part(b);
+    min_distance_bvh(a, &ba, b, &bb)
 }
 
 #[derive(Clone, Debug)]

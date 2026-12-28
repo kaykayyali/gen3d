@@ -2,7 +2,7 @@
 purpose: What gen3d is and how to run it
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-28
 ---
 
 # gen3d
@@ -30,10 +30,10 @@ gen3d make scene scene.json --out thing.glb  # many generators put together so t
 gen3d make run s.json --out p.glb --quality draft|game|hero|<mm>   # or --triangles 8000; --soften 2
 gen3d make gate_valve s.json --out v.glb --art-style realistic|styled|cartoony [--atlas|--atlas-exact|--no-atlas] [--godot] [--collision]
 gen3d pack check|build packs/workshop.yaml --out dist/workshop --art-style styled --godot [--collision] [--lods] [--theme industrial]
-gen3d check run s.json                        # make and measure, write nothing
+gen3d check run s.json [--proof] [--strict] [--size 2048]  # make and measure (+ pure-Rust BVH UV/crossing/leak/CoM proof)
 gen3d refine thing.glb --out fine.glb --quality hero   # run the recipe stored in the file again (keeps condition & art-style)
 gen3d lod thing.glb --out thing               # thing_hero.glb, thing_game.glb, thing_draft.glb
-gen3d measure thing.glb --against fine.glb    # triangles, size, walls, sharp edges, error in mm
+gen3d measure thing.glb [--against fine.glb] [--proof] [--strict] [--size 2048]  # triangles, size, walls, sharp edges, error in mm
 ```
 
 | Path | What |

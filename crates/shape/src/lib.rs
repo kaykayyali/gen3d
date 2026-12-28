@@ -4,7 +4,9 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
+pub mod bvh;
 pub mod touch;
+pub mod verify;
 pub mod csg;
 pub mod materials;
 pub mod quality;
@@ -524,6 +526,8 @@ impl Part {
         let g = |h: f64| Frame { o: f.p(0.0, 0.0, h), ..f };
         Part::sweep(name, material, &[g(h0), g(h1)], n, None, |_, _| r)
     }
+
+    pub fn bvh(&self) -> bvh::MeshBvh { bvh::MeshBvh::from_part(self) }
 
     pub fn bounds(&self) -> (V3, V3) {
         let (mut a, mut b) = ([f64::MAX; 3], [f64::MIN; 3]);

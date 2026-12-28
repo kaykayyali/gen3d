@@ -123,16 +123,19 @@ pub fn report(parts: &[Part]) -> Value {
             // only edges that stick out catch the light or a hand
             if deg >= 60.0 && dot(cross(n, m), sub(p.v[b as usize], p.v[a as usize])) > 0.0 { sharp += 1; sharp_mm += len(sub(p.v[b as usize], p.v[a as usize])); sharpest = sharpest.max(deg); }
         }
-        // thinnest wall: from the middle of a sample of triangles straight inwards to the far side
+        // thinnest wall: from the middle of a sample of triangles straight inwards to the far side (BVH accelerated)
+        let bvh = shape::bvh::MeshBvh::from_part(p);
         let step = (p.t.len() / 1500).max(1);
-        let tris: Vec<[V3; 3]> = p.t.iter().map(|t| t.map(|i| p.v[i as usize])).collect();
-        for i in (0..tris.len()).step_by(step) {
-            let [a, b, c] = tris[i];
+        for i in (0..p.t.len()).step_by(step) {
+            let [a, b, c] = p.t[i].map(|k| p.v[k as usize]);
             if len(cross(sub(b, a), sub(c, a))) < 2.0 { continue; }
             let d = mul(normal[i], -1.0);
             let o = add(mul(add(a, add(b, c)), 1.0 / 3.0), mul(d, 0.01));
-            let near = tris.iter().enumerate().filter(|(j, _)| dot(normal[*j], d) > 0.7).filter_map(|(_, t)| shape::touch::hit(o, d, *t)).filter(|&h| h > 0.0).fold(f64::MAX, f64::min);
-            if near < f64::MAX { walls.push(near + 0.01); }
+            if let Some(rh) = bvh.raycast_first(o, d, 0.0, f64::MAX) {
+                if dot(rh.normal, d) > 0.7 {
+                    walls.push(rh.t + 0.01);
+                }
+            }
         }
     }
     walls.sort_by(f64::total_cmp);
@@ -166,25 +169,17 @@ fn samples(parts: &[Part], n: usize) -> Vec<(V3, [f64; 2])> {
 /// Both ways between two surfaces: the worst and the 99th percentile distance, and how far the texture has slid.
 pub fn against(a: &[Part], b: &[Part]) -> Value {
     let one = |from: &[Part], to: &[Part]| -> (Vec<f64>, Vec<f64>, (f64, V3)) {
-        let tris: Vec<([V3; 3], [[f64; 2]; 3], V3, V3)> = to.iter().flat_map(|p| p.t.iter().zip(&p.uv).map(move |(t, u)| {
-            let q = t.map(|i| p.v[i as usize]);
-            (q, *u, [0, 1, 2].map(|k| q[0][k].min(q[1][k]).min(q[2][k])), [0, 1, 2].map(|k| q[0][k].max(q[1][k]).max(q[2][k])))
-        })).collect();
+        let bvh = shape::bvh::MeshBvh::from_parts(to);
         let (mut d, mut slide) = (vec![], vec![]);
         let mut worst = (0.0, [0.0; 3]);
         for (q, uv) in samples(from, 3000) {
-            let (mut best, mut at, mut tri) = (f64::MAX, q, 0);
-            for (i, (t, _, lo, hi)) in tris.iter().enumerate() {
-                let gap: f64 = (0..3).map(|k| (lo[k] - q[k]).max(q[k] - hi[k]).max(0.0).powi(2)).sum();
-                if gap >= best * best { continue; }
-                let c = shape::touch::on_tri(q, *t);
-                let x = len(sub(c, q));
-                if x < best { best = x; at = c; tri = i; }
-            }
-            d.push(best);
-            if best > worst.0 { worst = (best, q); }
-            let (t, u, ..) = &tris[tri];
-            let (e, f, w) = (sub(t[1], t[0]), sub(t[2], t[0]), sub(at, t[0]));
+            let Some(ch) = bvh.closest_point(q, f64::MAX) else { continue };
+            d.push(ch.dist);
+            if ch.dist > worst.0 { worst = (ch.dist, q); }
+            let p_hit = &to[ch.part_idx];
+            let t = p_hit.t[ch.tri_idx].map(|i| p_hit.v[i as usize]);
+            let u = &p_hit.uv[ch.tri_idx];
+            let (e, f, w) = (sub(t[1], t[0]), sub(t[2], t[0]), sub(ch.point, t[0]));
             let z = cross(e, f); let zz = dot(z, z);
             if zz < 1e-12 { continue; }
             let (s, r) = (dot(cross(w, f), z) / zz, dot(cross(e, w), z) / zz);
