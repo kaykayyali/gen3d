@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use shape::*;
 use std::collections::HashMap;
 
-pub struct Glb { pub parts: Vec<Part>, pub recipe: Value }
+pub struct Glb { pub parts: Vec<Part>, pub recipe: Value, pub extras: shape::render::SceneExtras }
 
 fn leak_name(s: &str) -> &'static str {
     use std::sync::Mutex;
@@ -150,12 +150,88 @@ pub fn read(path: &str) -> Result<Glb, String> {
         }
         mat
     };
+    let mut img_cache_macro: HashMap<usize, Option<shape::render::RgbaImage>> = HashMap::new();
+    let mut img_cache_micro: HashMap<usize, Option<shape::render::RgbaImage>> = HashMap::new();
+    let mut decode_tex_img = |tex_obj: &Value, max_dim: u32, micro: bool| -> Option<shape::render::RgbaImage> {
+        let ti = tex_obj["index"].as_u64()? as usize;
+        let tex = j["textures"].get(ti)?;
+        let si = tex["source"].as_u64()? as usize;
+        let cache = if micro { &mut img_cache_micro } else { &mut img_cache_macro };
+        if let Some(hit) = cache.get(&si) {
+            return hit.clone();
+        }
+        let im = j["images"].get(si)?;
+        let decoded = if let Some(bvi) = im["bufferView"].as_u64() {
+            let bv = j["bufferViews"].get(bvi as usize)?;
+            let off = bv["byteOffset"].as_u64().unwrap_or(0) as usize;
+            let len = bv["byteLength"].as_u64().unwrap_or(0) as usize;
+            if off + len <= bin.len() {
+                shape::render::RgbaImage::decode_png_max(&bin[off..off + len], max_dim).ok()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        cache.insert(si, decoded.clone());
+        decoded
+    };
+    let mut mat_extras: HashMap<String, shape::render::MaterialTextures> = HashMap::new();
+    if let Some(mats) = j["materials"].as_array() {
+        for m in mats {
+            let name = m["name"].as_str().unwrap_or("M_Unknown").to_string();
+            let pbr = &m["pbrMetallicRoughness"];
+            let mut mt = shape::render::MaterialTextures::default();
+            if let Some(t) = pbr.get("baseColorTexture").filter(|v| v.is_object()) {
+                mt.base_color = decode_tex_img(t, 1024, false);
+            }
+            if let Some(t) = pbr.get("metallicRoughnessTexture").filter(|v| v.is_object()) {
+                mt.metal_rough = decode_tex_img(t, 1024, false);
+            }
+            if let Some(t) = m.get("normalTexture").filter(|v| v.is_object()) {
+                mt.normal = decode_tex_img(t, 1024, false);
+                mt.normal_scale = t["scale"].as_f64().unwrap_or(1.0);
+            }
+            if let Some(md) = m["extras"].get("micro_detail").filter(|v| v.is_object()) {
+                if let Some(nt) = md.get("normalTexture").filter(|v| v.is_object()) {
+                    mt.micro_normal = decode_tex_img(nt, 512, true);
+                    mt.micro_strength = md["strength"].as_f64()
+                        .or_else(|| nt["scale"].as_f64())
+                        .unwrap_or(0.5);
+                    if let Some(sc) = nt["extensions"]["KHR_texture_transform"]["scale"].as_array() {
+                        if let Some(r) = sc.first().and_then(Value::as_f64) {
+                            mt.micro_repeat = r;
+                        }
+                    }
+                }
+                if let Some(rt) = md.get("roughnessTexture").filter(|v| v.is_object()) {
+                    mt.micro_rough = decode_tex_img(rt, 512, true);
+                }
+                if let Some(r) = md["repeat"].as_f64() {
+                    mt.micro_repeat = r;
+                }
+                if let Some(rd) = md["rough_delta"].as_f64() {
+                    mt.micro_rough_delta = rd;
+                }
+            }
+            mt.is_textile = m["extras"]["finish"]["class"].as_str() == Some("textile");
+            if mt.base_color.is_some()
+                || mt.metal_rough.is_some()
+                || mt.normal.is_some()
+                || mt.micro_normal.is_some()
+                || mt.micro_rough.is_some()
+            {
+                mat_extras.insert(name, mt);
+            }
+        }
+    }
     let meshes = j["meshes"].as_array().ok_or("no meshes")?;
     let mut mesh_xf: HashMap<usize, Mat4> = HashMap::new();
     for (ni, n) in nodes.iter().enumerate() {
         if let Some(mi) = n["mesh"].as_u64() { mesh_xf.entry(mi as usize).or_insert_with(|| world_mat(ni)); }
     }
     let mut parts = vec![];
+    let mut uv1_parts: Vec<Option<Vec<[[f64; 2]; 3]>>> = vec![];
     for (mi, m) in meshes.iter().enumerate() {
         let mname = m["name"].as_str().unwrap_or("");
         if mname.ends_with("-colonly") { continue; }
@@ -165,6 +241,7 @@ pub fn read(path: &str) -> Result<Glb, String> {
             let (Some(ap), Some(ai)) = (p["attributes"].get("POSITION"), p.get("indices")) else { continue };
             let (pos, ix) = (read_f64(ap), read_u32(ai));
             let uv = p["attributes"].get("TEXCOORD_0").map(&read_f64);
+            let uv1 = p["attributes"].get("TEXCOORD_1").map(&read_f64);
             let mat = read_mat(p["material"].as_u64());
             let total_tris = ix.len() / 3;
             let slices: Vec<usize> = p["extras"]["part_tris"].as_array()
@@ -177,10 +254,12 @@ pub fn read(path: &str) -> Result<Glb, String> {
                 let mut v: Vec<V3> = vec![];
                 let mut t: Vec<[u32; 3]> = Vec::with_capacity(ntris);
                 let mut uvs: Vec<[[f64; 2]; 3]> = Vec::with_capacity(ntris);
+                let mut uvs1: Option<Vec<[[f64; 2]; 3]>> = uv1.as_ref().map(|_| Vec::with_capacity(ntris));
                 for tri_i in off..off + ntris {
                     let c = &ix[tri_i * 3..tri_i * 3 + 3];
                     let mut tri = [0u32; 3];
                     let mut tuv = [[0.0f64; 2]; 3];
+                    let mut tuv1 = [[0.0f64; 2]; 3];
                     for k in 0..3 {
                         let vi = c[k] as usize;
                         let po = vi * 3;
@@ -189,17 +268,28 @@ pub fn read(path: &str) -> Result<Glb, String> {
                         let key = pt.map(|x| (x * 1e4).round() as i64 as u64);
                         tri[k] = *at.entry(key).or_insert_with(|| { v.push(pt); v.len() as u32 - 1 });
                         tuv[k] = match &uv { Some(u) => [u[vi * 2], u[vi * 2 + 1]], None => [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]][k] };
+                        if let Some(ref u1) = uv1 {
+                            tuv1[k] = [u1[vi * 2], u1[vi * 2 + 1]];
+                        }
                     }
                     t.push(tri);
                     uvs.push(tuv);
+                    if let Some(ref mut list1) = uvs1 {
+                        list1.push(tuv1);
+                    }
                 }
                 off += ntris;
                 let pname = if prims.len() == 1 && slices.len() == 1 { mname.to_string() } else { format!("{mname}_p{pi}_{si}") };
                 parts.push(Part { name: pname, material: mat, v, t, uv: uvs });
+                uv1_parts.push(uvs1);
             }
         }
     }
-    Ok(Glb { parts, recipe: j["asset"]["extras"]["recipe"].clone() })
+    Ok(Glb {
+        parts,
+        recipe: j["asset"]["extras"]["recipe"].clone(),
+        extras: shape::render::SceneExtras { materials: mat_extras, uv1: uv1_parts },
+    })
 }
 
 pub fn report(parts: &[Part]) -> Value {

@@ -49,6 +49,296 @@ impl RendererMode {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct RgbaImage {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+impl RgbaImage {
+    /// Decode PNG bytes to RGBA8 (RGB/RGBA/Gray/GrayAlpha/Indexed) and 2x2 box-downsample until `<= max_dim`.
+    pub fn decode_png_max(bytes: &[u8], max_dim: u32) -> Result<Self, String> {
+        let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+        dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = dec.read_info().map_err(|e| format!("png decode header failed: {e}"))?;
+        let buf_len = reader.output_buffer_size();
+        let mut buf = vec![0u8; buf_len];
+        let info = reader.next_frame(&mut buf).map_err(|e| format!("png decode frame failed: {e}"))?;
+        let src = &buf[..info.buffer_size()];
+        let w = info.width;
+        let h = info.height;
+        let px_count = (w as usize) * (h as usize);
+        let mut rgba = Vec::with_capacity(px_count * 4);
+        match info.color_type {
+            png::ColorType::Rgba => {
+                if src.len() < px_count * 4 {
+                    return Err("truncated RGBA png buffer".into());
+                }
+                rgba.extend_from_slice(&src[..px_count * 4]);
+            }
+            png::ColorType::Rgb => {
+                if src.len() < px_count * 3 {
+                    return Err("truncated RGB png buffer".into());
+                }
+                for c in src[..px_count * 3].chunks_exact(3) {
+                    rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
+                }
+            }
+            png::ColorType::GrayscaleAlpha => {
+                if src.len() < px_count * 2 {
+                    return Err("truncated GrayAlpha png buffer".into());
+                }
+                for c in src[..px_count * 2].chunks_exact(2) {
+                    rgba.extend_from_slice(&[c[0], c[0], c[0], c[1]]);
+                }
+            }
+            png::ColorType::Grayscale => {
+                if src.len() < px_count {
+                    return Err("truncated Grayscale png buffer".into());
+                }
+                for &g in &src[..px_count] {
+                    rgba.extend_from_slice(&[g, g, g, 255]);
+                }
+            }
+            other => return Err(format!("unsupported decoded png color type: {other:?}")),
+        }
+        let mut img = Self { width: w, height: h, data: rgba };
+        let cap = max_dim.max(1);
+        while img.width > cap || img.height > cap {
+            img = img.downsample_2x();
+        }
+        Ok(img)
+    }
+
+    fn downsample_2x(&self) -> Self {
+        let nw = (self.width / 2).max(1);
+        let nh = (self.height / 2).max(1);
+        let sw = self.width as usize;
+        let sh = self.height as usize;
+        let mut out = vec![0u8; (nw as usize) * (nh as usize) * 4];
+        for y in 0..nh as usize {
+            let y0 = (y * 2).min(sh - 1);
+            let y1 = (y0 + 1).min(sh - 1);
+            for x in 0..nw as usize {
+                let x0 = (x * 2).min(sw - 1);
+                let x1 = (x0 + 1).min(sw - 1);
+                let i00 = (y0 * sw + x0) * 4;
+                let i10 = (y0 * sw + x1) * 4;
+                let i01 = (y1 * sw + x0) * 4;
+                let i11 = (y1 * sw + x1) * 4;
+                let d = (y * nw as usize + x) * 4;
+                for c in 0..4 {
+                    let sum = self.data[i00 + c] as u32
+                        + self.data[i10 + c] as u32
+                        + self.data[i01 + c] as u32
+                        + self.data[i11 + c] as u32;
+                    out[d + c] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        Self { width: nw, height: nh, data: out }
+    }
+
+    #[inline]
+    pub fn sample_bilinear_repeat(&self, u: f64, v: f64) -> [f64; 4] {
+        let w = self.width.max(1) as usize;
+        let h = self.height.max(1) as usize;
+        let fu = u.rem_euclid(1.0) * w as f64 - 0.5;
+        let fv = v.rem_euclid(1.0) * h as f64 - 0.5;
+        let ix = fu.floor() as isize;
+        let iy = fv.floor() as isize;
+        let tx = fu - ix as f64;
+        let ty = fv - iy as f64;
+        let x0 = ix.rem_euclid(w as isize) as usize;
+        let x1 = (x0 + 1) % w;
+        let y0 = iy.rem_euclid(h as isize) as usize;
+        let y1 = (y0 + 1) % h;
+        let px = |x: usize, y: usize| -> [f64; 4] {
+            let i = (y * w + x) * 4;
+            [
+                self.data[i] as f64 / 255.0,
+                self.data[i + 1] as f64 / 255.0,
+                self.data[i + 2] as f64 / 255.0,
+                self.data[i + 3] as f64 / 255.0,
+            ]
+        };
+        let c00 = px(x0, y0);
+        let c10 = px(x1, y0);
+        let c01 = px(x0, y1);
+        let c11 = px(x1, y1);
+        [0, 1, 2, 3].map(|c| {
+            let top = c00[c] + (c10[c] - c00[c]) * tx;
+            let bot = c01[c] + (c11[c] - c01[c]) * tx;
+            top + (bot - top) * ty
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MaterialTextures {
+    pub base_color: Option<RgbaImage>,
+    pub metal_rough: Option<RgbaImage>,
+    pub normal: Option<RgbaImage>,
+    pub normal_scale: f64,
+    pub micro_normal: Option<RgbaImage>,
+    pub micro_rough: Option<RgbaImage>,
+    pub micro_repeat: f64,
+    pub micro_strength: f64,
+    pub micro_rough_delta: f64,
+    pub is_textile: bool,
+}
+
+impl Default for MaterialTextures {
+    fn default() -> Self {
+        Self {
+            base_color: None,
+            metal_rough: None,
+            normal: None,
+            normal_scale: 1.0,
+            micro_normal: None,
+            micro_rough: None,
+            micro_repeat: 1.0,
+            micro_strength: 0.0,
+            micro_rough_delta: 0.0,
+            is_textile: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SceneExtras {
+    pub materials: HashMap<String, MaterialTextures>,
+    pub uv1: Vec<Option<Vec<[[f64; 2]; 3]>>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewMode {
+    Pbr = 0,
+    UvChecker = 1,
+    Normals = 2,
+    MaterialGroups = 3,
+}
+
+#[inline]
+pub fn srgb_to_linear(c: f64) -> f64 {
+    let x = c.clamp(0.0, 1.0);
+    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+}
+
+/// Deterministic high-contrast categorical color per material index (golden-ratio HSL wheel).
+pub fn material_palette_color(idx: usize) -> [f64; 3] {
+    let hue = ((idx as f64) * 0.61803398875).fract();
+    let sat: f64 = if idx % 3 == 1 { 0.72 } else { 0.80 };
+    let lit: f64 = match idx % 3 {
+        0 => 0.54,
+        1 => 0.48,
+        _ => 0.60,
+    };
+    let c = (1.0 - (2.0 * lit - 1.0).abs()) * sat;
+    let h6 = hue * 6.0;
+    let x = c * (1.0 - ((h6 % 2.0) - 1.0).abs());
+    let (r1, g1, b1) = match h6 as usize {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = lit - c * 0.5;
+    [r1 + m, g1 + m, b1 + m]
+}
+
+/// Build an ordered list of unique material names and their palette colors matching `MaterialGroups`.
+pub fn collect_material_legend(parts: &[Part]) -> (HashMap<String, usize>, Vec<(String, [u8; 3])>) {
+    let mut name_to_id: HashMap<String, usize> = HashMap::new();
+    let mut entries: Vec<(String, [u8; 3])> = Vec::new();
+    for p in parts {
+        let name = if p.material.name.is_empty() { "M_Unknown" } else { p.material.name };
+        if !name_to_id.contains_key(name) {
+            let id = entries.len();
+            name_to_id.insert(name.to_string(), id);
+            let lin = material_palette_color(id);
+            let rgb = [
+                (lin[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                (lin[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                (lin[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+            ];
+            entries.push((name.to_string(), rgb));
+        }
+    }
+    (name_to_id, entries)
+}
+
+/// Compute tangent vector + handedness sign for a triangle given `(p0,p1,p2)`, `(uv0,uv1,uv2)`, and unit `face_n`.
+pub fn compute_tri_tangent(
+    p0: V3,
+    p1: V3,
+    p2: V3,
+    uv0: [f64; 2],
+    uv1: [f64; 2],
+    uv2: [f64; 2],
+    face_n: V3,
+) -> (V3, f64) {
+    let e1 = sub(p1, p0);
+    let e2 = sub(p2, p0);
+    let du1 = uv1[0] - uv0[0];
+    let dv1 = uv1[1] - uv0[1];
+    let du2 = uv2[0] - uv0[0];
+    let dv2 = uv2[1] - uv0[1];
+    let det = du1 * dv2 - du2 * dv1;
+    let fallback = || {
+        let up = if face_n[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+        (unit(cross(up, face_n)), 1.0)
+    };
+    if det.abs() < 1e-10 {
+        return fallback();
+    }
+    let inv = 1.0 / det;
+    let t_raw = mul(sub(mul(e1, dv2), mul(e2, dv1)), inv);
+    let b_raw = mul(sub(mul(e2, du1), mul(e1, du2)), inv);
+    let t_orth = sub(t_raw, mul(face_n, dot(face_n, t_raw)));
+    if len(t_orth) < 1e-8 {
+        return fallback();
+    }
+    let t = unit(t_orth);
+    let sign = if dot(cross(face_n, t), b_raw) < 0.0 { -1.0 } else { 1.0 };
+    (t, sign)
+}
+
+#[inline]
+fn uv_checker_color(u: f64, v: f64) -> [f64; 3] {
+    let uf = u.rem_euclid(1.0);
+    let vf = v.rem_euclid(1.0);
+    let u16 = uf * 16.0;
+    let v16 = vf * 16.0;
+    let check = (u16.floor() as i32 + v16.floor() as i32) & 1;
+    let base = if check == 0 { 0.88 } else { 0.22 };
+    // Subtle 4x4 quadrant tint so UV orientation and island flipping stand out immediately.
+    let qu = (uf * 2.0).floor() as usize;
+    let qv = (vf * 2.0).floor() as usize;
+    let tint = match (qu, qv) {
+        (0, 0) => [1.00, 0.86, 0.82],
+        (1, 0) => [0.82, 0.98, 0.86],
+        (0, 1) => [0.82, 0.90, 1.00],
+        _ => [0.98, 0.94, 0.78],
+    };
+    let mut col = [base * tint[0], base * tint[1], base * tint[2]];
+    let u4 = (uf * 4.0).fract();
+    let v4 = (vf * 4.0).fract();
+    let is_u_line = u4 < 0.035 || u4 > 0.965;
+    let is_v_line = v4 < 0.035 || v4 > 0.965;
+    if is_u_line && is_v_line {
+        col = [0.98, 0.95, 0.35];
+    } else if is_u_line {
+        col = [0.92, 0.20, 0.18];
+    } else if is_v_line {
+        col = [0.18, 0.86, 0.28];
+    }
+    col
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Light3 {
     /// Unit direction pointing *toward* the light source.
@@ -345,10 +635,14 @@ fn background_and_floor(
             let d2 = nx * nx + ny * ny;
             let ao = 1.0 - 0.58 * (-d2 * 1.8).exp();
             // Subtle distance fade into horizon sky sweep so no hard plane edge appears.
-            let fade = (t / (model_size * 18.0)).clamp(0.0, 1.0);
+            let fade_dist = match preset {
+                LightingPreset::Studio => 18.0,
+                LightingPreset::Night => 11.0,
+            };
+            let fade = (t / (model_size * fade_dist)).clamp(0.0, 1.0);
             let (base, rough) = match preset {
                 LightingPreset::Studio => ([0.28, 0.29, 0.31], 0.88),
-                LightingPreset::Night => ([0.045, 0.055, 0.085], 0.40),
+                LightingPreset::Night => ([0.022, 0.028, 0.048], 0.86),
             };
             let fc = shade_pbr([0.0, 0.0, 1.0], mul(ray_dir, -1.0), mul(base, ao), 0.0, rough, [0.0; 3], preset, lights);
             let sky = sample_hdri_sky(ray_dir, preset);
@@ -385,19 +679,27 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
         'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
         'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100],
         'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
         'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
         'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
         'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
         'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
         'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+        'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
         'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
         'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
         'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
         'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
         'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
         'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
+        'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
+        'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
         '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
+        '_' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111],
+        '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],
+        '/' => [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],
         ':' => [0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000],
         '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
         '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
@@ -470,9 +772,109 @@ pub fn stitch_3x2(tiles: &[Vec<u8>], tile_w: usize, tile_h: usize) -> Vec<u8> {
     out
 }
 
-/// Render a single perspective view of `parts` using a pure-CPU scanline Z-buffer PBR rasterizer.
+/// Append a dark-slate categorical swatch + material-name legend bar beneath a 3x2 sheet.
+pub fn append_material_legend(
+    sheet_rgb: &[u8],
+    sheet_w: usize,
+    sheet_h: usize,
+    mat_entries: &[(String, [u8; 3])],
+) -> (Vec<u8>, usize) {
+    if mat_entries.is_empty() {
+        return (sheet_rgb.to_vec(), sheet_h);
+    }
+    let cols = 6usize;
+    let rows = (mat_entries.len() + cols - 1) / cols;
+    let row_h = 24usize;
+    let pad_top = 8usize;
+    let pad_bot = 8usize;
+    let legend_h = pad_top + rows * row_h + pad_bot;
+    let total_h = sheet_h + legend_h;
+    let mut out = vec![24u8; sheet_w * total_h * 3];
+    // Copy sheet image
+    let sheet_bytes = sheet_w * sheet_h * 3;
+    out[..sheet_bytes].copy_from_slice(&sheet_rgb[..sheet_bytes]);
+    // Dark slate background for legend
+    for y in sheet_h..total_h {
+        let base = y * sheet_w * 3;
+        for x in 0..sheet_w {
+            let i = base + x * 3;
+            out[i] = 22;
+            out[i + 1] = 26;
+            out[i + 2] = 32;
+        }
+    }
+    // 1px divider line
+    for x in 0..sheet_w {
+        let i = sheet_h * sheet_w * 3 + x * 3;
+        out[i] = 64;
+        out[i + 1] = 74;
+        out[i + 2] = 90;
+    }
+    let col_w = (sheet_w / cols).max(60);
+    let max_chars = ((col_w.saturating_sub(28)) / 6).max(4);
+    for (idx, (name, swatch)) in mat_entries.iter().enumerate() {
+        let col = idx % cols;
+        let row = idx / cols;
+        let ox = col * col_w + 10;
+        let oy = sheet_h + pad_top + row * row_h + 6;
+        // 12x12 swatch
+        for sy in 0..12 {
+            let py = oy + sy;
+            if py >= total_h { continue; }
+            for sx in 0..12 {
+                let px = ox + sx;
+                if px >= sheet_w { continue; }
+                let i = (py * sheet_w + px) * 3;
+                out[i] = swatch[0];
+                out[i + 1] = swatch[1];
+                out[i + 2] = swatch[2];
+            }
+        }
+        // Subtle 1px light border around swatch
+        for sy in 0..12 {
+            for sx in 0..12 {
+                if sy == 0 || sy == 11 || sx == 0 || sx == 11 {
+                    let px = ox + sx;
+                    let py = oy + sy;
+                    if px < sheet_w && py < total_h {
+                        let i = (py * sheet_w + px) * 3;
+                        out[i] = ((out[i] as u16 + 220) / 2) as u8;
+                        out[i + 1] = ((out[i + 1] as u16 + 220) / 2) as u8;
+                        out[i + 2] = ((out[i + 2] as u16 + 220) / 2) as u8;
+                    }
+                }
+            }
+        }
+        // Text label (5x7, 1x scale)
+        let short = name.strip_prefix("M_").unwrap_or(name);
+        let label: String = short.chars().take(max_chars).collect();
+        let tx = ox + 17;
+        let ty = oy + 2;
+        for (ci, ch) in label.chars().enumerate() {
+            let bits_rows = glyph_5x7(ch.to_ascii_uppercase());
+            let gx = tx + ci * 6;
+            if gx + 5 >= sheet_w { break; }
+            for (ry, bits) in bits_rows.iter().enumerate() {
+                let py = ty + ry;
+                if py >= total_h { continue; }
+                for rx in 0..5 {
+                    if (bits >> (4 - rx)) & 1 == 0 { continue; }
+                    let i = (py * sheet_w + gx + rx) * 3;
+                    out[i] = 232;
+                    out[i + 1] = 236;
+                    out[i + 2] = 242;
+                }
+            }
+        }
+    }
+    (out, total_h)
+}
+
+/// Render a single perspective view of `parts` using a pure-CPU scanline Z-buffer rasterizer.
+#[allow(clippy::too_many_arguments)]
 fn render_view_cpu(
     parts: &[Part],
+    extras: &SceneExtras,
     lo: V3,
     hi: V3,
     dir: V3,
@@ -481,6 +883,8 @@ fn render_view_cpu(
     h: usize,
     preset: LightingPreset,
     lights: &[Light3; 3],
+    mode: ViewMode,
+    mat_ids: Option<&HashMap<String, usize>>,
     part_override: Option<&dyn Fn(usize, &Part) -> [f64; 3]>,
 ) -> Vec<u8> {
     let mid = mul(add(lo, hi), 0.5);
@@ -496,7 +900,11 @@ fn render_view_cpu(
     let mut rgb = vec![0u8; w * h * 3];
     let mut hit_part: Vec<u32> = vec![u32::MAX; w * h];
     let mut hit_nrm: Vec<[f32; 3]> = vec![[0.0; 3]; w * h];
+    let mut hit_tan: Vec<[f32; 4]> = vec![[1.0, 0.0, 0.0, 1.0]; w * h];
     let mut hit_pos: Vec<[f32; 3]> = vec![[0.0; 3]; w * h];
+    let mut hit_uv0: Vec<[f32; 2]> = vec![[0.0; 2]; w * h];
+    let mut hit_uv1: Vec<[f32; 2]> = vec![[0.0; 2]; w * h];
+    let need_tangents = matches!(mode, ViewMode::Pbr | ViewMode::Normals);
 
     let project = |p: V3| -> Option<(f64, f64, f64)> {
         let rel = sub(p, eye);
@@ -512,7 +920,9 @@ fn render_view_cpu(
     };
 
     for (pi, p) in parts.iter().enumerate() {
-        for tri in &p.t {
+        let uv1_list = extras.uv1.get(pi).and_then(|o| o.as_ref());
+        let has_uv = p.uv.len() == p.t.len();
+        for (ti, tri) in p.t.iter().enumerate() {
             let [a, b, c] = tri.map(|k| p.v[k as usize]);
             let cr = cross(sub(b, a), sub(c, a));
             let cl = len(cr);
@@ -536,10 +946,17 @@ fn render_view_cpu(
             let inv_za = 1.0 / pa.2;
             let inv_zb = 1.0 / pb.2;
             let inv_zc = 1.0 / pc.2;
-            // Flip normal toward camera if backfacing (thin shells/foliage).
             let tri_mid = mul(add(a, add(b, c)), 1.0 / 3.0);
             let nf = if dot(n, sub(eye, tri_mid)) < 0.0 { mul(n, -1.0) } else { n };
             let nf32 = [nf[0] as f32, nf[1] as f32, nf[2] as f32];
+            let uv0 = if has_uv { p.uv[ti] } else { [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]] };
+            let uv1 = uv1_list.and_then(|list| list.get(ti).copied()).unwrap_or(uv0);
+            let tan4 = if need_tangents {
+                let (t_vec, t_sign) = compute_tri_tangent(a, b, c, uv0[0], uv0[1], uv0[2], nf);
+                [t_vec[0] as f32, t_vec[1] as f32, t_vec[2] as f32, t_sign as f32]
+            } else {
+                [1.0, 0.0, 0.0, 1.0]
+            };
             for py in y0..=y1 {
                 let fy = py as f64 + 0.5;
                 let row = py * w;
@@ -563,6 +980,7 @@ fn render_view_cpu(
                     depth[idx] = z;
                     hit_part[idx] = pi as u32;
                     hit_nrm[idx] = nf32;
+                    hit_tan[idx] = tan4;
                     let ba = w0 * inv_za * z;
                     let bb = w1 * inv_zb * z;
                     let bc = w2 * inv_zc * z;
@@ -571,62 +989,212 @@ fn render_view_cpu(
                         (ba * a[1] + bb * b[1] + bc * c[1]) as f32,
                         (ba * a[2] + bb * b[2] + bc * c[2]) as f32,
                     ];
+                    hit_uv0[idx] = [
+                        (ba * uv0[0][0] + bb * uv0[1][0] + bc * uv0[2][0]) as f32,
+                        (ba * uv0[0][1] + bb * uv0[1][1] + bc * uv0[2][1]) as f32,
+                    ];
+                    hit_uv1[idx] = [
+                        (ba * uv1[0][0] + bb * uv1[1][0] + bc * uv1[2][0]) as f32,
+                        (ba * uv1[0][1] + bb * uv1[1][1] + bc * uv1[2][1]) as f32,
+                    ];
                 }
             }
         }
     }
 
+    let diag_key = unit(add(lights[0].dir, [0.25, -0.15, 0.35]));
     for py in 0..h {
         let ny = (0.5 - (py as f64 + 0.5) / h as f64) * 2.0 * tan_half_y;
         let row = py * w;
         for px in 0..w {
             let idx = row + px;
-            let nx = ((px as f64 + 0.5) / w as f64 - 0.5) * 2.0 * tan_half_x;
-            let ray = unit(add(fwd, add(mul(right, nx), mul(up, ny))));
-            let lin = if hit_part[idx] == u32::MAX {
-                background_and_floor(eye, ray, show_floor, floor_z, lo, hi, size, depth[idx], preset, lights)
-            } else {
-                let pi = hit_part[idx] as usize;
-                let p = &parts[pi];
-                let n = hit_nrm[idx].map(f64::from);
-                let wp = hit_pos[idx].map(f64::from);
-                let view = unit(sub(eye, wp));
-                let (base, metal, rough, em) = if let Some(ov) = part_override {
-                    (ov(pi, p), 0.0, 0.65, [0.0; 3])
-                } else {
-                    let m = p.material;
-                    let e = mul(m.emissive, m.strength.min(4.0));
-                    (m.color, m.metallic, m.roughness, e)
-                };
-                shade_pbr(n, view, base, metal, rough, em, preset, lights)
-            };
             let o = idx * 3;
-            rgb[o] = linear_to_srgb_u8(aces_tonemap(lin[0]));
-            rgb[o + 1] = linear_to_srgb_u8(aces_tonemap(lin[1]));
-            rgb[o + 2] = linear_to_srgb_u8(aces_tonemap(lin[2]));
+            if hit_part[idx] == u32::MAX {
+                match mode {
+                    ViewMode::Pbr => {
+                        let nx = ((px as f64 + 0.5) / w as f64 - 0.5) * 2.0 * tan_half_x;
+                        let ray = unit(add(fwd, add(mul(right, nx), mul(up, ny))));
+                        let lin = background_and_floor(eye, ray, show_floor, floor_z, lo, hi, size, depth[idx], preset, lights);
+                        rgb[o] = linear_to_srgb_u8(aces_tonemap(lin[0]));
+                        rgb[o + 1] = linear_to_srgb_u8(aces_tonemap(lin[1]));
+                        rgb[o + 2] = linear_to_srgb_u8(aces_tonemap(lin[2]));
+                    }
+                    ViewMode::UvChecker => { rgb[o] = 32; rgb[o + 1] = 34; rgb[o + 2] = 38; }
+                    ViewMode::Normals => { rgb[o] = 28; rgb[o + 1] = 32; rgb[o + 2] = 40; }
+                    ViewMode::MaterialGroups => { rgb[o] = 30; rgb[o + 1] = 34; rgb[o + 2] = 40; }
+                }
+                continue;
+            }
+            let pi = hit_part[idx] as usize;
+            let p = &parts[pi];
+            let mut n = hit_nrm[idx].map(f64::from);
+            let wp = hit_pos[idx].map(f64::from);
+            let view = unit(sub(eye, wp));
+            let uv0 = hit_uv0[idx].map(f64::from);
+            let uv1 = hit_uv1[idx].map(f64::from);
+            let tex_opt = extras.materials.get(p.material.name);
+
+            if need_tangents {
+                if let Some(tx) = tex_opt {
+                    let mut tnx = 0.0;
+                    let mut tny = 0.0;
+                    let mut tnz = 1.0;
+                    let mut perturbed = false;
+                    if let Some(ref nt) = tx.normal {
+                        let s = nt.sample_bilinear_repeat(uv0[0], uv0[1]);
+                        tnx = (s[0] * 2.0 - 1.0) * tx.normal_scale;
+                        tny = -((s[1] * 2.0 - 1.0) * tx.normal_scale);
+                        tnz = s[2] * 2.0 - 1.0;
+                        perturbed = true;
+                    }
+                    if let Some(ref mnt) = tx.micro_normal {
+                        if tx.micro_strength > 1e-4 {
+                            let ms = mnt.sample_bilinear_repeat(uv1[0] * tx.micro_repeat, uv1[1] * tx.micro_repeat);
+                            tnx += (ms[0] * 2.0 - 1.0) * tx.micro_strength;
+                            tny += -((ms[1] * 2.0 - 1.0) * tx.micro_strength);
+                            perturbed = true;
+                        }
+                    }
+                    if perturbed {
+                        let tan4 = hit_tan[idx];
+                        let t_vec = unit([tan4[0] as f64, tan4[1] as f64, tan4[2] as f64]);
+                        let b_vec = mul(cross(n, t_vec), tan4[3] as f64);
+                        let n_new = add(add(mul(t_vec, tnx), mul(b_vec, tny)), mul(n, tnz.max(0.05)));
+                        if len(n_new) > 1e-6 {
+                            n = unit(n_new);
+                        }
+                    }
+                }
+            }
+
+            match mode {
+                ViewMode::Normals => {
+                    let n_cam = [dot(n, right), dot(n, up), dot(n, mul(fwd, -1.0))];
+                    rgb[o] = ((n_cam[0] * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    rgb[o + 1] = ((n_cam[1] * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    rgb[o + 2] = ((n_cam[2] * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
+                ViewMode::UvChecker => {
+                    let ndotl = dot(n, diag_key).max(dot(n, view) * 0.65).clamp(0.0, 1.0);
+                    let shade = 0.35 + 0.65 * ndotl;
+                    let c = uv_checker_color(uv0[0], uv0[1]);
+                    rgb[o] = (c[0] * shade * 255.0).clamp(0.0, 255.0).round() as u8;
+                    rgb[o + 1] = (c[1] * shade * 255.0).clamp(0.0, 255.0).round() as u8;
+                    rgb[o + 2] = (c[2] * shade * 255.0).clamp(0.0, 255.0).round() as u8;
+                }
+                ViewMode::MaterialGroups => {
+                    let mid = mat_ids
+                        .and_then(|m| m.get(p.material.name).copied())
+                        .unwrap_or(0);
+                    let c = material_palette_color(mid);
+                    let ndotl = dot(n, diag_key).max(dot(n, view) * 0.65).clamp(0.0, 1.0);
+                    let shade = 0.40 + 0.60 * ndotl;
+                    rgb[o] = (c[0] * shade * 255.0).clamp(0.0, 255.0).round() as u8;
+                    rgb[o + 1] = (c[1] * shade * 255.0).clamp(0.0, 255.0).round() as u8;
+                    rgb[o + 2] = (c[2] * shade * 255.0).clamp(0.0, 255.0).round() as u8;
+                }
+                ViewMode::Pbr => {
+                    let (base, metal, rough, em) = if let Some(ov) = part_override {
+                        (ov(pi, p), 0.0, 0.65, [0.0; 3])
+                    } else {
+                        let m = p.material;
+                        let mut base = m.color;
+                        let mut metal = m.metallic;
+                        let mut rough = m.roughness;
+                        if let Some(tx) = tex_opt {
+                            if let Some(ref bc) = tx.base_color {
+                                let s = bc.sample_bilinear_repeat(uv0[0], uv0[1]);
+                                base = [
+                                    srgb_to_linear(s[0]) * m.color[0],
+                                    srgb_to_linear(s[1]) * m.color[1],
+                                    srgb_to_linear(s[2]) * m.color[2],
+                                ];
+                            }
+                            if let Some(ref mr) = tx.metal_rough {
+                                let s = mr.sample_bilinear_repeat(uv0[0], uv0[1]);
+                                rough = (s[1] * m.roughness).clamp(0.04, 1.0);
+                                metal = (s[2] * m.metallic).clamp(0.0, 1.0);
+                            }
+                            if let Some(ref mrt) = tx.micro_rough {
+                                if tx.micro_rough_delta.abs() > 1e-5 {
+                                    let ms = mrt.sample_bilinear_repeat(uv1[0] * tx.micro_repeat, uv1[1] * tx.micro_repeat);
+                                    let delta = (ms[0] - 0.5) * 2.0 * tx.micro_rough_delta;
+                                    let min_r = if tx.is_textile { 0.88 } else { 0.04 };
+                                    rough = (rough + delta).clamp(min_r, 1.0);
+                                }
+                            }
+                        }
+                        let e = mul(m.emissive, m.strength.min(4.0));
+                        (base, metal, rough, e)
+                    };
+                    let lin = shade_pbr(n, view, base, metal, rough, em, preset, lights);
+                    rgb[o] = linear_to_srgb_u8(aces_tonemap(lin[0]));
+                    rgb[o + 1] = linear_to_srgb_u8(aces_tonemap(lin[1]));
+                    rgb[o + 2] = linear_to_srgb_u8(aces_tonemap(lin[2]));
+                }
+            }
         }
     }
     rgb
 }
 
-/// Render a 3×2 6-view contact sheet PNG on the CPU with `studio` HDRI or `night` 3-color 3-point lighting.
-pub fn render_sheet_cpu(parts: &[Part], preset: LightingPreset, tile_size: usize) -> Vec<u8> {
+/// Render a 3x2 contact sheet PNG on the CPU for any `ViewMode`.
+pub fn render_mode_sheet_cpu(
+    parts: &[Part],
+    extras: &SceneExtras,
+    preset: LightingPreset,
+    tile_size: usize,
+    mode: ViewMode,
+) -> Vec<u8> {
     let ts = tile_size.clamp(128, 1024);
     let (lo, hi) = if parts.is_empty() { ([-100.0; 3], [100.0; 3]) } else { bounds(parts) };
     let lights = lights_for(preset);
-    let bg = match preset {
-        LightingPreset::Studio => [35, 88, 145],
-        LightingPreset::Night => [110, 42, 130],
+    let (mat_ids, mat_entries) = collect_material_legend(parts);
+    let (prefix, bg) = match mode {
+        ViewMode::Pbr => (
+            format!("RUST-CPU {}", preset.as_str().to_ascii_uppercase()),
+            match preset {
+                LightingPreset::Studio => [35, 88, 145],
+                LightingPreset::Night => [110, 42, 130],
+            },
+        ),
+        ViewMode::UvChecker => ("UV CHECKER".to_string(), [140, 68, 24]),
+        ViewMode::Normals => ("NORMALS CAM".to_string(), [68, 52, 148]),
+        ViewMode::MaterialGroups => (format!("MATERIALS:{}", mat_entries.len()), [28, 108, 108]),
     };
     let mut tiles = Vec::with_capacity(6);
     for (label, dir, floor) in VIEWS {
-        let mut tile = render_view_cpu(parts, lo, hi, dir, floor, ts, ts, preset, &lights, None);
-        let stamp = format!("RUST-CPU {} {}", preset.as_str().to_ascii_uppercase(), label);
-        stamp_banner(&mut tile, ts, ts, &stamp, bg);
+        let show_floor = mode == ViewMode::Pbr && floor;
+        let mut tile = render_view_cpu(
+            parts,
+            extras,
+            lo,
+            hi,
+            dir,
+            show_floor,
+            ts,
+            ts,
+            preset,
+            &lights,
+            mode,
+            Some(&mat_ids),
+            None,
+        );
+        stamp_banner(&mut tile, ts, ts, &format!("{prefix} {label}"), bg);
         tiles.push(tile);
     }
     let sheet = stitch_3x2(&tiles, ts, ts);
-    crate::png_rgb(ts * 3, ts * 2, &sheet)
+    if mode == ViewMode::MaterialGroups {
+        let (with_legend, total_h) = append_material_legend(&sheet, ts * 3, ts * 2, &mat_entries);
+        crate::png_rgb(ts * 3, total_h, &with_legend)
+    } else {
+        crate::png_rgb(ts * 3, ts * 2, &sheet)
+    }
+}
+
+/// Render a 3×2 6-view contact sheet PNG on the CPU with `studio` HDRI or `night` 3-color 3-point lighting.
+pub fn render_sheet_cpu(parts: &[Part], preset: LightingPreset, tile_size: usize) -> Vec<u8> {
+    render_mode_sheet_cpu(parts, &SceneExtras::default(), preset, tile_size, ViewMode::Pbr)
 }
 
 /// Rasterize UV islands of the worst-bleed (or largest) material into a 2D occupancy + mip-bleed heatmap PNG.
@@ -784,8 +1352,9 @@ pub fn render_defects_png(parts: &[Part], report: Option<&VerifyReport>, tile_si
             0.45 + (((h >> 16) & 0xFF) as f64 / 255.0) * 0.35,
         ]
     };
-    let mut front = render_view_cpu(parts, lo, hi, VIEWS[0].1, true, ts, ts, LightingPreset::Studio, &lights, Some(&color_fn));
-    let mut back = render_view_cpu(parts, lo, hi, VIEWS[1].1, true, ts, ts, LightingPreset::Studio, &lights, Some(&color_fn));
+    let empty_extras = SceneExtras::default();
+    let mut front = render_view_cpu(parts, &empty_extras, lo, hi, VIEWS[0].1, true, ts, ts, LightingPreset::Studio, &lights, ViewMode::Pbr, None, Some(&color_fn));
+    let mut back = render_view_cpu(parts, &empty_extras, lo, hi, VIEWS[1].1, true, ts, ts, LightingPreset::Studio, &lights, ViewMode::Pbr, None, Some(&color_fn));
     let badge = if flagged.is_empty() { [24, 118, 62] } else { [180, 28, 38] };
     stamp_banner(&mut front, ts, ts, &format!("DEFECTS:{} FRONT", flagged.len()), badge);
     stamp_banner(&mut back, ts, ts, &format!("DEFECTS:{} BACK", flagged.len()), badge);
@@ -806,6 +1375,17 @@ pub fn render_outputs(
     out_path: &str,
     report: Option<&VerifyReport>,
 ) -> Result<RenderResult, String> {
+    render_outputs_with_extras(parts, &SceneExtras::default(), opts, out_path, report)
+}
+
+/// Dispatch rendering with decoded glTF PBR textures + `TEXCOORD_1` micro-detail + 3 diagnostic sheets.
+pub fn render_outputs_with_extras(
+    parts: &[Part],
+    extras: &SceneExtras,
+    opts: &RenderOpts,
+    out_path: &str,
+    report: Option<&VerifyReport>,
+) -> Result<RenderResult, String> {
     let t0 = Instant::now();
     let out = Path::new(out_path);
     let single_file = out_path.to_ascii_lowercase().ends_with(".png");
@@ -817,14 +1397,26 @@ pub fn render_outputs(
         std::fs::create_dir_all(out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
     }
 
-    let (sheet_png, renderer_used, gpu_diag): (Vec<u8>, String, Option<GpuScreenDiag>) = match opts.renderer {
-        RendererMode::Cpu => (render_sheet_cpu(parts, opts.preset, opts.tile_size), "rust-cpu".into(), None),
+    let render_cpu_bundle = |label: &str| -> (Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>, String, Option<GpuScreenDiag>) {
+        let pbr = render_mode_sheet_cpu(parts, extras, opts.preset, opts.tile_size, ViewMode::Pbr);
+        if single_file {
+            (pbr, None, None, None, label.to_string(), None)
+        } else {
+            let uvc = render_mode_sheet_cpu(parts, extras, opts.preset, opts.tile_size, ViewMode::UvChecker);
+            let nrm = render_mode_sheet_cpu(parts, extras, opts.preset, opts.tile_size, ViewMode::Normals);
+            let mat = render_mode_sheet_cpu(parts, extras, opts.preset, opts.tile_size, ViewMode::MaterialGroups);
+            (pbr, Some(uvc), Some(nrm), Some(mat), label.to_string(), None)
+        }
+    };
+
+    let (sheet_png, uv_checker_png, normals_png, materials_png, renderer_used, gpu_diag) = match opts.renderer {
+        RendererMode::Cpu => render_cpu_bundle("rust-cpu"),
         RendererMode::Gpu => {
             #[cfg(feature = "gpu")]
             {
-                let (png, diag) = crate::render_gpu::render_sheet_gpu(parts, opts.preset, opts.tile_size)?;
-                let name = format!("rust-gpu ({})", diag.adapter);
-                (png, name, Some(diag))
+                let b = crate::render_gpu::render_bundle_gpu(parts, extras, opts.preset, opts.tile_size, !single_file)?;
+                let name = format!("rust-gpu ({})", b.diag.adapter);
+                (b.sheet_png, b.uv_checker_png, b.normals_png, b.materials_png, name, Some(b.diag))
             }
             #[cfg(not(feature = "gpu"))]
             {
@@ -834,17 +1426,17 @@ pub fn render_outputs(
         RendererMode::Auto => {
             #[cfg(feature = "gpu")]
             {
-                match crate::render_gpu::render_sheet_gpu(parts, opts.preset, opts.tile_size) {
-                    Ok((png, diag)) => {
-                        let name = format!("rust-gpu ({})", diag.adapter);
-                        (png, name, Some(diag))
+                match crate::render_gpu::render_bundle_gpu(parts, extras, opts.preset, opts.tile_size, !single_file) {
+                    Ok(b) => {
+                        let name = format!("rust-gpu ({})", b.diag.adapter);
+                        (b.sheet_png, b.uv_checker_png, b.normals_png, b.materials_png, name, Some(b.diag))
                     }
-                    Err(_) => (render_sheet_cpu(parts, opts.preset, opts.tile_size), "rust-cpu (gpu fallback)".into(), None),
+                    Err(_) => render_cpu_bundle("rust-cpu (gpu fallback)"),
                 }
             }
             #[cfg(not(feature = "gpu"))]
             {
-                (render_sheet_cpu(parts, opts.preset, opts.tile_size), "rust-cpu".into(), None)
+                render_cpu_bundle("rust-cpu")
             }
         }
     };
@@ -855,6 +1447,22 @@ pub fn render_outputs(
     files.push(sheet_path.display().to_string());
 
     if !single_file {
+        if let Some(bytes) = uv_checker_png {
+            let p = out.join("uv_checker.png");
+            std::fs::write(&p, bytes).map_err(|e| format!("cannot write {}: {e}", p.display()))?;
+            files.push(p.display().to_string());
+        }
+        if let Some(bytes) = normals_png {
+            let p = out.join("normals.png");
+            std::fs::write(&p, bytes).map_err(|e| format!("cannot write {}: {e}", p.display()))?;
+            files.push(p.display().to_string());
+        }
+        if let Some(bytes) = materials_png {
+            let p = out.join("materials.png");
+            std::fs::write(&p, bytes).map_err(|e| format!("cannot write {}: {e}", p.display()))?;
+            files.push(p.display().to_string());
+        }
+
         let uv_path = out.join("uv_map.png");
         let uv_png = render_uv_map_png(parts, opts.tex_size);
         std::fs::write(&uv_path, uv_png).map_err(|e| format!("cannot write {}: {e}", uv_path.display()))?;
@@ -922,5 +1530,45 @@ mod tests {
         // Uncompressed stored DEFLATE in png_rgb lets us verify exact red bleed pixels appear in IDAT!
         let has_red_bleed = png.windows(3).any(|w| w == [255, 34, 51]);
         assert!(has_red_bleed, "expected red bleed highlight pixels in uv_map.png");
+    }
+
+    #[test]
+    fn cpu_diagnostic_views_produce_distinct_valid_pngs() {
+        let p = test_box();
+        let ex = SceneExtras::default();
+        let pbr = render_mode_sheet_cpu(std::slice::from_ref(&p), &ex, LightingPreset::Studio, 128, ViewMode::Pbr);
+        let uvc = render_mode_sheet_cpu(std::slice::from_ref(&p), &ex, LightingPreset::Studio, 128, ViewMode::UvChecker);
+        let nrm = render_mode_sheet_cpu(std::slice::from_ref(&p), &ex, LightingPreset::Studio, 128, ViewMode::Normals);
+        let mat = render_mode_sheet_cpu(std::slice::from_ref(&p), &ex, LightingPreset::Studio, 128, ViewMode::MaterialGroups);
+        for png in [&pbr, &uvc, &nrm, &mat] {
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        }
+        assert_ne!(uvc, pbr);
+        assert_ne!(nrm, pbr);
+        assert_ne!(mat, pbr);
+        assert_ne!(uvc, nrm);
+        assert!(mat.len() > pbr.len(), "materials.png should include bottom legend bar");
+    }
+
+    #[test]
+    fn rgba_decode_png_max_roundtrip_and_downsample() {
+        let w = 16usize;
+        let h = 16usize;
+        let mut rgb = vec![0u8; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 3;
+                rgb[i] = (x * 16) as u8;
+                rgb[i + 1] = (y * 16) as u8;
+                rgb[i + 2] = 128;
+            }
+        }
+        let encoded = crate::png_rgb(w, h, &rgb);
+        let img = RgbaImage::decode_png_max(&encoded, 8).expect("decode_png_max failed");
+        assert_eq!(img.width, 8);
+        assert_eq!(img.height, 8);
+        assert_eq!(img.data.len(), 8 * 8 * 4);
+        let s = img.sample_bilinear_repeat(0.5, 0.5);
+        assert!(s[2] > 0.45 && s[2] < 0.55 && s[3] > 0.99);
     }
 }

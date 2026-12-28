@@ -348,7 +348,7 @@ fn main() {
             } else {
                 None
             };
-            let rr = shape::render::render_outputs(&a.parts, &render_opts, target, proof.as_ref()).unwrap_or_else(|e| no(1, vec![e]));
+            let rr = shape::render::render_outputs_with_extras(&a.parts, &a.extras, &render_opts, target, proof.as_ref()).unwrap_or_else(|e| no(1, vec![e]));
             stop(0, json!({"ok": true, "triangles": a.parts.iter().map(|p| p.t.len()).sum::<usize>(), "parts": a.parts.len(), "render": rr}))
         }
         ["measure", file] => {
@@ -361,14 +361,14 @@ fn main() {
                 let ok_strict = proof.ok_strict;
                 r["proof"] = serde_json::to_value(&proof).unwrap();
                 if let Some(ref pout) = png_out {
-                    let rr = shape::render::render_outputs(&a.parts, &render_opts, pout, Some(&proof)).unwrap_or_else(|e| no(1, vec![e]));
+                    let rr = shape::render::render_outputs_with_extras(&a.parts, &a.extras, &render_opts, pout, Some(&proof)).unwrap_or_else(|e| no(1, vec![e]));
                     r["render"] = serde_json::to_value(&rr).unwrap();
                 }
                 if f_strict && !ok_strict {
                     stop(1, r);
                 }
             } else if let Some(ref pout) = png_out {
-                let rr = shape::render::render_outputs(&a.parts, &render_opts, pout, None).unwrap_or_else(|e| no(1, vec![e]));
+                let rr = shape::render::render_outputs_with_extras(&a.parts, &a.extras, &render_opts, pout, None).unwrap_or_else(|e| no(1, vec![e]));
                 r["render"] = serde_json::to_value(&rr).unwrap();
             }
             stop(0, r)
