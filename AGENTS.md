@@ -2,7 +2,7 @@
 purpose: Vision, architecture rules, and where things are in gen3d, for agents
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-26
+last-reviewed: 2026-12-28
 ---
 
 # Agents working on gen3d
@@ -37,7 +37,7 @@ assets on demand** for its project.
   first. Change `README.md` in the same commit as the change it describes.
 - **Project memory**: Hindsight `shared`, tag `project:gen3d`. Recall with that tag before starting; retain
   observations with `project:gen3d`, `by:<you>`, `status:unverified` (Hermes specialists hand them to HaBB).
-- **Deploy / run**: `cargo build --release`; `cargo test --workspace`. `crates/gen3d/tests/sweep.rs` puts random ordinary specs through every
+- **Deploy / run**: `cargo build --release`; `cargo test --workspace` (one Cargo writer at a time on Windows; see `docs/standing-rules.md` and `docs/runbooks/bake-and-audit.md` for preview-first bake/audit waves). `crates/gen3d/tests/sweep.rs` puts random ordinary specs through every
   generator and fails on any mesh fault; run one with `cargo test --test sweep -- lever`. A push to `main` deploys nothing.
 - **Before adding a generator**: first check whether the need is a missing **geometry kernel**, a **reusable sub-assembly /
   mount**, or a **scene/pack composition** of existing parts. Every new public generator starts with its brief, before

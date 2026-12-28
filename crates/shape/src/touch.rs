@@ -146,6 +146,43 @@ impl Part {
     }
 }
 
+/// Verify that all non-separable parts form one physically connected assembly
+/// (either `touch(a, b)` or `min_distance(a, b) <= max_gap_mm`).
+pub fn assembly_connected(parts: &[Part], separable: &[&str], max_gap_mm: f64) -> Result<(), String> {
+    if parts.len() <= 1 {
+        return Ok(());
+    }
+    let sep: std::collections::HashSet<&str> = separable.iter().copied().collect();
+    let active: Vec<&Part> = parts.iter().filter(|p| !sep.contains(p.name.as_str())).collect();
+    if active.len() <= 1 {
+        return Ok(());
+    }
+    let mut visited = vec![false; active.len()];
+    let mut q = std::collections::VecDeque::from([0usize]);
+    visited[0] = true;
+    while let Some(i) = q.pop_front() {
+        for j in 0..active.len() {
+            if visited[j] {
+                continue;
+            }
+            if touch(active[i], active[j]) || min_distance(active[i], active[j]) <= max_gap_mm {
+                visited[j] = true;
+                q.push_back(j);
+            }
+        }
+    }
+    let floating: Vec<&str> = active
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !visited[*i])
+        .map(|(_, p)| p.name.as_str())
+        .collect();
+    if !floating.is_empty() {
+        return Err(format!("floating/disconnected parts (gap > {max_gap_mm} mm): {floating:?}"));
+    }
+    Ok(())
+}
+
 /// True when two solids touch, cross, or one lies inside the other.
 pub fn touch(a: &Part, b: &Part) -> bool {
     let ((a0, a1), (b0, b1)) = (a.bounds(), b.bounds());
@@ -1145,5 +1182,15 @@ mod tests {
         combined.uv.extend(inner.uv);
         assert!(outer.interior_or_non_manifold_check().is_none());
         assert!(combined.interior_or_non_manifold_check().is_some());
+    }
+
+    #[test]
+    fn assembly_connected_detects_floating_and_ignores_separable() {
+        let base = box_part("base", [-20.0, -20.0, 0.0], [20.0, 20.0, 10.0]);
+        let stud = box_part("stud", [-5.0, -5.0, 10.2], [5.0, 5.0, 20.0]);
+        let floating = box_part("floating", [50.0, 0.0, 0.0], [60.0, 10.0, 10.0]);
+        assert!(assembly_connected(&[base.clone(), stud.clone()], &[], 0.6).is_ok());
+        assert!(assembly_connected(&[base.clone(), stud.clone(), floating.clone()], &[], 0.6).is_err());
+        assert!(assembly_connected(&[base, stud, floating], &["floating"], 0.6).is_ok());
     }
 }

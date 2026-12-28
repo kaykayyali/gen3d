@@ -17,7 +17,7 @@ Pillow, as the skill's scrape.py does.
 
 Wear is painted from the shape of the part, with one setting, --worn: wear.py, described in WEAR.md.
 """
-import argparse, array, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, array, contextlib, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 
@@ -113,7 +113,7 @@ def finishes(mats, scene_mats, worn):
         if not (s and "finish" in s):
             made_l = (f.get("made_of") or "").lower()
             n_l = n.lower()
-            if (made_l == "ground_steel" or any(tok in n_l for tok in PASSIVATED_TOKENS)) and _amt(w.get("rust", 0.0)) < 0.25:
+            if made_l == "ground_steel" or any(tok in n_l for tok in PASSIVATED_TOKENS):
                 f["corrosion"] = False
                 w.pop("rust", None)
         st = stuff(f)
@@ -160,8 +160,9 @@ def finishes(mats, scene_mats, worn):
                     else:
                         wear_out[k] = 0.0
             else:
+                # Missing wear keys scale with requested `worn` (and respect corrosion=False), never force 1.0
                 for k in LAYERS[st]:
-                    wear_out[k] = 1.0
+                    wear_out[k] = 0.0 if (k == "rust" and not _is_corroding(f)) else round(worn, 3)
             f["wear"] = wear_out
         out[n] = f
     return out
@@ -541,12 +542,41 @@ def half_diagonal(path):
     return 500.0 * sum((y - x) ** 2 for x, y in zip(lo, hi)) ** 0.5
 
 
+@contextlib.contextmanager
+def _tc_gpu_lock():
+    """Cross-process lock around TextureCraft GPU bakes so concurrent runs do not multiply stalls."""
+    lock_path = Path(tempfile.gettempdir()) / "gen3d_tc_gpu.lock"
+    with open(lock_path, "a+", encoding="utf-8") as fh:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.5)
+            try:
+                yield
+            finally:
+                fh.seek(0)
+                with contextlib.suppress(OSError):
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
 def _emit_report(payload, report_path=None):
     txt = json.dumps(payload, indent=1)
     if report_path:
         rp = Path(report_path)
         rp.parent.mkdir(parents=True, exist_ok=True)
-        tmp = rp.with_name(f".{rp.name}.{os.getpid()}.tmp")
+        tmp = rp.with_name(f".{rp.name}.{os.getpid()}.{time.time_ns()}.tmp")
         tmp.write_text(txt + "\n", encoding="utf-8")
         os.replace(tmp, rp)
     print(txt, flush=True)
@@ -604,8 +634,9 @@ def main():
         if not pictures: pictures.update(wear.masks(path, out_dir, size, worn, report=seen, only_kinds=only_kinds))
         return {m: pictures[Path(out_dir).name][m] for m in amounts if m in pictures.get(Path(out_dir).name, {})}
     tc.UNDER, scrape.masks = set(wear.KINDS), shaped
-    rep = tc.bake(uv, fin, work / "tc", A.size,
-                  base_dir=Path(A.scene).parent if A.scene != "-" else Path("."))
+    with _tc_gpu_lock():
+        rep = tc.bake(uv, fin, work / "tc", A.size,
+                      base_dir=Path(A.scene).parent if A.scene != "-" else Path("."))
     t1 = time.time()
     missing = retarget(A.glb, rep["textured_glb"], A.out, A.size)
     diag = feature_diagnostics(fin, per_mm, A.size)

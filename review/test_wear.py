@@ -314,6 +314,30 @@ class Milestone1B(unittest.TestCase):
         parsed = bake.json.loads(rp.read_text(encoding="utf-8"))
         self.assertEqual(parsed, {"ok": True, "size": 2048})
 
+    def test_t4_passivated_high_rust_empty_wear_scaling_and_t6_early_exit(self):
+        mats = [
+            {"name": "M_Screw_BlackOxide", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "steel", "wear": {"rust": 0.65, "dirt": 0.2}}}, "pbrMetallicRoughness": {"metallicFactor": 0.85, "roughnessFactor": 0.32}},
+            {"name": "M_Screw_ForcedRust", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "steel", "wear": {"rust": 0.65}}}, "pbrMetallicRoughness": {"metallicFactor": 0.85, "roughnessFactor": 0.32}},
+            {"name": "M_Unclassified_Raw", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.5}},
+        ]
+        # Force explicit scene corrosion: True on M_Screw_ForcedRust via scene_mats
+        fin = bake.finishes(mats, {"Screw_ForcedRust": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "steel", "wear": {"rust": 0.65}}}}, 0.4)
+        self.assertEqual(fin["M_Screw_BlackOxide"]["wear"].get("rust", 0.0), 0.0)
+        self.assertGreater(fin["M_Screw_ForcedRust"]["wear"].get("rust", 0.0), 0.0)
+        # Empty wear dict on unclassified / bare-steel material must scale by requested `worn` (0.4), never force 1.0
+        mats_empty = [
+            {"name": "M_Unclassified_Raw", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.5}},
+            {"name": "M_Unclassified_Steel", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "steel"}}, "pbrMetallicRoughness": {"metallicFactor": 1.0, "roughnessFactor": 0.4}},
+        ]
+        fin_empty = bake.finishes(mats_empty, {}, 0.4)
+        self.assertEqual(fin_empty["M_Unclassified_Raw"]["wear"]["dirt"], 0.4)
+        self.assertEqual(fin_empty["M_Unclassified_Steel"]["wear"]["rust"], 0.4)
+        self.assertEqual(fin_empty["M_Unclassified_Steel"]["wear"]["dirt"], 0.4)
+        self.assertEqual(fin["M_Unclassified_Raw"]["wear"]["dirt"], 0.4)
+        # T6: empty only_kinds must short-circuit before Shape() even on a missing GLB path
+        out = wear.masks("nonexistent_model_should_not_be_opened.glb", Path(self.dir.name), size=64, worn=0.5, only_kinds={"M_Optic": set()})
+        self.assertEqual(out, {k: {} for k in wear.KINDS})
+
 
 if __name__ == "__main__":
     unittest.main()

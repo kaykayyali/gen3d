@@ -2,7 +2,7 @@
 purpose: Rules for gen3d that no tool enforces (so they are not ADRs)
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-26
+last-reviewed: 2026-12-28
 ---
 
 # Standing rules
@@ -15,3 +15,8 @@ last-reviewed: 2026-12-26
 - One rigid thing leaves its generator as one outer skin a material (Kay, 2026-12-22: "They should be getting merged so that there's one uniform outer geometry, and we also don't have any unseen internal geometry"). The program does it (`shape::csg::merge`) for every item; parts that turn on each other (a door on its hinge, the links of a chain) stay apart, and a script says so with `moves` in its `help()`. The report names what could not be merged under `not_merged`, and the sweep fails unless it is empty.
 - Wear goes where the thing would scrape: evenly along the outside edges, less on the inside, never only on the corners (Kay, 2026-12-22: "the scraping would happen a little more uniformly on the outside edges and less on the inside edges, not only on the corners").
 - Blender renders on a graphics card, on whatever machine it runs (Kay, 2026-12-22: "by default we should be looking to run the Blender jobs on GPU ... it's always faster. Even 2 seconds, it adds up when there's 40 models being run through"). Every review render goes through `review/blender.sh`, which does this. The machine is not part of gen3d (Kay, 2026-12-22: "The target machine is not embedded in the project. That is determined by project"): the project that uses it sets `LOOK_HOST`; unset, it is the machine the script runs on. A new Blender script takes its device from `review/render_device.py`. A line `RENDER WARNING: on the CPU` in the output is a fault to fix. Take only the pictures the question needs: many for a new generator, few to check an asset.
+- **Assembly connectivity gates bakes.** Closed meshes and empty `not_merged` never prove a multi-part assembly is physically connected. Pass `shape::touch` checks (`mating_contact` / `attachment_connected` / `no_penetration` / `opening_clear` / `swept_clearance` / `assembly_connected`) and measure `make.json` specs (clearances, counts, `Site` bounds) from exported `Part` geometry before running `studio.sh --bake`.
+- **Preview-first, parallel pre-flight, serialized GPU bakes.** Follow `docs/runbooks/bake-and-audit.md`: run `studio.sh --preview` (up to 3 concurrent) and parallel CPU `mesh_check.py --self-intersections --strict --coplanar-budget 10000000` before `--bake --size 2048`. Keep fast UV packing default (`--exact-uv` for final hero sign-off only); serialize TextureCraft GPU bakes to one slot (`--cpu-bake` / `TC_CPU_BAKE=1` when stalls hit); stream finished GLBs to independent audit while remaining assets bake.
+- **Cap solver & parameter-tuning loops (`<= 15 min` or 3 attempts).** If a solver/tolerance loop still needs ad-hoc post-solve patching after 3 attempts or 15 minutes without monotonic improvement, stop tuning, strip debug prints, decouple independent bakes, and pivot the representation.
+- **One Cargo writer on Windows (`WhiteBoi`).** Never run overlapping `cargo build` / `cargo test` commands against the same `target/` (MSVC `.pdb`/`.exe` locks); run targeted filters sequentially through one owner.
+- **Track multi-generator workstreams and systemic defects in Gitea issues** (`kaykayyali/gen3d`, per `SDLC.md`).

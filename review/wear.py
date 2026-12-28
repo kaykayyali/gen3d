@@ -449,6 +449,12 @@ def paint(s, x, n, pc, worn, run, only_kinds=None, run_tree=None, workers=-1):
 
 def masks(path, out_dir, size=2048, worn=0.5, seed=7, only=None, report=None, only_kinds=None):
     """Writes <material>_<kind>.png for every material and requested kind; returns {kind: {material: (file, share)}}."""
+    if only_kinds is not None:
+        check_mats = list(only) if only is not None else (list(only_kinds.keys()) if isinstance(only_kinds, dict) else None)
+        if check_mats is not None and not any((only_kinds.get(m, ()) if isinstance(only_kinds, dict) else only_kinds) for m in check_mats):
+            return {k: {} for k in KINDS}
+        if not isinstance(only_kinds, dict) and not only_kinds:
+            return {k: {} for k in KINDS}
     s = Shape(path, seed)
     def kinds_for(m):
         if only_kinds is None:
