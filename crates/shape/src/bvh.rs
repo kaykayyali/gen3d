@@ -482,6 +482,11 @@ impl MeshBvh {
 
     /// Dual-BVH self-broadphase returning unique pairs `(i, j)` with `i < j` into `self.tris`.
     pub fn self_overlap_pairs(&self) -> Vec<(usize, usize)> {
+        self.self_overlap_pairs_pad(1e-7)
+    }
+
+    /// Dual-BVH self-broadphase returning unique pairs `(i, j)` with `i < j` whose AABBs overlap within `pad`.
+    pub fn self_overlap_pairs_pad(&self, pad: f64) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
         if self.nodes.is_empty() {
             return out;
@@ -490,7 +495,7 @@ impl MeshBvh {
         while let Some((ia, ib)) = stack.pop() {
             let na = &self.nodes[ia];
             let nb = &self.nodes[ib];
-            if ia != ib && !aabb_overlap_pad(na.lo, na.hi, nb.lo, nb.hi, 1e-7) {
+            if ia != ib && !aabb_overlap_pad(na.lo, na.hi, nb.lo, nb.hi, pad) {
                 continue;
             }
             if ia == ib {
@@ -498,7 +503,7 @@ impl MeshBvh {
                     let end = na.start + na.count;
                     for i in na.start..end {
                         for j in i + 1..end {
-                            if aabb_overlap_pad(self.tris[i].lo, self.tris[i].hi, self.tris[j].lo, self.tris[j].hi, 1e-7) {
+                            if aabb_overlap_pad(self.tris[i].lo, self.tris[i].hi, self.tris[j].lo, self.tris[j].hi, pad) {
                                 out.push((i, j));
                             }
                         }
@@ -513,7 +518,7 @@ impl MeshBvh {
                     (true, true) => {
                         for i in na.start..na.start + na.count {
                             for j in nb.start..nb.start + nb.count {
-                                if aabb_overlap_pad(self.tris[i].lo, self.tris[i].hi, self.tris[j].lo, self.tris[j].hi, 1e-7) {
+                                if aabb_overlap_pad(self.tris[i].lo, self.tris[i].hi, self.tris[j].lo, self.tris[j].hi, pad) {
                                     out.push(if i < j { (i, j) } else { (j, i) });
                                 }
                             }

@@ -584,6 +584,18 @@ def _tc_gpu_lock():
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+def _find_gen3d_bin():
+    env_bin = os.environ.get("GEN3D_BIN")
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    repo_root = Path(__file__).resolve().parent.parent
+    exe = "gen3d.exe" if os.name == "nt" else "gen3d"
+    for cand in (repo_root / "target" / "release" / exe, repo_root / "target" / "debug" / exe):
+        if cand.is_file():
+            return str(cand)
+    return shutil.which("gen3d")
+
+
 def _emit_report(payload, report_path=None):
     txt = json.dumps(payload, indent=1)
     if report_path:
@@ -601,7 +613,8 @@ def main():
     ap.add_argument("--size", type=int, default=0, help="texels a side; by default as many as give every material DENSITY, 1024 to 4096"); ap.add_argument("--keep")
     ap.add_argument("--worn", type=float, help="how worn: 0 new, 0.5 years of use, 1 neglected; else the scene's \"worn\", else what its \"condition\" stands for, else 0.5")
     ap.add_argument("--exact-uv", action="store_true", help="the original, slower UV packing, for a picture-perfect model")
-    ap.add_argument("--full-check", action="store_true", help="also prove the mesh, slowly: for a new or changed generator")
+    ap.add_argument("--full-check", action="store_true", help="also prove the mesh (pure-Rust BVH fast path by default; pass --blender-check for legacy Blender mesh_check.py)")
+    ap.add_argument("--blender-check", action="store_true", help="with --full-check, force legacy Blender mesh_check.py instead of pure-Rust gen3d measure --proof")
     ap.add_argument("--report", help="write bake report JSON atomically to this path")
     A = ap.parse_args()
     t0 = time.time()
@@ -620,21 +633,48 @@ def main():
     if not A.size: A.size = next((n for n in (1024, 2048) if n * min(per_mm.values()) >= DENSITY), 4096)
     gate = subprocess.run([sys.executable, str(SKILL / "uv_report.py"), str(uv), "--size", str(A.size), "--json"], capture_output=True, text=True)
     uvr = json.loads(gate.stdout)
-    # HaBB's mesh and UV proof (texture-bake mesh_check.py): surfaces crossing themselves (an inside-out cap), same-facing
-    # coplanar faces, degenerate or zero-UV triangles, UV overlaps over a quarter texel, folded UV triangles, stretch.
-    # Only with --full-check.
-    mesh, proven = {}, True
+    # Mesh and UV proof (8 strict gates): pure-Rust BVH (`gen3d measure --proof --uv-packed --strict`) by default,
+    # falling back to legacy Blender `mesh_check.py` when `--blender-check` is set or no gen3d binary is available.
+    mesh, proven, mesh_gate_label = {}, True, "not run"
     if A.full_check:
-        mc = subprocess.run([sys.executable, str(SKILL / "mesh_check.py"), "--glb", str(uv), "--self-intersections", "--strict",
-                             "--texture-size", str(A.size), "--coplanar-budget", "10000000"], capture_output=True, text=True)
-        line = next((l for l in mc.stdout.splitlines() if l.startswith("GEOMETRY_REPORT ")), "")
-        mesh = json.JSONDecoder().raw_decode(line[len("GEOMETRY_REPORT "):])[0] if line else {"error": (mc.stdout + mc.stderr)[-1500:]}
-        proven = mc.returncode == 0
+        gen3d_bin = None if A.blender_check else _find_gen3d_bin()
+        if gen3d_bin:
+            mc = subprocess.run(
+                [gen3d_bin, "measure", str(uv), "--proof", "--uv-packed", "--strict", "--size", str(A.size)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            try:
+                rep_proof = json.loads(mc.stdout).get("proof", {})
+                si = rep_proof.get("self_intersections", {})
+                uvp = rep_proof.get("uvs", {})
+                mesh = {
+                    "same_mesh_crossings": si.get("same_mesh_crossings", 0),
+                    "coplanar_pairs": si.get("coplanar_pairs", 0),
+                    "degenerate_triangles": si.get("degenerate_triangles", 0),
+                    "zero_area_uv": uvp.get("total_zero_area_uv", 0),
+                    "uv_outside_0_1": uvp.get("total_outside_0_1", 0),
+                    "uv_overlap_pairs": uvp.get("total_overlap_pairs", 0),
+                    "uv_folded_triangles": uvp.get("total_folded_uv", 0),
+                    "max_part_p90_stretch": uvp.get("max_part_p90_stretch", 0.0),
+                    "crossing_samples": si.get("crossing_samples", []),
+                    "coplanar_samples": si.get("coplanar_samples", []),
+                }
+            except json.JSONDecodeError:
+                mesh = {"error": (mc.stdout + mc.stderr)[-1500:]}
+            proven = mc.returncode == 0
+            mesh_gate_label = "pass (rust-bvh)" if proven else "fail"
+        else:
+            mc = subprocess.run([sys.executable, str(SKILL / "mesh_check.py"), "--glb", str(uv), "--self-intersections", "--strict",
+                                 "--texture-size", str(A.size), "--coplanar-budget", "10000000"], capture_output=True, text=True)
+            line = next((l for l in mc.stdout.splitlines() if l.startswith("GEOMETRY_REPORT ")), "")
+            mesh = json.JSONDecoder().raw_decode(line[len("GEOMETRY_REPORT "):])[0] if line else {"error": (mc.stdout + mc.stderr)[-1500:]}
+            proven = mc.returncode == 0
+            mesh_gate_label = "pass (blender)" if proven else "fail"
     if gate.returncode or not proven:
-        keys = ("same_mesh_crossings", "coplanar_pairs", "degenerate_triangles", "zero_area_uv", "uv_overlap_pairs", "uv_folded_triangles", "truncated", "error")
+        keys = ("same_mesh_crossings", "coplanar_pairs", "degenerate_triangles", "zero_area_uv", "uv_outside_0_1", "uv_overlap_pairs", "uv_folded_triangles", "max_part_p90_stretch", "crossing_samples", "coplanar_samples", "truncated", "error")
         _emit_report({"ok": False, "out": None, "refused": "the UV or mesh gate failed; nothing was baked",
                       "uv_gate": "pass" if gate.returncode == 0 else {m: x for m, x in uvr.items() if not x["pass"]},
-                      "mesh_gate": ("pass" if A.full_check else "not run") if proven else {k: (mesh.get(k) if not isinstance(mesh.get(k), list) else mesh[k][:8]) for k in keys if mesh.get(k)},
+                      "mesh_gate": (mesh_gate_label if A.full_check else "not run") if proven else {k: (mesh.get(k) if not isinstance(mesh.get(k), list) else mesh[k][:8]) for k in keys if mesh.get(k)},
                       "uv_glb": str(uv)}, A.report)
         sys.exit(1)
     worn = how_worn(A.worn, scene)
@@ -656,7 +696,7 @@ def main():
     diag = feature_diagnostics(fin, per_mm, A.size)
     ok = rep["ok"] and missing == 0
     _emit_report({"ok": ok, "out": A.out, "texture_sets": rep["texture_sets"], "triangles_without_uv": missing,
-                  "uv_gate": "pass", "mesh_gate": "pass" if A.full_check else "not run: --full-check", "size": A.size,
+                  "uv_gate": "pass", "mesh_gate": mesh_gate_label if A.full_check else "not run: --full-check", "size": A.size,
                   "texels_per_mm": diag["macro_texels_per_mm"], **diag,
                   "uv_packing": packed.get("packing"), **({"warning": warning} if warning else {}), "stalls": rep["stalls"], "worn": {"setting": worn, **seen, "share": rep["worn"]},
                   "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},

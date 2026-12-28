@@ -338,6 +338,23 @@ class Milestone1B(unittest.TestCase):
         out = wear.masks("nonexistent_model_should_not_be_opened.glb", Path(self.dir.name), size=64, worn=0.5, only_kinds={"M_Optic": set()})
         self.assertEqual(out, {k: {} for k in wear.KINDS})
 
+    def test_find_gen3d_bin_and_blender_check_flag(self):
+        import os
+        from unittest import mock
+        d = Path(self.dir.name)
+        fake_bin = d / "fake_gen3d.exe"
+        fake_bin.write_bytes(b"")
+        with mock.patch.dict(os.environ, {"GEN3D_BIN": str(fake_bin)}, clear=False):
+            self.assertEqual(bake._find_gen3d_bin(), str(fake_bin))
+        with mock.patch.dict(os.environ, {"GEN3D_BIN": str(d / "does_not_exist.exe")}, clear=False):
+            with mock.patch.object(Path, "is_file", return_value=False):
+                with mock.patch.object(bake.shutil, "which", return_value=None):
+                    self.assertIsNone(bake._find_gen3d_bin())
+        # Verify --blender-check CLI flag is accepted by bake.py argument parser.
+        src = (Path(__file__).resolve().parent / "bake.py").read_text(encoding="utf-8")
+        self.assertIn('"--blender-check"', src)
+        self.assertIn('"--uv-packed"', src)
+
 
 if __name__ == "__main__":
     unittest.main()

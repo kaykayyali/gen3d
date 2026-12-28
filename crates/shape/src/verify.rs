@@ -2,7 +2,7 @@
 use crate::bvh::MeshBvh;
 use crate::*;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
 
 #[derive(Clone, Debug)]
@@ -12,6 +12,8 @@ pub struct VerifyOpts {
     pub ground_tol_mm: f64,
     pub connect_gap_mm: f64,
     pub uv_overlap_texels: f64,
+    pub max_uv_stretch: f64,
+    pub uv_packed: bool,
 }
 
 impl Default for VerifyOpts {
@@ -22,9 +24,20 @@ impl Default for VerifyOpts {
             ground_tol_mm: 2.0,
             connect_gap_mm: crate::touch::TOUCH_MM,
             uv_overlap_texels: 0.25,
+            max_uv_stretch: 2.0,
+            uv_packed: false,
         }
     }
 }
+
+/// Matching `mesh_check.py`: MIN_AREA = 1e-12 m² = 1e-6 mm² (`cross.length <= 2 * MIN_AREA`).
+const DEGEN_CROSS_MM2: f64 = 2.0e-6;
+/// Matching `mesh_check.py`: DIST = 1e-5 m = 0.01 mm.
+const COPLANAR_DIST_MM: f64 = 0.01;
+/// Matching `mesh_check.py`: ANGLE = 0.99999.
+const COPLANAR_COS: f64 = 0.99999;
+/// Matching `mesh_check.py`: `abs((b-a) x (c-a)) <= 1e-10` -> `|tri_area_2d| <= 5e-11`.
+const ZERO_UV_AREA: f64 = 5.0e-11;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct MaterialUvReport {
@@ -42,8 +55,12 @@ pub struct MaterialUvReport {
 pub struct UvCheckReport {
     pub tex_size: u32,
     pub total_zero_area_uv: usize,
+    pub total_outside_0_1: usize,
     pub total_folded_uv: usize,
     pub total_overlap_pairs: usize,
+    pub max_part_p90_stretch: f64,
+    pub parts_folded_uv: BTreeMap<String, usize>,
+    pub parts_over_stretch: BTreeMap<String, f64>,
     pub materials: BTreeMap<String, MaterialUvReport>,
 }
 
@@ -51,6 +68,8 @@ pub struct UvCheckReport {
 pub struct MeshProofReport {
     pub same_mesh_crossings: usize,
     pub coplanar_pairs: usize,
+    pub same_mesh_coplanar_pairs: usize,
+    pub degenerate_triangles: usize,
     pub crossing_samples: Vec<String>,
     pub coplanar_samples: Vec<String>,
 }
@@ -334,8 +353,8 @@ fn uv_triangle_stretch(pts: [V3; 3], uv: [[f64; 2]; 3]) -> Option<f64> {
     Some((lam_max / lam_min).sqrt())
 }
 
-/// Pure-Rust UV report matching `uv_report.py` + `mesh_check.py` Jacobian stretch and 2D BVH overlap checks.
-pub fn check_uvs(parts: &[Part], tex_size: u32, overlap_texels: f64) -> UvCheckReport {
+/// Pure-Rust UV report matching `uv_report.py` + `mesh_check.py` (per-part folds & p90 stretch, per-material 2D BVH overlaps).
+pub fn check_uvs(parts: &[Part], tex_size: u32, overlap_texels: f64, max_uv_stretch: f64) -> UvCheckReport {
     struct Accum {
         triangles: usize,
         zero_area_uv: usize,
@@ -348,6 +367,12 @@ pub fn check_uvs(parts: &[Part], tex_size: u32, overlap_texels: f64) -> UvCheckR
         uv_tris: Vec<UvTri2>,
     }
     let mut by_mat: BTreeMap<String, Accum> = BTreeMap::new();
+    let mut parts_folded_uv: BTreeMap<String, usize> = BTreeMap::new();
+    let mut parts_over_stretch: BTreeMap<String, f64> = BTreeMap::new();
+    let mut total_outside = 0usize;
+    let mut total_folded = 0usize;
+    let mut max_part_p90 = 1.0_f64;
+
     for p in parts {
         let acc = by_mat.entry(p.material.name.to_string()).or_insert_with(|| Accum {
             triangles: 0,
@@ -360,44 +385,73 @@ pub fn check_uvs(parts: &[Part], tex_size: u32, overlap_texels: f64) -> UvCheckR
             stretches: Vec::new(),
             uv_tris: Vec::new(),
         });
+        let (mut p_pos, mut p_neg) = (0usize, 0usize);
+        let mut p_stretches = Vec::new();
         for (tri, uv) in p.t.iter().zip(&p.uv) {
-            acc.triangles += 1;
             let pts = tri.map(|k| p.v[k as usize]);
-            let wa = 0.5 * len(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0])));
+            let wa2 = len(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0])));
+            // Match mesh_check.py: skip degenerate 3D triangles for UV checks.
+            if wa2 <= DEGEN_CROSS_MM2 {
+                continue;
+            }
+            acc.triangles += 1;
+            let wa = 0.5 * wa2;
             let sa = tri_area_2d(uv[0], uv[1], uv[2]);
             acc.world_area += wa;
             acc.uv_area += sa.abs();
-            if sa.abs() <= 1e-12 {
-                acc.zero_area_uv += 1;
-            } else if sa > 0.0 {
-                acc.pos_wind += 1;
-            } else {
-                acc.neg_wind += 1;
-            }
             if uv.iter().any(|q| q[0] < -1e-6 || q[0] > 1.0 + 1e-6 || q[1] < -1e-6 || q[1] > 1.0 + 1e-6) {
                 acc.outside_0_1 += 1;
+                total_outside += 1;
+            }
+            if sa.abs() <= ZERO_UV_AREA {
+                acc.zero_area_uv += 1;
+                continue;
+            }
+            if sa > 0.0 {
+                acc.pos_wind += 1;
+                p_pos += 1;
+            } else {
+                acc.neg_wind += 1;
+                p_neg += 1;
             }
             if let Some(st) = uv_triangle_stretch(pts, *uv) {
                 acc.stretches.push(st);
+                p_stretches.push(st);
             }
-            if sa.abs() > 1e-12 {
+            // Match mesh_check.py: per-material UV overlap check skips tris strictly outside [0, 1].
+            if uv.iter().all(|q| q[0] >= 0.0 && q[0] <= 1.0 && q[1] >= 0.0 && q[1] <= 1.0) {
                 let lo = [uv[0][0].min(uv[1][0]).min(uv[2][0]), uv[0][1].min(uv[1][1]).min(uv[2][1])];
                 let hi = [uv[0][0].max(uv[1][0]).max(uv[2][0]), uv[0][1].max(uv[1][1]).max(uv[2][1])];
                 let c = [(uv[0][0] + uv[1][0] + uv[2][0]) / 3.0, (uv[0][1] + uv[1][1] + uv[2][1]) / 3.0];
                 acc.uv_tris.push(UvTri2 { lo, hi, c, uv: *uv });
             }
         }
+        let p_folded = p_pos.min(p_neg);
+        if p_folded > 0 {
+            *parts_folded_uv.entry(p.name.clone()).or_insert(0) += p_folded;
+            total_folded += p_folded;
+        }
+        if !p_stretches.is_empty() {
+            p_stretches.sort_by(f64::total_cmp);
+            let idx = (p_stretches.len() - 1).min((p_stretches.len() as f64 * 0.90) as usize);
+            let p90 = p_stretches[idx];
+            max_part_p90 = max_part_p90.max(p90);
+            if p90 > max_uv_stretch {
+                parts_over_stretch.insert(p.name.clone(), round3(p90));
+            }
+        }
     }
     let min_overlap_area = overlap_texels / ((tex_size as f64) * (tex_size as f64));
     let mut materials = BTreeMap::new();
-    let (mut total_zero, mut total_folded, mut total_overlaps) = (0, 0, 0);
+    let (mut total_zero, mut total_overlaps) = (0, 0);
     for (name, mut acc) in by_mat {
         acc.stretches.sort_by(f64::total_cmp);
-        let p90 = acc
-            .stretches
-            .get(((acc.stretches.len().saturating_sub(1)) as f64 * 0.90) as usize)
-            .copied()
-            .unwrap_or(1.0);
+        let p90 = if acc.stretches.is_empty() {
+            1.0
+        } else {
+            let idx = (acc.stretches.len() - 1).min((acc.stretches.len() as f64 * 0.90) as usize);
+            acc.stretches[idx]
+        };
         let max_st = acc.stretches.last().copied().unwrap_or(1.0);
         let folded = acc.pos_wind.min(acc.neg_wind);
         let texels_per_mm = if acc.world_area > 1e-9 {
@@ -405,13 +459,8 @@ pub fn check_uvs(parts: &[Part], tex_size: u32, overlap_texels: f64) -> UvCheckR
         } else {
             0.0
         };
-        let overlap_pairs = if acc.outside_0_1 == 0 {
-            count_uv_overlaps(acc.uv_tris, min_overlap_area)
-        } else {
-            0
-        };
+        let overlap_pairs = count_uv_overlaps(acc.uv_tris, min_overlap_area);
         total_zero += acc.zero_area_uv;
-        total_folded += folded;
         total_overlaps += overlap_pairs;
         materials.insert(
             name,
@@ -430,86 +479,152 @@ pub fn check_uvs(parts: &[Part], tex_size: u32, overlap_texels: f64) -> UvCheckR
     UvCheckReport {
         tex_size,
         total_zero_area_uv: total_zero,
+        total_outside_0_1: total_outside,
         total_folded_uv: total_folded,
         total_overlap_pairs: total_overlaps,
+        max_part_p90_stretch: round3(max_part_p90),
+        parts_folded_uv,
+        parts_over_stretch,
         materials,
     }
 }
 
-/// Pure-Rust BVH self-intersection and same-facing coplanar overlap check.
+/// Pure-Rust BVH self-intersection, degenerate-triangle, and inter-part same-facing coplanar overlap check
+/// matching `mesh_check.py`.
 pub fn check_self_intersections(parts: &[Part]) -> MeshProofReport {
     let mut crossings = 0usize;
-    let mut coplanar = 0usize;
+    let mut same_mesh_coplanar = 0usize;
+    let mut degenerate = 0usize;
     let mut cross_samples = Vec::new();
     let mut cop_samples = Vec::new();
+    let mut seen_cop_parts: HashSet<(usize, usize)> = HashSet::new();
+
     for p in parts {
-        if p.t.len() < 2 {
+        for tri in &p.t {
+            let pts = tri.map(|k| p.v[k as usize]);
+            if len(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0]))) <= DEGEN_CROSS_MM2 {
+                degenerate += 1;
+            }
+        }
+    }
+
+    let bvh = MeshBvh::from_parts(parts);
+    for (i, j) in bvh.self_overlap_pairs_pad(COPLANAR_DIST_MM) {
+        let ta = &bvh.tris[i];
+        let tb = &bvh.tris[j];
+        let ea2 = len(cross(sub(ta.pts[1], ta.pts[0]), sub(ta.pts[2], ta.pts[0])));
+        let eb2 = len(cross(sub(tb.pts[1], tb.pts[0]), sub(tb.pts[2], tb.pts[0])));
+        if ea2 <= DEGEN_CROSS_MM2 || eb2 <= DEGEN_CROSS_MM2 {
             continue;
         }
-        let bvh = MeshBvh::from_part(p);
-        for (i, j) in bvh.self_overlap_pairs() {
-            let ta = &bvh.tris[i];
-            let tb = &bvh.tris[j];
-            let ia = p.t[ta.tri_idx];
-            let ib = p.t[tb.tri_idx];
-            if ia.iter().any(|va| ib.contains(va)) {
+        if ta.part_idx != tb.part_idx {
+            let pair = if ta.part_idx < tb.part_idx { (ta.part_idx, tb.part_idx) } else { (tb.part_idx, ta.part_idx) };
+            if seen_cop_parts.contains(&pair) {
                 continue;
             }
             let n_dot = dot(ta.nrm, tb.nrm);
-            let n_cross = len(cross(ta.nrm, tb.nrm));
-            if n_cross < 1e-5 {
-                // Only same-facing coplanar pairs count as z-fighting (back-to-back contacts pass).
-                if n_dot > 0.9999 && dot(sub(tb.pts[0], ta.pts[0]), ta.nrm).abs() < 1e-4 {
-                    let drop_axis = if ta.nrm[0].abs() >= ta.nrm[1].abs() && ta.nrm[0].abs() >= ta.nrm[2].abs() {
-                        0
-                    } else if ta.nrm[1].abs() >= ta.nrm[2].abs() {
-                        1
-                    } else {
-                        2
-                    };
-                    let proj = |q: V3| match drop_axis {
-                        0 => [q[1], q[2]],
-                        1 => [q[0], q[2]],
-                        _ => [q[0], q[1]],
-                    };
-                    if tri_overlap_area_2d(ta.pts.map(proj), tb.pts.map(proj)) > 1e-6 {
-                        coplanar += 1;
-                        if cop_samples.len() < 8 {
-                            cop_samples.push(format!("{}: tris {} & {}", p.name, ta.tri_idx, tb.tri_idx));
-                        }
-                    }
-                }
+            // Same-facing only (back-to-back contacts pass) matching mesh_check.py ANGLE=0.99999, DIST=0.01 mm.
+            if n_dot < COPLANAR_COS {
+                continue;
+            }
+            if dot(sub(tb.pts[0], ta.pts[0]), ta.nrm).abs() > COPLANAR_DIST_MM {
+                continue;
+            }
+            let drop_axis = if ta.nrm[0].abs() >= ta.nrm[1].abs() && ta.nrm[0].abs() >= ta.nrm[2].abs() {
+                0
+            } else if ta.nrm[1].abs() >= ta.nrm[2].abs() {
+                1
             } else {
-                let mut hits = Vec::new();
-                for (a, b) in [(ta.pts, tb.pts), (tb.pts, ta.pts)] {
-                    for k in 0..3 {
-                        let d = sub(a[(k + 1) % 3], a[k]);
-                        let dl = len(d);
-                        if dl < 1e-12 {
-                            continue;
-                        }
-                        if let Some(ht) = crate::touch::hit(a[k], d, b) {
-                            if ht > 1e-5 && ht < 1.0 - 1e-5 {
-                                let hp = add(a[k], mul(d, ht));
-                                if !hits.iter().any(|h: &V3| len(sub(hp, *h)) < 1e-5) {
-                                    hits.push(hp);
-                                }
-                            }
+                2
+            };
+            let proj = |q: V3| match drop_axis {
+                0 => [q[1], q[2]],
+                1 => [q[0], q[2]],
+                _ => [q[0], q[1]],
+            };
+            if tri_overlap_area_2d(ta.pts.map(proj), tb.pts.map(proj)) > 1e-6 {
+                seen_cop_parts.insert(pair);
+                if cop_samples.len() < 8 {
+                    cop_samples.push(format!("{} | {}", parts[pair.0].name, parts[pair.1].name));
+                }
+            }
+            continue;
+        }
+
+        // Same-part self-intersection check (skip shared vertices & coplanar candidates).
+        let p = &parts[ta.part_idx];
+        let ia = p.t[ta.tri_idx];
+        let ib = p.t[tb.tri_idx];
+        if ia.iter().any(|va| ib.contains(va)) {
+            continue;
+        }
+        let n_cross = len(cross(ta.nrm, tb.nrm));
+        if n_cross < 1e-7 {
+            if dot(sub(tb.pts[0], ta.pts[0]), ta.nrm).abs() < 1e-4 {
+                let drop_axis = if ta.nrm[0].abs() >= ta.nrm[1].abs() && ta.nrm[0].abs() >= ta.nrm[2].abs() {
+                    0
+                } else if ta.nrm[1].abs() >= ta.nrm[2].abs() {
+                    1
+                } else {
+                    2
+                };
+                let proj = |q: V3| match drop_axis {
+                    0 => [q[1], q[2]],
+                    1 => [q[0], q[2]],
+                    _ => [q[0], q[1]],
+                };
+                if tri_overlap_area_2d(ta.pts.map(proj), tb.pts.map(proj)) > 1e-6 {
+                    same_mesh_coplanar += 1;
+                }
+            }
+            continue;
+        }
+        // Only check exact overlapping AABBs for non-coplanar crossings (avoids 0.01 mm pad false visits).
+        if ta.lo[0] > tb.hi[0] + 1e-7 || tb.lo[0] > ta.hi[0] + 1e-7
+            || ta.lo[1] > tb.hi[1] + 1e-7 || tb.lo[1] > ta.hi[1] + 1e-7
+            || ta.lo[2] > tb.hi[2] + 1e-7 || tb.lo[2] > ta.hi[2] + 1e-7
+        {
+            continue;
+        }
+        let mut hits = Vec::new();
+        for (a, b) in [(ta.pts, tb.pts), (tb.pts, ta.pts)] {
+            for k in 0..3 {
+                let d = sub(a[(k + 1) % 3], a[k]);
+                let dl = len(d);
+                if dl < 1e-9 {
+                    continue;
+                }
+                if let Some(ht) = crate::touch::hit(a[k], d, b) {
+                    if ht >= -1e-9 && ht <= 1.0 + 1e-9 {
+                        let hp = add(a[k], mul(d, ht.clamp(0.0, 1.0)));
+                        if !hits.iter().any(|h: &V3| len(sub(hp, *h)) < 1e-4) {
+                            hits.push(hp);
                         }
                     }
                 }
-                if hits.len() >= 2 {
-                    crossings += 1;
-                    if cross_samples.len() < 8 {
-                        cross_samples.push(format!("{}: tris {} & {}", p.name, ta.tri_idx, tb.tri_idx));
-                    }
+            }
+        }
+        if hits.len() >= 2 {
+            let mut span = 0.0_f64;
+            for a_i in 0..hits.len() {
+                for b_i in a_i + 1..hits.len() {
+                    span = span.max(len(sub(hits[a_i], hits[b_i])));
+                }
+            }
+            // Match mesh_check.py: span > 1e-7 m = 1e-4 mm.
+            if span > 1e-4 {
+                crossings += 1;
+                if cross_samples.len() < 8 {
+                    cross_samples.push(format!("{}: tris {} & {} ({:.4} mm)", p.name, ta.tri_idx, tb.tri_idx, span));
                 }
             }
         }
     }
     MeshProofReport {
         same_mesh_crossings: crossings,
-        coplanar_pairs: coplanar,
+        coplanar_pairs: seen_cop_parts.len(),
+        same_mesh_coplanar_pairs: same_mesh_coplanar,
+        degenerate_triangles: degenerate,
         crossing_samples: cross_samples,
         coplanar_samples: cop_samples,
     }
@@ -744,7 +859,7 @@ pub fn verify_assembly(parts: &[Part], separable: &[&str], opts: &VerifyOpts) ->
     let ms_si = t2.elapsed().as_secs_f64() * 1000.0;
 
     let t3 = Instant::now();
-    let uvs = check_uvs(parts, opts.tex_size, opts.uv_overlap_texels);
+    let uvs = check_uvs(parts, opts.tex_size, opts.uv_overlap_texels, opts.max_uv_stretch);
     let ms_uv = t3.elapsed().as_secs_f64() * 1000.0;
 
     let t4 = Instant::now();
@@ -755,11 +870,24 @@ pub fn verify_assembly(parts: &[Part], separable: &[&str], opts: &VerifyOpts) ->
     let stability = check_stability(parts, opts.ground_tol_mm);
     let ms_stab = t5.elapsed().as_secs_f64() * 1000.0;
 
-    let ok_strict = faults.is_empty()
-        && floating_parts.is_none()
-        && self_intersections.same_mesh_crossings == 0
-        && self_intersections.coplanar_pairs == 0
-        && uvs.total_zero_area_uv == 0;
+    let ok_strict = if opts.uv_packed {
+        // Exact 8-gate parity with mesh_check.py --self-intersections --strict.
+        self_intersections.same_mesh_crossings == 0
+            && self_intersections.coplanar_pairs == 0
+            && self_intersections.degenerate_triangles == 0
+            && uvs.total_zero_area_uv == 0
+            && uvs.total_outside_0_1 == 0
+            && uvs.total_overlap_pairs == 0
+            && uvs.total_folded_uv == 0
+            && uvs.max_part_p90_stretch <= opts.max_uv_stretch
+    } else {
+        faults.is_empty()
+            && floating_parts.is_none()
+            && self_intersections.same_mesh_crossings == 0
+            && self_intersections.coplanar_pairs == 0
+            && self_intersections.degenerate_triangles == 0
+            && uvs.total_zero_area_uv == 0
+    };
 
     VerifyReport {
         ok_strict,
@@ -821,11 +949,57 @@ mod tests {
         }
         p.uv[2] = [[0.5, 0.5], [0.5, 0.5], [0.6, 0.6]];
         p.uv[3] = [[0.1, 0.1], [0.9, 0.1], [0.1, 0.11]];
-        let rep = check_uvs(&[p], 2048, 0.25);
+        let rep = check_uvs(&[p], 2048, 0.25, 2.0);
         assert_eq!(rep.total_zero_area_uv, 1);
         assert!(rep.total_overlap_pairs >= 1);
         let m = rep.materials.values().next().unwrap();
         assert!(m.max_stretch > 2.0, "expected stretched UV, got {}", m.max_stretch);
+    }
+
+    #[test]
+    fn verify_interpart_coplanar_vs_back_to_back_and_degen() {
+        let a = box_p("a", [0.0, 0.0, 0.0], [20.0, 20.0, 10.0]);
+        let b_contact = box_p("b", [2.0, 2.0, 10.0], [18.0, 18.0, 20.0]); // back-to-back contact at z=10
+        let r_ok = check_self_intersections(&[a.clone(), b_contact]);
+        assert_eq!(r_ok.coplanar_pairs, 0, "back-to-back contact must pass");
+        assert_eq!(r_ok.degenerate_triangles, 0);
+
+        let b_zfight = box_p("c", [2.0, 2.0, 0.0], [18.0, 18.0, 10.005]); // top face 0.005 mm from a's top face
+        let r_bad = check_self_intersections(&[a.clone(), b_zfight]);
+        assert_eq!(r_bad.coplanar_pairs, 1, "same-facing 0.005 mm overlap must fail");
+
+        let mut d = box_p("d", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        d.v.push([0.0, 0.0, 0.0]);
+        let base = (d.v.len() - 1) as u32;
+        d.t.push([0, 0, base]);
+        d.uv.push([[0.0, 0.0], [0.1, 0.0], [0.0, 0.1]]);
+        let r_deg = check_self_intersections(&[d]);
+        assert_eq!(r_deg.degenerate_triangles, 1);
+    }
+
+    #[test]
+    fn verify_per_part_uv_fold_and_uv_packed_strict() {
+        let mut p1 = box_p("p1", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let mut p2 = box_p("p2", [20.0, 0.0, 0.0], [30.0, 10.0, 10.0]);
+        for (i, u) in p1.uv.iter_mut().enumerate() {
+            let x = (i as f64) * 0.06;
+            *u = [[x, 0.05], [x + 0.04, 0.05], [x, 0.09]];
+        }
+        // Opposite winding on p2 as a whole is NOT a fold when measured per-part!
+        for (i, u) in p2.uv.iter_mut().enumerate() {
+            let x = (i as f64) * 0.06;
+            *u = [[x, 0.05], [x, 0.09], [x + 0.04, 0.05]];
+        }
+        let r_ok = check_uvs(&[p1.clone(), p2], 2048, 0.25, 2.0);
+        assert_eq!(r_ok.total_folded_uv, 0, "opposite winding across separate parts is not a fold");
+
+        // Flipping one triangle inside p1 IS a fold.
+        p1.uv[0] = [p1.uv[0][0], p1.uv[0][2], p1.uv[0][1]];
+        let r_fold = check_uvs(&[p1.clone()], 2048, 0.25, 2.0);
+        assert_eq!(r_fold.total_folded_uv, 1);
+
+        let vrep = verify_assembly(&[p1], &[], &VerifyOpts { uv_packed: true, ..Default::default() });
+        assert!(!vrep.ok_strict, "uv_packed strict mode must fail on folded UV");
     }
 
     #[test]

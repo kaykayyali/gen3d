@@ -210,7 +210,7 @@ fn main() {
     let (state, art_arg, role_arg, kind_arg, size_arg) = (opt("--condition"), opt("--art-style"), opt("--role"), opt("--kind"), opt("--size"));
     let tex_size: u32 = size_arg.map(|x| x.parse::<u32>().unwrap_or_else(|_| no(2, vec!["--size takes a texture size in pixels".into()]))).unwrap_or(2048);
     let mut flag = |name: &str| a.iter().position(|x| x == name).map(|i| { a.remove(i); true }).unwrap_or(false);
-    let (f_atlas, f_no_atlas, f_exact, f_godot, f_collision, f_quick, f_proof, f_strict) = (flag("--atlas"), flag("--no-atlas"), flag("--atlas-exact"), flag("--godot"), flag("--collision"), flag("--quick"), flag("--proof"), flag("--strict"));
+    let (f_atlas, f_no_atlas, f_exact, f_godot, f_collision, f_quick, f_proof, f_strict, f_uv_packed) = (flag("--atlas"), flag("--no-atlas"), flag("--atlas-exact"), flag("--godot"), flag("--collision"), flag("--quick"), flag("--proof"), flag("--strict"), flag("--uv-packed"));
     if (f_atlas || f_exact) && f_no_atlas { no(2, vec!["give --atlas (or --atlas-exact) or --no-atlas, not both".into()]) }
     let art_cli = art_arg.as_deref().map(|s| shape::style::ArtStyle::parse(s).unwrap_or_else(|e| no(2, vec![e])));
     let art_default = art_cli.unwrap_or(shape::style::ArtStyle::Realistic);
@@ -286,7 +286,7 @@ fn main() {
             if f_proof {
                 let seps = m.separables();
                 let sep_refs: Vec<&str> = seps.iter().map(String::as_str).collect();
-                let opts = shape::verify::VerifyOpts { tex_size, ..Default::default() };
+                let opts = shape::verify::VerifyOpts { tex_size, uv_packed: f_uv_packed, ..Default::default() };
                 let proof = shape::verify::verify_assembly(&m.parts, &sep_refs, &opts);
                 let ok_strict = proof.ok_strict;
                 r["proof"] = serde_json::to_value(&proof).unwrap();
@@ -329,7 +329,7 @@ fn main() {
             let mut r = measure::report(&a.parts);
             if let Some(f) = ref_ { r["against"] = measure::against(&a.parts, &glb(&f).parts); }
             if f_proof {
-                let opts = shape::verify::VerifyOpts { tex_size, ..Default::default() };
+                let opts = shape::verify::VerifyOpts { tex_size, uv_packed: f_uv_packed, ..Default::default() };
                 let proof = shape::verify::verify_assembly(&a.parts, &[], &opts);
                 let ok_strict = proof.ok_strict;
                 r["proof"] = serde_json::to_value(&proof).unwrap();
@@ -368,6 +368,6 @@ fn main() {
             if let Some(o) = m.report.as_object_mut() { o.remove("sites"); }
             stop(0, m.report)
         }
-        _ => no(2, vec!["use: gen3d list | catalog [--role r] [--kind k] | standards | audit [--quick] | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--atlas-exact|--no-atlas] [--godot] [--collision] | check <g> <spec> [--proof] [--strict] [--size N] | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] [--proof] [--strict] [--size N] | pack check|build <manifest.yaml> [--out dir] [--art-style s] [--quality q] [--godot] [--collision] [--lods] [--theme t] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
+        _ => no(2, vec!["use: gen3d list | catalog [--role r] [--kind k] | standards | audit [--quick] | params <g> | make <g> <spec> --out x.glb [--quality q | --triangles n] [--soften r] [--condition c] [--art-style realistic|styled|cartoony] [--atlas|--atlas-exact|--no-atlas] [--godot] [--collision] | check <g> <spec> [--proof] [--strict] [--uv-packed] [--size N] | refine <x.glb> --out y.glb --quality q | lod <x.glb> --out base | measure <x.glb> [--against fine.glb] [--proof] [--strict] [--uv-packed] [--size N] | pack check|build <manifest.yaml> [--out dir] [--art-style s] [--quality q] [--godot] [--collision] [--lods] [--theme t] | kinds | room|block <ask.json> --out x | fill <block.json> --out x.glb [--gray] [--only box] [--walls mm] [--merge]".into()]),
     }
 }
