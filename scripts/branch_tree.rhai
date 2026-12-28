@@ -54,23 +54,23 @@ fn make(s) {
         let m_bark = if has_paint {
             n::paint(s.paint)
         } else {
-            mat("M_Tree_Bark", [0.22, 0.16, 0.11], 0.0, 0.90, "bark")
+            mat("M_Tree_Bark", [0.22, 0.16, 0.11], 0.0, 0.90, "bark_fissured")
         };
 
         if st == "deciduous" {
-            let m_deep = if has_trim { n::paint(s.trim) } else { mat("M_Leaf_Deep", [0.08, 0.16, 0.06], 0.0, 0.62, "foliage") };
-            let m_mid  = if has_trim { n::paint(s.trim) } else { mat("M_Leaf_Mid",  [0.15, 0.27, 0.10], 0.0, 0.62, "foliage") };
-            let m_sun  = if has_trim { n::paint(s.trim) } else { mat("M_Leaf_Sun",  [0.25, 0.36, 0.14], 0.0, 0.62, "foliage") };
+            let m_deep = if has_trim { n::paint(s.trim) } else { mat("M_Leaf_Deep", [0.08, 0.16, 0.06], 0.0, 0.56, "leaf_broad") };
+            let m_mid  = if has_trim { n::paint(s.trim) } else { mat("M_Leaf_Mid",  [0.15, 0.27, 0.10], 0.0, 0.56, "leaf_broad") };
+            let m_sun  = if has_trim { n::paint(s.trim) } else { mat("M_Leaf_Sun",  [0.25, 0.36, 0.14], 0.0, 0.56, "leaf_broad") };
             m.add(realistic_deciduous_tree("tree", m_bark, m_deep, m_mid, m_sun, h, cr, dl, seed));
         } else if st == "conifer" {
-            let m_deep = if has_trim { n::paint(s.trim) } else { mat("M_Needle_Deep", [0.05, 0.12, 0.06], 0.0, 0.65, "foliage") };
-            let m_mid  = if has_trim { n::paint(s.trim) } else { mat("M_Needle_Mid",  [0.09, 0.19, 0.09], 0.0, 0.65, "foliage") };
-            let m_tip  = if has_trim { n::paint(s.trim) } else { mat("M_Needle_Tip",  [0.15, 0.26, 0.12], 0.0, 0.65, "foliage") };
+            let m_deep = if has_trim { n::paint(s.trim) } else { mat("M_Needle_Deep", [0.05, 0.12, 0.06], 0.0, 0.58, "needle_evergreen") };
+            let m_mid  = if has_trim { n::paint(s.trim) } else { mat("M_Needle_Mid",  [0.09, 0.19, 0.09], 0.0, 0.58, "needle_evergreen") };
+            let m_tip  = if has_trim { n::paint(s.trim) } else { mat("M_Needle_Tip",  [0.15, 0.26, 0.12], 0.0, 0.58, "needle_evergreen") };
             m.add(realistic_conifer_tree("pine", m_bark, m_deep, m_mid, m_tip, h, cr, dl, seed));
         } else {
             let sh = n::lo(h, 1400.0);
             let sr = n::hi(220.0, n::lo(cr * 0.22, sh * 0.42));
-            let m_heart = mat("M_Heartwood", [0.56, 0.42, 0.26], 0.0, 0.78, "wood");
+            let m_heart = mat("M_Tree_Heartwood", [0.56, 0.42, 0.26], 0.0, 0.72, "sealed_hardwood");
             m.add(realistic_stump("stump", m_bark, m_heart, sh, sr, dl, seed));
         }
     } else {
@@ -79,17 +79,19 @@ fn make(s) {
         let m_bark = if has_paint {
             n::paint(s.paint)
         } else {
-            mat("M_Tree_Bark", [0.28, 0.19, 0.12], 0.0, 0.88, "bark")
+            mat("M_Tree_Bark", [0.28, 0.19, 0.12], 0.0, 0.88, "bark_fissured")
         };
+        let foliage_of = if st == "conifer" { "needle_evergreen" } else { "leaf_broad" };
+        let foliage_rough = if st == "conifer" { 0.58 } else { 0.56 };
         let m_leaf_a = if has_trim {
             n::paint(s.trim)
         } else {
-            mat("M_Foliage_A", [0.22, 0.40, 0.16], 0.0, 0.78, "foliage")
+            mat("M_Foliage_A", [0.22, 0.40, 0.16], 0.0, foliage_rough, foliage_of)
         };
         let m_leaf_b = if has_trim {
             n::paint(s.trim)
         } else {
-            mat("M_Foliage_B", [0.30, 0.48, 0.20], 0.0, 0.78, "foliage")
+            mat("M_Foliage_B", [0.30, 0.48, 0.20], 0.0, foliage_rough, foliage_of)
         };
         let trunk_r = n::hi(120.0, n::lo(h * 0.064, cr * 0.23));
 
@@ -171,7 +173,7 @@ fn make(s) {
             let spts = [[0.0, 0.0, 0.0], [0.0, 0.0, sh * 0.35], [0.0, 0.0, sh]];
             let srad = [sr * 1.15, sr * 0.96, sr * 0.86];
             m.add(fluted_branch("stump", m_bark, spts, srad, 0.95, 6, 0.42, 0.065, sides));
-            let m_cut = mat("M_Heartwood", [0.64, 0.49, 0.30], 0.0, 0.72, "wood");
+            let m_cut = mat("M_Tree_Heartwood", [0.64, 0.49, 0.30], 0.0, 0.72, "sealed_hardwood");
             m.add(n::drum("cut_face", m_cut, [0.0, 0.0, sh - 8.0], [0.0, 0.0, 1.0], sr * 0.78, 0.0, 16.0, sides));
             if dl >= 1 {
                 m.add(n::band("growth_ring_1", m_bark, [0.0, 0.0, sh + 7.0], [0.0, 0.0, 1.0], sr * 0.48, sr * 0.54, 0.0, 4.0, sides));
@@ -180,8 +182,91 @@ fn make(s) {
         }
     }
 
-    m.site("base", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [cr * 0.8, cr * 0.8]);
-    m.site("canopy_top", [0.0, 0.0, 1.0], [0.0, 0.0, h], [cr * 0.5, cr * 0.5]);
+    let bb = bounds_of(m);
+    // Measure actual trunk root footprint near Z = 0 via horizontal inward surface_hit rays
+    let probe_r = n::hi(cr, 800.0) + 600.0;
+    let r_min_x = 1e9; let r_max_x = -1e9;
+    let r_min_y = 1e9; let r_max_y = -1e9;
+    let r_hits = 0;
+    for k in 0..8 {
+        let a = 2.0 * PI() * k.to_float() / 8.0;
+        let ca = a.cos();
+        let sa = a.sin();
+        let hit = surface_hit(m, [probe_r * ca, probe_r * sa, 8.0], [-ca, -sa, 0.0]);
+        if hit != () {
+            let hx = hit.pos[0];
+            let hy = hit.pos[1];
+            if hx < r_min_x { r_min_x = hx; }
+            if hx > r_max_x { r_max_x = hx; }
+            if hy < r_min_y { r_min_y = hy; }
+            if hy > r_max_y { r_max_y = hy; }
+            r_hits += 1;
+        }
+    }
+    let root_cx = if r_hits >= 4 { 0.5 * (r_min_x + r_max_x) } else { 0.0 };
+    let root_cy = if r_hits >= 4 { 0.5 * (r_min_y + r_max_y) } else { 0.0 };
+    let fallback_root = n::hi(180.0, cr * 0.35);
+    let root_sx = if r_hits >= 4 { n::hi(120.0, r_max_x - r_min_x) } else { fallback_root };
+    let root_sy = if r_hits >= 4 { n::hi(120.0, r_max_y - r_min_y) } else { fallback_root };
+    m.site("base", [0.0, 0.0, -1.0], [root_cx, root_cy, 0.0], [root_sx, root_sy]);
+
+    // Derive canopy_top Site directly from actual finished canopy/wood top
+    let top_z = bb[1][2];
+    let top_x = 0.5 * (bb[0][0] + bb[1][0]);
+    let top_y = 0.5 * (bb[0][1] + bb[1][1]);
+    let top_sz = [n::lo(cr * 0.45, (bb[1][0] - bb[0][0]) * 0.35), n::lo(cr * 0.45, (bb[1][1] - bb[0][1]) * 0.35)];
+    if st == "dead_stump" {
+        let z_probe = n::hi(20.0, top_z - 16.0);
+        let t_min_x = 1e9; let t_max_x = -1e9;
+        let t_min_y = 1e9; let t_max_y = -1e9;
+        let t_hits = 0;
+        for k in 0..8 {
+            let a = 2.0 * PI() * k.to_float() / 8.0;
+            let ca = a.cos();
+            let sa = a.sin();
+            let hit = surface_hit(m, [probe_r * ca, probe_r * sa, z_probe], [-ca, -sa, 0.0]);
+            if hit != () {
+                let hx = hit.pos[0];
+                let hy = hit.pos[1];
+                if hx < t_min_x { t_min_x = hx; }
+                if hx > t_max_x { t_max_x = hx; }
+                if hy < t_min_y { t_min_y = hy; }
+                if hy > t_max_y { t_max_y = hy; }
+                t_hits += 1;
+            }
+        }
+        if t_hits >= 4 {
+            top_x = 0.5 * (t_min_x + t_max_x);
+            top_y = 0.5 * (t_min_y + t_max_y);
+            top_sz = [n::hi(120.0, (t_max_x - t_min_x) * 0.72), n::hi(120.0, (t_max_y - t_min_y) * 0.72)];
+        } else {
+            top_x = root_cx;
+            top_y = root_cy;
+            top_sz = [n::hi(120.0, cr * 0.22), n::hi(120.0, cr * 0.22)];
+        }
+        let best_stump_z = -1e9;
+        for pt in [[top_x, top_y], [top_x - 40.0, top_y], [top_x + 40.0, top_y], [top_x, top_y - 40.0], [top_x, top_y + 40.0]] {
+            let z = top_surface_at(m, pt[0], pt[1]);
+            if z != () && z > best_stump_z { best_stump_z = z; }
+        }
+        if best_stump_z > 0.0 { top_z = best_stump_z; }
+    } else {
+        let best_z = -1e9;
+        let z0 = top_surface_at(m, 0.0, 0.0);
+        if z0 != () && z0 > best_z { best_z = z0; top_x = 0.0; top_y = 0.0; }
+        let span_x = bb[1][0] - bb[0][0];
+        let span_y = bb[1][1] - bb[0][1];
+        for ix in 0..7 {
+            let x = bb[0][0] + span_x * (ix.to_float() + 0.5) / 7.0;
+            for iy in 0..7 {
+                let y = bb[0][1] + span_y * (iy.to_float() + 0.5) / 7.0;
+                let z = top_surface_at(m, x, y);
+                if z != () && z > best_z { best_z = z; top_x = x; top_y = y; }
+            }
+        }
+    }
+    m.site("canopy_top", [0.0, 0.0, 1.0], [top_x, top_y, top_z], top_sz);
+
     m.report("branch_tree", #{ style: st, height: h, canopy_r: cr, seed: seed });
     m
 }

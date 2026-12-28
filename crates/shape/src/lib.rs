@@ -37,6 +37,7 @@ pub struct Material { pub name: &'static str, pub color: [f64; 3], pub metallic:
 impl Material {
     pub const fn new(name: &'static str, color: [f64; 3], metallic: f64, roughness: f64) -> Material { Material { name, color, metallic, roughness, emissive: [0.0; 3], strength: 0.0, of: "" } }
     pub const fn of(self, substance: &'static str) -> Material { Material { of: substance, ..self } }
+    pub const fn lit(self, emissive: [f64; 3], strength: f64) -> Material { Material { emissive, strength, ..self } }
     pub const fn glow(name: &'static str, color: [f64; 3], strength: f64) -> Material { Material { name, color: [0.02, 0.02, 0.02], metallic: 0.0, roughness: 0.3, emissive: color, strength, of: "" } }
 }
 /// Dark steel for every fitting: clamps, flanges, hinges, locks.
@@ -152,6 +153,16 @@ impl Made {
         self.report["sites"] = sites.iter().map(|s| (s.name.clone(), json!(s.size.map(f64::round)))).collect::<serde_json::Map<_, _>>().into();
         self.sites = sites;
         self
+    }
+    pub fn separables(&self) -> Vec<String> {
+        self.report.get("_separable").and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+    pub fn regions(&self) -> HashMap<String, String> {
+        self.report.get("_regions").and_then(Value::as_object)
+            .map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect())
+            .unwrap_or_default()
     }
 }
 
@@ -579,7 +590,8 @@ impl Part {
         };
         let mut at: Vec<Vec<u32>> = vec![vec![]; self.v.len()];
         for (i, t) in self.t.iter().enumerate() { for &k in t { at[k as usize].push(i as u32); } }
-        let lim = style::get().crease_deg().to_radians().cos();
+        let crease = if self.material.of == "crystal" { 10.0 } else { style::get().crease_deg() };
+        let lim = crease.to_radians().cos();
         self.t.iter().enumerate().map(|(i, t)| t.map(|k| {
             let me = face[i];
             let n = at[k as usize].iter().filter(|&&j| dot(face[j as usize], me) > lim).fold([0.0; 3], |s, &j| add(s, mul(face[j as usize], corner(j as usize, k))));
@@ -631,6 +643,7 @@ pub fn glb_with(parts: &[Part], ports: &[Port], joins: &[V3], recipe: Value) -> 
 struct GlbBuilder<'a> {
     parts: &'a [Part],
     opts: &'a ExportOpts,
+    regions: &'a HashMap<String, String>,
     palette: Option<atlas::PaletteAtlas>,
     atlas_mat_idx: Option<usize>,
     all_lo: V3,
@@ -677,26 +690,39 @@ impl<'a> GlbBuilder<'a> {
             v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": 0, "extensions": tile});
             v["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index": 1, "extensions": tile});
         }
-        if m.strength == 0.0 {
-            let f = materials::finished(m);
-            if let Some(cl) = f["clear"].as_f64() {
-                self.exts.insert("KHR_materials_transmission");
-                v["extensions"] = json!({"KHR_materials_transmission": {"transmissionFactor": cl}});
-            }
-            v["extras"] = json!({"finish": f});
-        } else {
+        let f = materials::finished(m);
+        let mut exts = serde_json::Map::new();
+        if let Some(cl) = f["clear"].as_f64().filter(|&c| c > 0.0) {
+            self.exts.insert("KHR_materials_transmission");
+            exts.insert("KHR_materials_transmission".into(), json!({"transmissionFactor": cl}));
+        }
+        if let Some(ior) = f["ior"].as_f64() {
+            self.exts.insert("KHR_materials_ior");
+            exts.insert("KHR_materials_ior".into(), json!({"ior": ior}));
+        }
+        if m.strength > 0.0 {
             self.exts.insert("KHR_materials_emissive_strength");
             v["emissiveFactor"] = json!(m.emissive);
-            v["extensions"] = json!({"KHR_materials_emissive_strength": {"emissiveStrength": m.strength}});
+            exts.insert("KHR_materials_emissive_strength".into(), json!({"emissiveStrength": m.strength}));
         }
+        if !exts.is_empty() {
+            v["extensions"] = Value::Object(exts);
+        }
+        v["extras"] = json!({"finish": f});
         let idx = self.mats.len();
         self.mats.push(v);
         self.mat_ix.insert(key, idx);
         idx
     }
 
+    fn part_region(&self, part_name: &str) -> String {
+        self.regions.get(part_name).cloned().unwrap_or_else(|| {
+            part_name.split_once('.').map(|(pfx, _)| pfx.to_string()).unwrap_or_else(|| "__root__".to_string())
+        })
+    }
+
     fn emit_prim(&mut self, part_indices: &[usize], pivot: V3, mat_id: usize, use_atlas_uv: bool) -> Value {
-        let (mut vs, mut ix, mut part_tris) = (Vec::<[f32; 12]>::new(), Vec::<u32>::new(), Vec::<usize>::new());
+        let (mut vs, mut ix, mut part_tris, mut part_regions) = (Vec::<[f32; 12]>::new(), Vec::<u32>::new(), Vec::<usize>::new(), Vec::<String>::new());
         for &pi in part_indices {
             let p = &self.parts[pi];
             let nrm = p.normals();
@@ -708,6 +734,7 @@ impl<'a> GlbBuilder<'a> {
             // Scope vertex dedup per solid so separate touching solids never weld into non-manifold edges
             let mut seen: HashMap<[u32; 12], u32> = HashMap::new();
             part_tris.push(p.t.len());
+            part_regions.push(self.part_region(&p.name));
             for (i, t) in p.t.iter().enumerate() {
                 for k in 0..3 {
                     let pos = Self::yup(sub(p.v[t[k] as usize], pivot), 0.001);
@@ -749,7 +776,11 @@ impl<'a> GlbBuilder<'a> {
             attrs["TEXCOORD_3"] = json!(a_uv3);
         }
         let mut prim = json!({"attributes": attrs, "indices": a_idx, "material": mat_id});
-        if part_tris.len() > 1 { prim["extras"] = json!({"part_tris": part_tris}); }
+        if part_tris.len() > 1 {
+            prim["extras"] = json!({"part_tris": part_tris, "part_regions": part_regions});
+        } else if let Some(reg) = part_regions.first() {
+            prim["extras"] = json!({"region": reg});
+        }
         prim
     }
 
@@ -778,43 +809,51 @@ impl<'a> GlbBuilder<'a> {
         Some(node_id)
     }
 
-    fn emit_group(&mut self, group_name: &str, part_indices: &[usize], pivot: V3, motion_meta: Option<Value>) {
-        if part_indices.is_empty() { return; }
-        let mut children: Vec<usize> = vec![];
+    fn emit_group_node(&mut self, group_name: &str, part_indices: &[usize], pivot: V3, rel_translation: V3, motion_meta: Option<Value>, extra_children: Vec<usize>) -> Option<usize> {
+        if part_indices.is_empty() && extra_children.is_empty() { return None; }
+        let mut children: Vec<usize> = extra_children;
         if let Some(m_atlas) = self.atlas_mat_idx {
-            let mut opaque = vec![];
-            let mut special_order: Vec<usize> = vec![];
-            let mut special_map: HashMap<usize, Vec<usize>> = HashMap::new();
-            for &pi in part_indices {
-                let mat = self.parts[pi].material;
-                if atlas::is_special(&mat) {
-                    let mid = self.register_pbr_mat(&mat);
-                    if !special_map.contains_key(&mid) { special_order.push(mid); }
-                    special_map.entry(mid).or_default().push(pi);
-                } else {
-                    opaque.push(pi);
+            let mut mesh_id_opt = None;
+            if !part_indices.is_empty() {
+                let mut opaque = vec![];
+                let mut special_order: Vec<usize> = vec![];
+                let mut special_map: HashMap<usize, Vec<usize>> = HashMap::new();
+                for &pi in part_indices {
+                    let mat = self.parts[pi].material;
+                    if atlas::is_special(&mat) {
+                        let mid = self.register_pbr_mat(&mat);
+                        if !special_map.contains_key(&mid) { special_order.push(mid); }
+                        special_map.entry(mid).or_default().push(pi);
+                    } else {
+                        opaque.push(pi);
+                    }
                 }
+                let mut prims = vec![];
+                if !opaque.is_empty() { prims.push(self.emit_prim(&opaque, pivot, m_atlas, true)); }
+                for mid in special_order {
+                    let ids = &special_map[&mid];
+                    prims.push(self.emit_prim(ids, pivot, mid, false));
+                }
+                let mesh_id = self.meshes.len();
+                self.meshes.push(json!({"name": group_name, "primitives": prims}));
+                mesh_id_opt = Some(mesh_id);
             }
-            let mut prims = vec![];
-            if !opaque.is_empty() { prims.push(self.emit_prim(&opaque, pivot, m_atlas, true)); }
-            for mid in special_order {
-                let ids = &special_map[&mid];
-                prims.push(self.emit_prim(ids, pivot, mid, false));
-            }
-            let mesh_id = self.meshes.len();
-            self.meshes.push(json!({"name": group_name, "primitives": prims}));
             if let Some(meta) = motion_meta {
                 if let Some(c) = self.emit_collider(group_name, part_indices, pivot) { children.push(c); }
-                let mut node = json!({"name": group_name, "mesh": mesh_id, "translation": Self::yup(pivot, 0.001), "extras": {"motion": meta}});
+                let mut node = json!({"name": group_name, "translation": Self::yup(rel_translation, 0.001), "extras": {"motion": meta}});
+                if let Some(mesh_id) = mesh_id_opt { node["mesh"] = json!(mesh_id); }
                 if !children.is_empty() { node["children"] = json!(children); }
                 let nid = self.nodes.len();
                 self.nodes.push(node);
-                self.root_nodes.push(nid);
+                Some(nid)
             } else {
-                let nid = self.nodes.len();
-                self.nodes.push(json!({"name": group_name, "mesh": mesh_id}));
-                self.root_nodes.push(nid);
+                if let Some(mesh_id) = mesh_id_opt {
+                    let nid = self.nodes.len();
+                    self.nodes.push(json!({"name": group_name, "mesh": mesh_id}));
+                    self.root_nodes.push(nid);
+                }
                 if let Some(c) = self.emit_collider(group_name, part_indices, pivot) { self.root_nodes.push(c); }
+                None
             }
         } else {
             for &pi in part_indices {
@@ -823,9 +862,10 @@ impl<'a> GlbBuilder<'a> {
                 let prim = self.emit_prim(&[pi], pivot, mid, false);
                 let mesh_id = self.meshes.len();
                 let pname = self.parts[pi].name.clone();
+                let reg = self.part_region(&pname);
                 self.meshes.push(json!({"name": pname, "primitives": [prim]}));
                 let nid = self.nodes.len();
-                self.nodes.push(json!({"name": pname, "mesh": mesh_id}));
+                self.nodes.push(json!({"name": pname, "mesh": mesh_id, "extras": {"region": reg}}));
                 if motion_meta.is_some() { children.push(nid); } else { self.root_nodes.push(nid); }
             }
             if let Some(c) = self.emit_collider(group_name, part_indices, pivot) {
@@ -833,8 +873,10 @@ impl<'a> GlbBuilder<'a> {
             }
             if let Some(meta) = motion_meta {
                 let nid = self.nodes.len();
-                self.nodes.push(json!({"name": group_name, "translation": Self::yup(pivot, 0.001), "children": children, "extras": {"motion": meta}}));
-                self.root_nodes.push(nid);
+                self.nodes.push(json!({"name": group_name, "translation": Self::yup(rel_translation, 0.001), "children": children, "extras": {"motion": meta}}));
+                Some(nid)
+            } else {
+                None
             }
         }
     }
@@ -843,6 +885,11 @@ impl<'a> GlbBuilder<'a> {
 /// Full GLB exporter supporting deterministic material identity, pivoted rigid-group motions,
 /// post-merge Palette Gradient Atlas batching, and Godot-optimized shader channels / `-colonly` colliders.
 pub fn glb_export(parts: &[Part], ports: &[Port], joins: &[V3], opts: &ExportOpts) -> Vec<u8> {
+    glb_export_regions(parts, ports, joins, opts, &HashMap::new())
+}
+
+/// Full GLB exporter with explicit part-name -> region-id metadata for region-local wear scaling.
+pub fn glb_export_regions(parts: &[Part], ports: &[Port], joins: &[V3], opts: &ExportOpts, regions: &HashMap<String, String>) -> Vec<u8> {
     let (all_lo, all_hi) = if parts.is_empty() { ([0.0; 3], [0.0; 3]) } else { bounds(parts) };
     let masks = if opts.godot { Some(atlas::compute_vertex_masks(parts)) } else { None };
     let palette = if let Some(ref shared) = opts.shared_atlas {
@@ -856,6 +903,7 @@ pub fn glb_export(parts: &[Part], ports: &[Port], joins: &[V3], opts: &ExportOpt
     let mut b = GlbBuilder {
         parts,
         opts,
+        regions,
         palette,
         atlas_mat_idx: None,
         all_lo,
@@ -916,25 +964,85 @@ pub fn glb_export(parts: &[Part], ports: &[Port], joins: &[V3], opts: &ExportOpt
         b.textures.push(json!({"source": 1, "sampler": 0}));
     }
 
-    // Assign each part to a rigid group: None = static root, Some(mi) = motion group mi
-    let mut part_group: Vec<Option<usize>> = vec![None; parts.len()];
-    for (mi, mot) in opts.motions.iter().enumerate() {
-        for (pi, p) in parts.iter().enumerate() {
-            if part_group[pi].is_none() && mot.parts.iter().any(|n| n == &p.name) {
-                part_group[pi] = Some(mi);
+    // Assign each part to its most-specific (smallest) motion group, and compute direct parent-child motion nesting
+    let nm = opts.motions.len();
+    let mut part_sets: Vec<std::collections::BTreeSet<&str>> = Vec::with_capacity(nm);
+    for mot in &opts.motions {
+        part_sets.push(mot.parts.iter().map(String::as_str).collect());
+    }
+    let mut parent_motion: Vec<Option<usize>> = vec![None; nm];
+    for mi in 0..nm {
+        let mut best: Option<(usize, usize)> = None; // (set_len, pj)
+        for pj in 0..nm {
+            if pj == mi { continue; }
+            let is_parent = if part_sets[mi] == part_sets[pj] {
+                pj < mi
+            } else {
+                part_sets[mi].is_subset(&part_sets[pj])
+            };
+            if is_parent {
+                let cand = (part_sets[pj].len(), pj);
+                if best.is_none_or(|b| cand.0 < b.0 || (cand.0 == b.0 && cand.1 > b.1)) {
+                    best = Some(cand);
+                }
             }
         }
+        parent_motion[mi] = best.map(|b| b.1);
+    }
+
+    let mut part_group: Vec<Option<usize>> = vec![None; parts.len()];
+    for (pi, p) in parts.iter().enumerate() {
+        let mut best: Option<(usize, usize)> = None;
+        for (mi, s) in part_sets.iter().enumerate() {
+            if s.contains(p.name.as_str()) {
+                let cand = (s.len(), mi);
+                if best.is_none_or(|b| cand.0 < b.0 || (cand.0 == b.0 && cand.1 > b.1)) {
+                    best = Some(cand);
+                }
+            }
+        }
+        part_group[pi] = best.map(|b| b.1);
     }
 
     let static_indices: Vec<usize> = (0..parts.len()).filter(|&i| part_group[i].is_none()).collect();
-    b.emit_group("static", &static_indices, [0.0; 3], None);
+    b.emit_group_node("static", &static_indices, [0.0; 3], [0.0; 3], None, vec![]);
 
-    for (mi, mot) in opts.motions.iter().enumerate() {
-        let indices: Vec<usize> = (0..parts.len()).filter(|&i| part_group[i] == Some(mi)).collect();
+    fn emit_motion_subtree(
+        b: &mut GlbBuilder,
+        mi: usize,
+        parent_pivot: V3,
+        part_group: &[Option<usize>],
+        parent_motion: &[Option<usize>],
+    ) -> Option<usize> {
+        let mot = &b.opts.motions[mi];
+        let child_motions: Vec<usize> = (0..parent_motion.len()).filter(|&c| parent_motion[c] == Some(mi)).collect();
+        let mut child_nids = Vec::new();
+        for cm in child_motions {
+            if let Some(cnid) = emit_motion_subtree(b, cm, mot.o, part_group, parent_motion) {
+                child_nids.push(cnid);
+            }
+        }
+        let indices: Vec<usize> = (0..b.parts.len()).filter(|&i| part_group[i] == Some(mi)).collect();
         let kind = if mot.turn { "turn" } else { "slide" };
         let gname = format!("MOTION_{mi}_{kind}");
-        let meta = json!({"kind": kind, "pivot_mm": mot.o, "axis": GlbBuilder::yup(unit(mot.axis), 1.0), "from": mot.from, "to": mot.to, "parts": mot.parts});
-        b.emit_group(&gname, &indices, mot.o, Some(meta));
+        let meta = json!({
+            "kind": kind,
+            "pivot_mm": mot.o,
+            "axis": GlbBuilder::yup(unit(mot.axis), 1.0),
+            "from": mot.from,
+            "to": mot.to,
+            "parts": mot.parts,
+            "parent": parent_motion[mi]
+        });
+        b.emit_group_node(&gname, &indices, mot.o, sub(mot.o, parent_pivot), Some(meta), child_nids)
+    }
+
+    for mi in 0..nm {
+        if parent_motion[mi].is_none() {
+            if let Some(nid) = emit_motion_subtree(&mut b, mi, [0.0; 3], &part_group, &parent_motion) {
+                b.root_nodes.push(nid);
+            }
+        }
     }
 
     for q in ports {
@@ -943,7 +1051,8 @@ pub fn glb_export(parts: &[Part], ports: &[Port], joins: &[V3], opts: &ExportOpt
         b.root_nodes.push(nid);
     }
 
-    let mut asset_extras = json!({"joins": joins, "recipe": opts.recipe, "art_style": opts.art_style.as_str()});
+    let regions_map: serde_json::Map<String, Value> = parts.iter().map(|p| (p.name.clone(), json!(b.part_region(&p.name)))).collect();
+    let mut asset_extras = json!({"joins": joins, "recipe": opts.recipe, "art_style": opts.art_style.as_str(), "regions": regions_map});
     if let Some(ref pa) = b.palette {
         asset_extras["atlas"] = json!("palette");
         asset_extras["atlas_size"] = json!(pa.size);
@@ -1118,5 +1227,33 @@ mod shading_tests {
             let (n, m) = (cross(sub(b, a), sub(c, a)), mul(add(a, add(b, c)), 1.0 / 3.0));
             assert!(n[0] * m[0] + n[1] * m[1] > -1e-6, "a wall inside the solid");
         }
+    }
+
+    #[test]
+    fn glb_export_emits_finish_simultaneous_extensions_and_nested_motions() {
+        let m_crys = Material::new("M_Crystal", [0.3, 0.6, 0.9], 0.0, 0.12).lit([0.1, 0.3, 0.6], 0.8).of("crystal");
+        let p_static = Part::loft("chassis", FITTING, &[(cut_rect(20.0, 20.0, 0.0), 0.0), (cut_rect(20.0, 20.0, 0.0), 10.0)]);
+        let p_caliper = Part::loft("w_fl.caliper", m_crys, &[(cut_rect(10.0, 10.0, 0.0), 0.0), (cut_rect(10.0, 10.0, 0.0), 10.0)]);
+        let p_wheel = Part::loft("w_fl.tire", FITTING, &[(cut_rect(12.0, 12.0, 0.0), 0.0), (cut_rect(12.0, 12.0, 0.0), 10.0)]);
+        let opts = ExportOpts {
+            motions: vec![
+                csg::Motion { parts: vec!["w_fl.caliper".into(), "w_fl.tire".into()], turn: true, o: [100.0, 0.0, 0.0], axis: [0.0, 0.0, 1.0], from: -28.0, to: 28.0 },
+                csg::Motion { parts: vec!["w_fl.tire".into()], turn: true, o: [120.0, 0.0, 0.0], axis: [1.0, 0.0, 0.0], from: 0.0, to: 360.0 },
+            ],
+            ..Default::default()
+        };
+        let bytes = glb_export(&[p_static, p_caliper, p_wheel], &[], &[], &opts);
+        let jl = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let doc: Value = serde_json::from_slice(&bytes[20..20 + jl]).unwrap();
+        let crys = doc["materials"].as_array().unwrap().iter().find(|m| m["name"] == "M_Crystal").unwrap();
+        assert_eq!(crys["extras"]["finish"]["made_of"], json!("crystal"));
+        assert!(crys["extensions"].get("KHR_materials_transmission").is_some());
+        assert!(crys["extensions"].get("KHR_materials_ior").is_some());
+        assert!(crys["extensions"].get("KHR_materials_emissive_strength").is_some());
+        let nodes = doc["nodes"].as_array().unwrap();
+        let m0 = nodes.iter().find(|n| n["name"] == "MOTION_0_turn").unwrap();
+        let m1_idx = nodes.iter().position(|n| n["name"] == "MOTION_1_turn").unwrap();
+        assert!(m0["children"].as_array().unwrap().iter().any(|c| c.as_u64() == Some(m1_idx as u64)));
+        assert_eq!(doc["asset"]["extras"]["regions"]["w_fl.tire"], json!("w_fl"));
     }
 }

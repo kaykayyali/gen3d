@@ -722,6 +722,544 @@ pub fn profile_sweep(name: &str, material: Material, section_raw: &[P2], path: &
     loft_frames(name, material, &rings, !closed)
 }
 
+/// K3b: `loft_frames` with optional controlled end-cap bevels/edge breaks (`end_bevel_mm`).
+/// Preserves exact start and end station positions while inserting smooth beveled transitions.
+pub fn loft_frames_ex(
+    name: &str,
+    material: Material,
+    rings: &[(Frame, Vec<P2>)],
+    caps: bool,
+    end_bevel_mm: f64,
+) -> Result<Part, String> {
+    if !caps || end_bevel_mm <= 1e-4 || rings.len() < 2 {
+        return loft_frames(name, material, rings, caps);
+    }
+    let b_raw = crate::style::get().slab_bevel(end_bevel_mm, 100.0).0;
+    let steps = crate::style::get().slab_bevel(end_bevel_mm, 100.0).1.clamp(1, 6);
+    if b_raw <= 1e-4 {
+        return loft_frames(name, material, rings, caps);
+    }
+    let len0 = len(sub(rings[1].0.o, rings[0].0.o));
+    let len1 = len(sub(rings[rings.len() - 1].0.o, rings[rings.len() - 2].0.o));
+    let mut b = b_raw.min(0.35 * len0.min(len1));
+    if b <= 1e-4 {
+        return loft_frames(name, material, rings, caps);
+    }
+
+    let flip0 = area2(&rings[0].1) < 0.0;
+    let mut sec0 = clean_ring(&rings[0].1)?;
+    let mut sec1 = clean_ring(&rings[rings.len() - 1].1)?;
+    if flip0 { sec0.reverse(); }
+    if area2(&sec1) < 0.0 { sec1.reverse(); }
+    if sec0.len() != rings[0].1.len() || sec1.len() != rings[rings.len() - 1].1.len() {
+        return loft_frames(name, material, rings, caps);
+    }
+
+    let mut safe = false;
+    for _ in 0..5 {
+        let ok0 = offset_loop(&sec0, b).ok().is_some_and(|r| !self_intersects(&r) && area2(&r) > 0.05 * area2(&sec0));
+        let ok1 = offset_loop(&sec1, b).ok().is_some_and(|r| !self_intersects(&r) && area2(&r) > 0.05 * area2(&sec1));
+        if ok0 && ok1 { safe = true; break; }
+        b *= 0.5;
+    }
+    if !safe || b <= 1e-4 {
+        return loft_frames(name, material, rings, caps);
+    }
+
+    let mut out: Vec<(Frame, Vec<P2>)> = Vec::with_capacity(rings.len() + 2 * steps);
+    let f0 = rings[0].0;
+    let d0 = unit(sub(rings[1].0.o, f0.o));
+    for k in 0..=steps {
+        let a = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64;
+        let ins = b * (1.0 - a.sin());
+        let off = b * (1.0 - a.cos());
+        let fr = Frame { o: crate::add(f0.o, mul(d0, off)), ..f0 };
+        let sec = if ins <= 1e-6 { rings[0].1.clone() } else {
+            let mut r = offset_loop(&sec0, ins)?;
+            if flip0 { r.reverse(); }
+            r
+        };
+        out.push((fr, sec));
+    }
+    for r in &rings[1..rings.len() - 1] {
+        out.push(r.clone());
+    }
+    let fn_last = rings[rings.len() - 1].0;
+    let d1 = unit(sub(fn_last.o, rings[rings.len() - 2].0.o));
+    for k in (0..=steps).rev() {
+        let a = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64;
+        let ins = b * (1.0 - a.sin());
+        let off = b * (1.0 - a.cos());
+        let fr = Frame { o: sub(fn_last.o, mul(d1, off)), ..fn_last };
+        let sec = if ins <= 1e-6 { rings[rings.len() - 1].1.clone() } else {
+            let mut r = offset_loop(&sec1, ins)?;
+            if flip0 { r.reverse(); }
+            r
+        };
+        out.push((fr, sec));
+    }
+    loft_frames(name, material, &out, true)
+}
+
+/// Project `near` onto `part`'s nearest surface point and build a local orthonormal material-coordinate `Frame`
+/// (`z` = outward surface normal, `y` = `up_hint` projected onto tangent plane, `x = cross(y, z)`).
+pub fn surface_frame(part: &Part, near: V3, up_hint: V3) -> Option<Frame> {
+    if part.t.is_empty() { return None; }
+    let (pos, nrm) = part.nearest(near);
+    let z = unit(nrm);
+    let proj = sub(up_hint, mul(z, dot(up_hint, z)));
+    let y = if len(proj) > 1e-6 { unit(proj) } else { crate::side(z) };
+    let x = unit(crate::cross(y, z));
+    Some(Frame { o: pos, x, y, z })
+}
+
+/// K9: Thin formed sheet-metal panel with bent peripheral flanges, optional return hems, and corner relief notches.
+/// `outline_2d` lies on XY; the top face sits at `Z = flange_depth_mm.max(wall_mm)` with flanges bending down to `Z = 0`.
+pub fn formed_sheet(
+    name: &str,
+    material: Material,
+    outline_2d: &[P2],
+    wall_mm: f64,
+    flange_depth_mm: f64,
+    return_lip_mm: f64,
+    bend_r_mm: f64,
+) -> Result<Part, String> {
+    if wall_mm < 0.4 {
+        return Err(format!("formed_sheet {name}: wall_mm must be >= 0.4 mm, got {wall_mm}"));
+    }
+    let mut outer = clean_ring(outline_2d)?;
+    let outer_area_raw = area2(&outer);
+    if outer_area_raw.abs() < 1e-3 {
+        return Err(format!("formed_sheet {name}: outline has zero area"));
+    }
+    if outer_area_raw < 0.0 { outer.reverse(); }
+    if self_intersects(&outer) {
+        return Err(format!("formed_sheet {name}: outline crosses itself"));
+    }
+    let outer_area = area2(&outer);
+
+    if flange_depth_mm <= wall_mm + 0.5 {
+        return extrude_beveled(name, material, &outer, &[], wall_mm, bend_r_mm.min(0.35 * wall_mm));
+    }
+
+    let mut wall = wall_mm;
+    let h = flange_depth_mm;
+    let mut lip = if return_lip_mm > 0.5 && h > 2.0 * wall + 1.0 { return_lip_mm.max(wall + 0.5) } else { 0.0 };
+    let mut b_top = bend_r_mm.clamp(0.0, (h - wall) * 0.45);
+    let mut b_bot = if lip > wall + 0.5 {
+        (bend_r_mm * 0.65).clamp(0.0, ((h - wall) * 0.35).min((lip - wall) * 0.45))
+    } else {
+        0.0
+    };
+
+    let mut safe = false;
+    for _ in 0..6 {
+        let max_ins = lip.max(wall + b_top);
+        let ok = offset_loop(&outer, max_ins).ok().is_some_and(|r| {
+            !self_intersects(&r)
+                && area2(&r) > 0.04 * outer_area
+                && r.iter().all(|&pt| point_in_poly(pt, &outer))
+        });
+        if ok {
+            safe = true;
+            break;
+        }
+        lip *= 0.65;
+        if lip <= wall + 0.5 { lip = 0.0; }
+        b_top *= 0.6;
+        b_bot *= 0.6;
+        wall = (wall * 0.85).max(0.5);
+    }
+    if !safe {
+        return Err(format!("formed_sheet {name}: outline too narrow for formed flanges/return lip"));
+    }
+
+    let mut levels: Vec<(f64, f64)> = Vec::new();
+    let push_lv = |lv: &mut Vec<(f64, f64)>, ins: f64, z: f64| {
+        if lv.last().is_none_or(|&(pi, pz)| (pi - ins).hypot(pz - z) > 1e-4) {
+            lv.push((ins, z));
+        }
+    };
+
+    if b_top > 1e-3 {
+        let steps = crate::quality::steps(4, b_top, std::f64::consts::FRAC_PI_2).clamp(1, 8);
+        for k in 0..=steps {
+            let a = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64;
+            push_lv(&mut levels, b_top * (1.0 - a.sin()), h - b_top * (1.0 - a.cos()));
+        }
+    } else {
+        push_lv(&mut levels, 0.0, h);
+    }
+    push_lv(&mut levels, 0.0, b_bot);
+
+    if lip > 0.0 {
+        if b_bot > 1e-3 {
+            let steps = crate::quality::steps(3, b_bot, std::f64::consts::FRAC_PI_2).clamp(1, 6);
+            for k in 1..=steps {
+                let a = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64;
+                push_lv(&mut levels, b_bot * (1.0 - a.cos()), b_bot * (1.0 - a.sin()));
+            }
+        } else {
+            push_lv(&mut levels, 0.0, 0.0);
+        }
+        push_lv(&mut levels, lip, 0.0);
+        push_lv(&mut levels, lip, wall);
+        let b_bot_in = (b_bot - wall).max(0.0);
+        if b_bot_in > 1e-3 {
+            let steps = crate::quality::steps(3, b_bot_in, std::f64::consts::FRAC_PI_2).clamp(1, 6);
+            for k in 0..=steps {
+                let a = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64;
+                push_lv(&mut levels, wall + b_bot_in * (1.0 - a.sin()), wall + b_bot_in * (1.0 - a.cos()));
+            }
+        } else {
+            push_lv(&mut levels, wall, wall);
+        }
+    } else {
+        push_lv(&mut levels, 0.0, 0.0);
+        push_lv(&mut levels, wall, 0.0);
+    }
+
+    let b_top_in = (b_top - wall).max(0.0);
+    push_lv(&mut levels, wall, h - wall - b_top_in);
+    if b_top_in > 1e-3 {
+        let steps = crate::quality::steps(3, b_top_in, std::f64::consts::FRAC_PI_2).clamp(1, 6);
+        for k in 1..=steps {
+            let a = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64;
+            push_lv(&mut levels, wall + b_top_in * (1.0 - a.cos()), h - wall - b_top_in * (1.0 - a.sin()));
+        }
+    } else {
+        push_lv(&mut levels, wall, h - wall);
+    }
+
+    let nl = levels.len();
+    let rn = outer.len();
+    let mut rings_2d: Vec<Vec<P2>> = Vec::with_capacity(nl);
+    for &(ins, _) in &levels {
+        let r2 = if ins <= 1e-9 { outer.clone() } else { offset_loop(&outer, ins)? };
+        if self_intersects(&r2) || area2(&r2) <= 1e-3 {
+            return Err(format!("formed_sheet {name}: inset {ins:.2} mm collapsed outline"));
+        }
+        rings_2d.push(r2);
+    }
+
+    let (cap_top_pts, cap_top_tris) = triangulate_2d(&rings_2d[0], &[])?;
+    let (cap_bot_pts, cap_bot_tris) = triangulate_2d(&rings_2d[nl - 1], &[])?;
+    if cap_top_pts.len() != rn || cap_bot_pts.len() != rn {
+        return Err(format!("formed_sheet {name}: cap triangulation vertex mismatch"));
+    }
+
+    let mut p = Part::new(name, material);
+    let nc = rn as u32;
+    for &q in &cap_top_pts { p.v.push([q[0], q[1], levels[0].1]); }
+    for &q in &cap_bot_pts { p.v.push([q[0], q[1], levels[nl - 1].1]); }
+    for &[i0, i1, i2] in &cap_top_tris {
+        p.tri([i0 as u32, i1 as u32, i2 as u32], [cap_top_pts[i0], cap_top_pts[i1], cap_top_pts[i2]]);
+    }
+    for &[i0, i1, i2] in &cap_bot_tris {
+        p.tri([nc + i0 as u32, nc + i2 as u32, nc + i1 as u32], [cap_bot_pts[i0], cap_bot_pts[i2], cap_bot_pts[i1]]);
+    }
+
+    let mid_base = p.v.len() as u32;
+    for li in 1..nl - 1 {
+        let z = levels[li].1;
+        for &q in &rings_2d[li] { p.v.push([q[0], q[1], z]); }
+    }
+    let mut vs = vec![0.0; nl];
+    for li in 1..nl {
+        vs[li] = vs[li - 1] + (levels[li].0 - levels[li - 1].0).hypot(levels[li].1 - levels[li - 1].1);
+    }
+    let vid = |li: usize, k: usize| -> u32 {
+        if li == 0 { k as u32 }
+        else if li + 1 == nl { nc + k as u32 }
+        else { mid_base + ((li - 1) * rn + k) as u32 }
+    };
+    for li in 0..nl - 1 {
+        let r0 = &rings_2d[li];
+        let r1 = &rings_2d[li + 1];
+        let mut u0 = vec![0.0; rn + 1];
+        let mut u1 = vec![0.0; rn + 1];
+        for k in 0..rn {
+            u0[k + 1] = u0[k] + dist2(r0[k], r0[(k + 1) % rn]);
+            u1[k + 1] = u1[k] + dist2(r1[k], r1[(k + 1) % rn]);
+        }
+        for k in 0..rn {
+            let k1 = (k + 1) % rn;
+            p.quad(
+                [vid(li, k1), vid(li, k), vid(li + 1, k), vid(li + 1, k1)],
+                [[u0[k1], vs[li]], [u0[k], vs[li]], [u1[k], vs[li + 1]], [u1[k1], vs[li + 1]]],
+            );
+        }
+    }
+    p = p.outward();
+
+    // Add real corner relief notches below the top bend when flanges + return hem are present
+    let z_notch_top = h - wall - b_top * 0.65 - 0.5;
+    if lip > 0.0 && z_notch_top > wall + 1.5 {
+        let r_notch = (wall * 0.85).clamp(1.2, 3.5);
+        let mut cutters = Vec::new();
+        for i in 0..rn {
+            let prev = outer[(i + rn - 1) % rn];
+            let curr = outer[i];
+            let next = outer[(i + 1) % rn];
+            let e0 = [curr[0] - prev[0], curr[1] - prev[1]];
+            let e1 = [next[0] - curr[0], next[1] - curr[1]];
+            let l0 = e0[0].hypot(e0[1]);
+            let l1 = e1[0].hypot(e1[1]);
+            if l0 < 3.0 * r_notch || l1 < 3.0 * r_notch { continue; }
+            let d = ((e0[0] * e1[0] + e0[1] * e1[1]) / (l0 * l1)).clamp(-1.0, 1.0);
+            if d.acos().to_degrees() < 35.0 { continue; }
+            let fr = Frame::at([curr[0], curr[1], -0.5], [0.0, 0.0, 1.0]);
+            cutters.push(Part::rod(&format!("{name}_notch_{i}"), material, fr, r_notch, 0.0, z_notch_top + 0.5, 10));
+        }
+        if !cutters.is_empty() {
+            if let Ok(notched) = crate::csg::cut(&p, &cutters) {
+                if notched.faults().is_empty() && notched.volume() > 0.5 * p.volume() {
+                    p = notched;
+                }
+            }
+        }
+    }
+
+    let faults = p.faults();
+    if !faults.is_empty() {
+        return Err(format!("formed_sheet {name}: {}", faults.join("; ")));
+    }
+    Ok(p)
+}
+
+/// K10: Adaptive curved sheet shell along `arc_pts` extruded along `+Z` to `height_mm` with thickness `wall_mm`
+/// and an optional smooth rolled leading lip (`lip_mm`) at `Z = height_mm`.
+pub fn curved_shell(
+    name: &str,
+    material: Material,
+    arc_pts: &[P2],
+    height_mm: f64,
+    wall_mm: f64,
+    lip_mm: f64,
+    steps: usize,
+) -> Result<Part, String> {
+    let mut pts: Vec<P2> = Vec::with_capacity(arc_pts.len());
+    for &q in arc_pts {
+        if pts.last().is_none_or(|&prev| dist2(prev, q) > 1e-5) {
+            pts.push(q);
+        }
+    }
+    if pts.len() < 2 {
+        return Err(format!("curved_shell {name}: needs at least 2 distinct arc points"));
+    }
+    if height_mm <= 0.5 || wall_mm < 0.4 {
+        return Err(format!("curved_shell {name}: height_mm ({height_mm}) > 0.5 and wall_mm ({wall_mm}) >= 0.4 required"));
+    }
+
+    let lip_r = if lip_mm > 0.4 { lip_mm.min(height_mm * 0.32) } else { 0.0 };
+    let mut prof: Vec<P2> = Vec::new();
+    if lip_r > 0.4 {
+        let n_lip = crate::quality::steps(steps.max(4), lip_r, std::f64::consts::PI).clamp(3, 12);
+        prof.push([0.0, 0.0]);
+        prof.push([wall_mm, 0.0]);
+        prof.push([wall_mm, height_mm - 2.0 * lip_r]);
+        let cz = height_mm - lip_r;
+        for k in 1..=n_lip {
+            let a = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * k as f64 / n_lip as f64;
+            prof.push([wall_mm + lip_r * a.cos(), cz + lip_r * a.sin()]);
+        }
+        prof.push([0.0, height_mm]);
+    } else {
+        let eb = (wall_mm * 0.15).min(0.6).min(height_mm * 0.18);
+        if eb > 0.15 {
+            prof.push([eb, 0.0]);
+            prof.push([wall_mm - eb, 0.0]);
+            prof.push([wall_mm, eb]);
+            prof.push([wall_mm, height_mm - eb]);
+            prof.push([wall_mm - eb, height_mm]);
+            prof.push([eb, height_mm]);
+            prof.push([0.0, height_mm - eb]);
+            prof.push([0.0, eb]);
+        } else {
+            prof.push([0.0, 0.0]);
+            prof.push([wall_mm, 0.0]);
+            prof.push([wall_mm, height_mm]);
+            prof.push([0.0, height_mm]);
+        }
+    }
+
+    let unit2 = |v: P2| -> P2 {
+        let l = v[0].hypot(v[1]);
+        if l < 1e-12 { [1.0, 0.0] } else { [v[0] / l, v[1] / l] }
+    };
+    let m = pts.len();
+    let mut rings: Vec<(Frame, Vec<P2>)> = Vec::with_capacity(m);
+    for i in 0..m {
+        let t_in = if i > 0 {
+            unit2([pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]])
+        } else {
+            unit2([pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]])
+        };
+        let t_out = if i + 1 < m {
+            unit2([pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]])
+        } else {
+            unit2([pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]])
+        };
+        let t_sum = [t_in[0] + t_out[0], t_in[1] + t_out[1]];
+        let t = if t_sum[0].hypot(t_sum[1]) > 1e-6 { unit2(t_sum) } else { t_out };
+        let n = [t[1], -t[0]];
+        let cos_b = (t_in[0] * t_out[0] + t_in[1] * t_out[1]).clamp(-1.0, 1.0);
+        let stretch = if i == 0 || i + 1 == m {
+            1.0
+        } else {
+            (1.0 / ((1.0 + cos_b) * 0.5).max(0.25).sqrt()).min(2.0)
+        };
+        let fr = Frame {
+            o: [pts[i][0], pts[i][1], 0.0],
+            x: [n[0], n[1], 0.0],
+            y: [0.0, 0.0, 1.0],
+            z: [t[0], t[1], 0.0],
+        };
+        let sec: Vec<P2> = prof.iter().map(|&[ox, oz]| [ox * stretch, oz]).collect();
+        rings.push((fr, sec));
+    }
+
+    loft_frames(name, material, &rings, true)
+}
+
+/// K11: Connected multi-row conformal tire tread wrapped onto a toroidal/cylindrical tire carcass (`+X` axle at `[0,0,0]`).
+/// Produces interleaved central and shoulder lug patterns with tapered grooves, root fillets, and outer radius `<= outer_r`.
+pub fn conformal_tread(
+    name: &str,
+    material: Material,
+    outer_r: f64,
+    width: f64,
+    rows: usize,
+    pitches: usize,
+    lug_depth: f64,
+    groove_taper: f64,
+    root_fillet: f64,
+    seed: u64,
+) -> Result<Part, String> {
+    if outer_r < 50.0 || width < 20.0 {
+        return Err(format!("conformal_tread {name}: outer_r ({outer_r}) >= 50 and width ({width}) >= 20 required"));
+    }
+    if rows == 0 || pitches < 4 || lug_depth <= 0.5 || lug_depth >= outer_r * 0.35 {
+        return Err(format!("conformal_tread {name}: invalid rows={rows}, pitches={pitches}, lug_depth={lug_depth}"));
+    }
+    let dl = crate::quality::detail_level();
+    let p_count = pitches.clamp(4, 48);
+    let r_count = rows.clamp(1, 7);
+    let n_theta = match dl {
+        0 => (p_count * 4).clamp(32, 96),
+        1 => (p_count * 6).clamp(48, 160),
+        _ => (p_count * 8).clamp(64, 224),
+    };
+    let n_x = (r_count * 6 + 6).clamp(12, 48);
+    let hw = width * 0.5;
+    let base_embed = (lug_depth * 0.55).clamp(3.0, 12.0);
+    let shoulder_drop = (lug_depth * 0.45).min(outer_r * 0.025);
+    let taper_w = groove_taper.clamp(0.5, lug_depth * 0.85);
+    let fillet_w = root_fillet.clamp(0.5, lug_depth * 0.85);
+
+    // Deterministic per-row phase and skew offsets from seed
+    let mut h = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(0x517C_C1B7_2722_0A95);
+    let mut next_f = || -> f64 {
+        h = h.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = h;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let jitter: Vec<f64> = (0..r_count).map(|_| (next_f() - 0.5) * 0.14).collect();
+
+    let circ = std::f64::consts::TAU * outer_r;
+    let pitch_mm = circ / p_count as f64;
+    let row_w = (width * 0.90) / r_count as f64;
+    let groove_x_half = (row_w * 0.14).clamp(2.0, 9.0);
+    let groove_t_half = (pitch_mm * 0.16).clamp(3.0, 14.0);
+
+    let carcass_r = |x: f64| -> f64 {
+        let u = (x.abs() / hw).clamp(0.0, 1.0);
+        let edge_t = ((u - 0.68) / 0.32).clamp(0.0, 1.0);
+        (outer_r - lug_depth) - shoulder_drop * edge_t * edge_t
+    };
+
+    let lug_height = |theta: f64, x: f64| -> f64 {
+        let u_norm = (x / (width * 0.45) + 1.0) * 0.5; // 0..1 across tread band
+        if u_norm <= 0.0 || u_norm >= 1.0 {
+            return 0.0;
+        }
+        let rf = u_norm * r_count as f64;
+        let ri = (rf.floor() as usize).min(r_count - 1);
+        let local_x = (rf - ri as f64 - 0.5) * row_w;
+        // Signed axial distance inside this row's block
+        let dx_in = row_w * 0.5 - groove_x_half - local_x.abs();
+
+        // Interleave odd/even rows by half a pitch and alternate chevron skew toward shoulders
+        let row_rel = ri as f64 - (r_count as f64 - 1.0) * 0.5;
+        let skew = if r_count > 1 { row_rel.signum() * 0.35 } else { 0.0 };
+        let phase = (if ri % 2 == 1 { 0.5 } else { 0.0 }) + jitter[ri];
+        let s_theta = (theta / std::f64::consts::TAU) * p_count as f64 + phase + (local_x / row_w) * skew;
+        let frac_t = s_theta - s_theta.floor() - 0.5; // -0.5..+0.5 within pitch
+        let dt_in = (0.5 - frac_t.abs()) * pitch_mm - groove_t_half;
+
+        // Smooth chamfered min distance inside lug footprint (gives tapered grooves + root fillets)
+        let d_lug = dx_in.min(dt_in);
+        let t = ((d_lug + fillet_w) / (fillet_w + taper_w)).clamp(0.0, 1.0);
+        let smooth = t * t * (3.0 - 2.0 * t);
+        (lug_depth * smooth).clamp(0.0, lug_depth)
+    };
+
+    // Build closed cross-section loop indices:
+    // 0..n_x = outer surface x from -hw to +hw
+    // n_x..2*n_x = inner carcass surface x from +hw back to -hw
+    let loop_len = 2 * n_x;
+    let xs: Vec<f64> = (0..n_x).map(|j| -hw + width * j as f64 / (n_x - 1) as f64).collect();
+    let mut p = Part::new(name, material);
+    let mut prof_v: Vec<Vec<f64>> = vec![vec![0.0; loop_len + 1]; n_theta];
+
+    for i in 0..n_theta {
+        let th = std::f64::consts::TAU * i as f64 / n_theta as f64;
+        let (st, ct) = th.sin_cos();
+        let mut ring_pts: Vec<V3> = Vec::with_capacity(loop_len);
+        for j in 0..n_x {
+            let x = xs[j];
+            let r = (carcass_r(x) + lug_height(th, x)).min(outer_r);
+            ring_pts.push([x, r * ct, r * st]);
+        }
+        for j in (0..n_x).rev() {
+            let x = xs[j];
+            let r = (carcass_r(x) - base_embed).max(10.0);
+            ring_pts.push([x, r * ct, r * st]);
+        }
+        let mut s = 0.0;
+        prof_v[i][0] = 0.0;
+        for k in 0..loop_len {
+            s += len(sub(ring_pts[(k + 1) % loop_len], ring_pts[k]));
+            prof_v[i][k + 1] = s;
+        }
+        p.v.extend(ring_pts);
+    }
+
+    let u_step = (circ / 240.0).round().max(1.0) * 240.0 / n_theta as f64;
+    for i in 0..n_theta {
+        let i1 = (i + 1) % n_theta;
+        let (u0, u1) = (u_step * i as f64, u_step * (i + 1) as f64);
+        for k in 0..loop_len {
+            let k1 = (k + 1) % loop_len;
+            let q = [
+                (i * loop_len + k) as u32,
+                (i1 * loop_len + k) as u32,
+                (i1 * loop_len + k1) as u32,
+                (i * loop_len + k1) as u32,
+            ];
+            p.quad(q, [[u0, prof_v[i][k]], [u1, prof_v[i1][k]], [u1, prof_v[i1][k1]], [u0, prof_v[i][k1]]]);
+        }
+    }
+    p = p.outward();
+    let faults = p.faults();
+    if !faults.is_empty() {
+        return Err(format!("conformal_tread {name}: {}", faults.join("; ")));
+    }
+    Ok(p)
+}
+
 /// K4: Reflect a `Part` across the plane passing through `origin` with unit normal `normal`.
 /// Preserves positive outward volume and UV orientation by flipping triangle & UV winding.
 pub fn mirror_part(p: &Part, origin: V3, normal: V3) -> Part {
@@ -848,5 +1386,52 @@ mod tests {
         crate::style::set(prev);
         let pl = extrude_beveled("bev_l", FITTING, &filleted, &[], 20.0, 3.0).unwrap();
         assert!(pl.faults().is_empty(), "{:?}", pl.faults());
+    }
+
+    #[test]
+    fn formed_sheet_with_flanges_return_hem_and_notches_is_closed() {
+        let outline = vec![[-300.0, -200.0], [300.0, -200.0], [300.0, 200.0], [-300.0, 200.0]];
+        let panel = formed_sheet("panel", FITTING, &outline, 2.5, 32.0, 14.0, 4.0).unwrap();
+        assert!(panel.faults().is_empty(), "{:?}", panel.faults());
+        assert!(panel.volume() > 0.0);
+        let (lo, hi) = panel.bounds();
+        assert!(lo[2].abs() < 1e-3 && (hi[2] - 32.0).abs() < 1e-3, "{lo:?} {hi:?}");
+
+        let flat_panel = formed_sheet("flat_panel", FITTING, &outline, 3.0, 0.0, 0.0, 1.5).unwrap();
+        assert!(flat_panel.faults().is_empty(), "{:?}", flat_panel.faults());
+    }
+
+    #[test]
+    fn curved_shell_with_rolled_lip_and_loft_frames_ex_are_closed() {
+        let mut arc = Vec::new();
+        for i in 0..=12 {
+            let a = std::f64::consts::PI * i as f64 / 12.0;
+            arc.push([120.0 * a.cos(), 120.0 * a.sin()]);
+        }
+        let visor = curved_shell("visor", FITTING, &arc, 140.0, 3.0, 6.0, 8).unwrap();
+        assert!(visor.faults().is_empty(), "{:?}", visor.faults());
+        assert!(visor.volume() > 0.0);
+        let (_, hi) = visor.bounds();
+        assert!((hi[2] - 140.0).abs() < 1e-3);
+
+        let r0 = vec![[-40.0, -30.0], [40.0, -30.0], [40.0, 30.0], [-40.0, 30.0]];
+        let r1 = vec![[-28.0, -22.0], [28.0, -22.0], [28.0, 22.0], [-28.0, 22.0]];
+        let f0 = Frame::at([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let f1 = Frame::at([0.0, 0.0, 120.0], [0.0, 0.0, 1.0]);
+        let lofted = loft_frames_ex("flank", FITTING, &[(f0, r0), (f1, r1)], true, 2.5).unwrap();
+        assert!(lofted.faults().is_empty(), "{:?}", lofted.faults());
+        let sf = surface_frame(&lofted, [50.0, 0.0, 60.0], [0.0, 0.0, 1.0]).unwrap();
+        assert!(len(sf.z) > 0.99);
+    }
+
+    #[test]
+    fn conformal_tread_has_bounded_outer_radius_and_is_connected_manifold() {
+        let outer_r = 370.0;
+        let tread = conformal_tread("tread", FITTING, outer_r, 245.0, 4, 14, 14.0, 3.5, 2.5, 7).unwrap();
+        assert!(tread.faults().is_empty(), "{:?}", tread.faults());
+        assert!(tread.volume() > 0.0);
+        let max_r = tread.v.iter().map(|v| v[1].hypot(v[2])).fold(0.0, f64::max);
+        assert!(max_r <= outer_r + 0.25, "tread outer radius {max_r:.3} > {outer_r} + 0.25");
+        assert!(max_r >= outer_r - 2.0, "tread outer radius {max_r:.3} unexpectedly recessed");
     }
 }

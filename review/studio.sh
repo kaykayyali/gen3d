@@ -19,7 +19,8 @@ case "$ROOM" in pale|dark|auto) ;; *) echo "--room is pale, dark or auto" >&2; e
 M="$1"; mkdir -p "$2"
 rm -f "$2"/{front,back,left,right,top,bottom}.png "$2"/{close,join,face,uv,sheet}*.png   # an older run's pictures are not this model's
 if [ -n "$BAKE" ]; then
-  python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" $EXACT $FULL > "$2/bake.json" || { cat "$2/bake.json" >&2; exit 1; }
+  rm -f "$2"/bake.json "$2"/bake.json.tmp
+  python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" --report "$2/bake.json" $EXACT $FULL > /dev/null || { [ -f "$2/bake.json" ] && cat "$2/bake.json" >&2; exit 1; }
   M="$2/baked.glb"
 fi
 BAKED=$(python - "$M" <<'PY'

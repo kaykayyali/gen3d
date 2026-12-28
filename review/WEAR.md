@@ -29,7 +29,9 @@ A glb carries its recipe with the condition worked in, but not the condition's n
 | `dirt` | joints, inner corners, ledges, low down | all |
 | `polish` | outer edges and handles | steel, other metals |
 
-Chip width follows the size of the part: 1.1 mm x sqrt(size / 100 mm), between 0.6 and 9 mm.
+Chip width follows the size of each piece/region: 1.1 mm x sqrt(region_size / 100 mm), between 0.6 and 9 mm. Fasteners and handles inherit their host piece's region scale, and separate glTF nodes/primitives are never welded together across touching faces, so a wheel rim wears at the same local chip scale standalone or mounted on a 5 m vehicle.
+
+Material classes (`class` / `corrosion` / `made_of`) restrict wear and marks semantically: nonferrous metals, anodized aluminum, optical lenses/crystals, textiles, and organics never receive ferrous rust or `drippingRust` stains, and textiles block `oil` marks to preserve matte roughness.
 
 An edge is a place where the surface of one piece turns by 30 to 60 degrees or more within about one chip width. A round tube
 is none, whatever its number of triangles. Bolts and handles are found by size, slimness and how far they stand off.

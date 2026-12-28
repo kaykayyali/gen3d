@@ -46,8 +46,17 @@ fn build(g: &str, spec: &str, soften: Option<f64>) -> Result<shape::Made, Vec<St
         return Ok(m);
     }
     let m = serde_json::from_str(spec).map_err(hint).and_then(|v| scene::call(g, &v))?;
-    let is_moving = gen_script::moves(g) || !m.motions.is_empty();
-    let (mut parts, left, seams) = if is_moving { (m.parts, vec![], vec![]) } else { shape::csg::merge(m.parts) };
+    let legacy_moves = gen_script::moves(g) && m.motions.is_empty();
+    let separables = m.separables();
+    let in_regions = m.regions();
+    let (mut parts, motions, left, seams, out_regions) = if legacy_moves {
+        shape::csg::validate_motions(&m.parts, &m.motions).map_err(|e| vec![format!("generator fault, please report: {e}")])?;
+        (m.parts, m.motions, vec![], vec![], in_regions)
+    } else {
+        let mr = shape::csg::merge_with_identity(m.parts, &m.motions, &separables, &in_regions)
+            .map_err(|e| vec![format!("generator fault, please report: {e}")])?;
+        (mr.parts, mr.motions, mr.not_merged, mr.seams, mr.regions)
+    };
     let softened = soften.map(|r| soften_parts(&mut parts, r));
     let faults: Vec<String> = parts.iter().flat_map(|p| p.faults()).map(|x| format!("generator fault, please report: {x}")).collect();
     if !faults.is_empty() { return Err(faults); }
@@ -56,9 +65,10 @@ fn build(g: &str, spec: &str, soften: Option<f64>) -> Result<shape::Made, Vec<St
     report["parts"] = json!(parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
     report["triangles"] = json!(parts.iter().map(|p| p.t.len()).sum::<usize>());
     report["not_merged"] = json!(left);
-    if !m.motions.is_empty() { report["motions"] = json!(m.motions.len()); }
+    if !motions.is_empty() { report["motions"] = json!(motions.len()); }
+    if !out_regions.is_empty() { report["_regions"] = json!(out_regions); }
     if let Some(s) = softened { report["softened"] = json!(s); }
-    Ok(shape::Made { parts, report, ..m })
+    Ok(shape::Made { parts, motions, report, ..m })
 }
 
 /// The finest tolerance whose mesh is within the triangle budget, found by running the generator again.
@@ -80,8 +90,9 @@ fn write(m: &shape::Made, out: &str, recipe: &Value, opts: &shape::ExportOpts) {
     let mut o2 = opts.clone();
     o2.recipe = recipe.clone();
     o2.motions = m.motions.clone();
+    let regs = m.regions();
     for o in out.split(',') {
-        let b = if o.ends_with(".glb") { shape::glb_export(&m.parts, &m.ports, &scene::joins(&m.report), &o2) } else if o.ends_with(".stl") { shape::stl(&m.parts) } else { no(2, vec![format!("{o}: only .glb and .stl")]) };
+        let b = if o.ends_with(".glb") { shape::glb_export_regions(&m.parts, &m.ports, &scene::joins(&m.report), &o2, &regs) } else if o.ends_with(".stl") { shape::stl(&m.parts) } else { no(2, vec![format!("{o}: only .glb and .stl")]) };
         if let Err(e) = std::fs::write(o, b) { no(2, vec![format!("cannot write {o}: {e}")]) }
     }
 }

@@ -1,11 +1,12 @@
-// Planar-faceted stone boulder cluster, stratified cliff outcrop, or glowing hexagonal crystal deposit.
-// Uses pure-Rust K6 `faceted_solid`; rests flat on Z = 0 with embeddable base and top Sites.
+// Planar-faceted stone boulder cluster, stratified cliff outcrop, or basalt-hosted crystal deposit.
+// Uses pure-Rust K6 `faceted_solid_ex`, `fracture_cluster`, `crystal_cluster`, and `top_ledge_site`.
+// Rests flat on Z = 0 with embeddable base and verified contiguous flat-ledge top Site (omitted on pointed crystals).
 import "_works" as n;
 import "_standards" as std;
 
 fn help() {
     #{ role: "sub_assembly",
-       makes: "a planar-faceted stone boulder cluster, stratified cliff outcrop, or glowing hexagonal crystal deposit on cleaved basalt plinth",
+       makes: "a fractured stone boulder cluster, stratified cliff outcrop, or basalt-hosted hexagonal crystal deposit",
        fits: #{ kind: "rock", min: [400, 400, 250], max: [6000, 6000, 5000], styles: ["industrial", "old works"], ports: [] },
        units: "mm",
        fields: #{
@@ -16,31 +17,30 @@ fn help() {
            paint: "optional rock paint override",
            trim: "optional crystal/strata accent override"
        },
-       places: #{ base: "embeddable flat bottom site at Z = 0", top: "highest ledge/crest site" },
+       places: #{ base: "embeddable flat bottom site at Z = 0", top: "highest verified contiguous flat ledge site (omitted on pointed crystal spires)" },
        example: #{ style: "boulder", size: [1800, 1400, 1150], count: 4, seed: 11 } }
 }
 
-// Multi-faceted hexagonal crystal prism with slight mid-shaft flare and crisp pyramidal termination point.
-fn crystal_prism(nm, m, o, dir, r, h, sides, phase) {
-    let ud = vunit(dir);
-    let make_ring = |rad, ph| {
-        let pts = [];
-        for i in 0..sides {
-            let a = ph + 2.0 * PI() * i.to_float() / sides.to_float();
-            pts.push([rad * a.cos(), rad * a.sin()]);
-        }
-        pts
-    };
-    let r0 = make_ring.call(r * 0.96, phase);
-    let r1 = make_ring.call(r * 1.04, phase);
-    let r2 = make_ring.call(r * 0.92, phase);
-    let r3 = make_ring.call(n::hi(2.0, r * 0.05), phase);
-    loft_frames(nm, m, [
-        [o, ud, r0],
-        [n::at(o, ud, h * 0.42), ud, r1],
-        [n::at(o, ud, h * 0.74), ud, r2],
-        [n::at(o, ud, h), ud, r3]
-    ], true)
+// Return angular slope-derived scree fragments tucked right against the rock toe near Z = 0.
+fn toe_scree(m, mats, w, d, h, n_chips, seed, dl, z_base) {
+    let planes = if dl >= 2 { 11 } else { 8 };
+    let chip = if dl >= 2 { 4.5 } else { 0.0 };
+    let ps = [];
+    for i in 0..n_chips {
+        let ang = 2.0 * PI() * (i.to_float() + 0.25) / n_chips.to_float() + dice(seed, i * 19) * 0.35;
+        let ca = ang.cos();
+        let sa = ang.sin();
+        let cr = n::lo(w, d) * (0.055 + 0.025 * dice(seed, i * 23));
+        let cm = mats[i % mats.len()];
+        let probe_r = n::hi(w, d) * 0.75 + 200.0;
+        let hit = surface_hit(m, [probe_r * ca, probe_r * sa, n::hi(18.0, h * 0.05)], [-ca, -sa, 0.0]);
+        let px = if hit != () { hit.pos[0] + ca * cr * 0.45 } else { w * 0.36 * ca };
+        let py = if hit != () { hit.pos[1] + sa * cr * 0.45 } else { d * 0.34 * sa };
+        let pz = z_base + 0.35 * i.to_float();
+        let rock = faceted_solid_ex(`scree_${i}`, cm, [cr * 1.28, cr * 0.92, cr * 0.54], planes, seed * 41 + i * 7, true, 0, chip);
+        ps.push(rock.moved([px, py, pz]));
+    }
+    ps
 }
 
 fn make(s) {
@@ -60,130 +60,137 @@ fn make(s) {
     if seed < 1 || seed > 999 { throw `seed must be 1..999, not ${seed}`; }
 
     let dl = detail_level();
-    let planes = if dl >= 2 { 24 } else if dl == 1 { 18 } else { 12 };
-    let m_rock = if s.contains("paint") && s.paint != () { n::paint(s.paint) } else { mat("M_Granite_Mid", [0.38, 0.39, 0.40], 0.0, 0.90, "stone") };
-    let m_dark = mat("M_Basalt_Dark", [0.20, 0.21, 0.23], 0.0, 0.88, "stone");
-    let m_slate = mat("M_Slate_Cool", [0.30, 0.32, 0.31], 0.0, 0.92, "stone");
+    let has_paint = s.contains("paint") && s.paint != ();
+    let has_trim = s.contains("trim") && s.trim != ();
+    let m_granite = if has_paint { n::paint(s.paint) } else { mat("M_Granite_Main", [0.40, 0.40, 0.39], 0.0, 0.88, "granite") };
+    let m_granite_sec = if has_paint { n::paint(s.paint) } else { mat("M_Granite_Secondary", [0.35, 0.36, 0.36], 0.0, 0.90, "granite") };
+    let m_basalt = if has_paint { n::paint(s.paint) } else { mat("M_Basalt_Dark", [0.19, 0.20, 0.22], 0.0, 0.86, "basalt") };
+    let m_slate = if has_paint { n::paint(s.paint) } else { mat("M_Slate_Cool", [0.29, 0.31, 0.31], 0.0, 0.89, "slate") };
     let m = model();
 
+    let planes_hero = if dl >= 2 { 20 } else if dl == 1 { 16 } else { 12 };
+    let planes_sec = if dl >= 2 { 16 } else if dl == 1 { 13 } else { 10 };
+    let chip_hero = if dl >= 2 { n::lo(14.0, n::lo(w, d) * 0.015) } else if dl == 1 { n::lo(7.0, n::lo(w, d) * 0.008) } else { 0.0 };
+    let chip_sec = if dl >= 2 { n::lo(10.0, n::lo(w, d) * 0.012) } else if dl == 1 { n::lo(5.0, n::lo(w, d) * 0.006) } else { 0.0 };
+    let cuts_hero = if dl >= 2 { 2 } else if dl == 1 { 1 } else { 0 };
+    let cuts_sec = if dl >= 2 { 1 } else { 0 };
+
     if st == "boulder" {
-        // Dramatic geological height/width contrast: tall monolith + shoulder + low foreground slab + side rocks + scree
-        let hero_r = [w * 0.32, d * 0.32, h * 0.62];
-        m.add(faceted_solid("rock_main", m_rock, hero_r, planes, seed * 13, true).moved([-w * 0.04, d * 0.06, 0.0]));
+        // Shared geological cleavage families via fracture_cluster + secondary fractured slabs/scree in basalt/slate
+        let core_cnt = if cnt >= 3 { cnt - 1 } else { cnt };
+        let cluster = fracture_cluster("rock", m_granite, [w * 0.84, d * 0.84, h * 0.98], core_cnt, seed);
+        m.add(cluster);
+
         if cnt >= 2 {
-            // Leaning secondary shoulder boulder tucked against the right flank
-            let s_r = [w * 0.23, d * 0.25, h * 0.39];
-            m.add(faceted_solid("rock_shoulder", m_slate, s_r, planes - 2, seed * 23 + 7, true).moved([w * 0.25, -d * 0.04, 0.0]));
+            // Secondary slate shoulder grounded against right flank
+            let s_r = [w * 0.22, d * 0.24, h * 0.38];
+            m.add(faceted_solid_ex("rock_shoulder", m_slate, s_r, planes_sec, seed * 23 + 7, true, cuts_sec, chip_sec)
+                .moved([w * 0.25, -d * 0.05, 0.70]));
         }
         if cnt >= 3 {
-            // Low wide foreground slab grounding the cluster silhouette
-            let slab_r = [w * 0.27, d * 0.19, h * 0.21];
-            m.add(faceted_solid("rock_slab", m_rock, slab_r, planes - 2, seed * 37 + 11, true).moved([-w * 0.06, -d * 0.24, 0.0]));
+            // Low basalt foreground slab grounding the cluster silhouette
+            let slab_r = [w * 0.26, d * 0.19, h * 0.22];
+            m.add(faceted_solid_ex("rock_slab", m_basalt, slab_r, planes_sec, seed * 37 + 11, true, cuts_sec, chip_sec)
+                .moved([-w * 0.07, -d * 0.25, 0.35]));
         }
-        if cnt >= 4 {
-            // Companion left boulder
-            let c_r = [w * 0.19, d * 0.21, h * 0.30];
-            m.add(faceted_solid("rock_side", m_dark, c_r, planes - 2, seed * 43 + 19, true).moved([-w * 0.29, -d * 0.06, 0.0]));
-        }
-        for i in 4..cnt {
-            let ang = 2.0 * PI() * (i.to_float() / cnt.to_float()) + dice(seed, i * 3) * 0.65;
-            let dist = n::lo(w, d) * (0.28 + 0.14 * dice(seed, i * 5));
-            let sc = 0.28 + 0.24 * dice(seed, i * 7);
-            let sub_r = [hero_r[0] * sc * 1.15, hero_r[1] * sc, hero_r[2] * sc * 0.72];
-            let sub_m = if i % 2 == 0 { m_slate } else { m_dark };
-            m.add(faceted_solid(`rock_${i}`, sub_m, sub_r, planes - 2, seed * 17 + i * 29, true)
-                .moved([dist * ang.cos(), dist * ang.sin(), 0.0]));
-        }
-        // Angular scree chips tucked around boulder bases at game/hero detail
         if dl >= 1 {
             let n_chips = if dl >= 2 { 6 } else { 3 };
-            for i in 0..n_chips {
-                let ang = 2.0 * PI() * (i.to_float() + 0.25) / n_chips.to_float() + dice(seed, i * 19) * 0.3;
-                let cr = n::lo(w, d) * (0.065 + 0.03 * dice(seed, i * 23));
-                let cm = if i % 2 == 0 { m_dark } else { m_slate };
-                m.add(faceted_solid(`scree_${i}`, cm, [cr * 1.3, cr * 0.9, cr * 0.58], 9, seed * 41 + i * 7, true)
-                    .moved([w * 0.39 * ang.cos(), d * 0.36 * ang.sin(), 0.0]));
-            }
+            m.add(toe_scree(m, [m_basalt, m_slate, m_granite_sec], w, d, h, n_chips, seed, dl, 1.05));
         }
     } else if st == "cliff" {
-        // Bold stepped stratified outcrop with dark recessed shadow crevices and overhanging upper ledge
+        // Stratified fractured outcrop with shared cleavage planes, concave overhang cuts, and talus buttresses
         let tiers = if dl >= 2 { 4 } else { 3 };
         let tier_h = h / tiers.to_float();
-        let lean_x = (dice(seed, 5) - 0.5) * 0.18;
-        let lean_y = -0.14;
+        let lean_x = (dice(seed, 5) - 0.5) * 0.16;
+        let lean_y = -0.12;
         for i in 0..tiers {
             let t = i.to_float() / tiers.to_float();
-            // Slight flare at upper overhang strata for authentic cliff silhouette
-            let flare = if i == tiers - 1 { 1.06 } else { 1.0 - t * 0.16 };
+            let flare = if i == tiers - 1 { 1.05 } else { 1.0 - t * 0.15 };
             let sc_x = flare;
-            let sc_y = flare * (1.0 - t * 0.12);
-            let off_x = (dice(seed, i * 11) - 0.5) * w * 0.14 + lean_x * w * t;
+            let sc_y = flare * (1.0 - t * 0.11);
+            let off_x = (dice(seed, i * 11) - 0.5) * w * 0.12 + lean_x * w * t;
             let off_y = (dice(seed, i * 13) - 0.5) * d * 0.10 + lean_y * d * t;
             let rz = tier_h * 0.58;
             let z0 = i.to_float() * tier_h * 0.72;
-            let sm = if i % 2 == 0 { m_rock } else { m_slate };
-            m.add(faceted_solid(`strata_${i}`, sm, [w * 0.46 * sc_x, d * 0.40 * sc_y, rz], planes, seed * 31 + i * 19, true)
+            let sm = if i == 0 { m_granite } else if i % 2 == 0 { m_granite_sec } else { m_slate };
+            let t_cuts = if i == tiers - 1 { cuts_hero } else { cuts_sec };
+            let t_chip = if i == tiers - 1 { chip_hero } else { chip_sec };
+            m.add(faceted_solid_ex(`strata_${i}`, sm, [w * 0.45 * sc_x, d * 0.39 * sc_y, rz], planes_hero, seed * 31 + i * 19, true, t_cuts, t_chip)
                 .moved([off_x, off_y, z0]));
             if i < tiers - 1 {
-                // Recessed dark shadow crevice slab binding adjacent strata layers
-                m.add(faceted_solid(`crevice_${i}`, m_dark, [w * 0.38 * sc_x, d * 0.31 * sc_y, tier_h * 0.28], 12, seed * 53 + i * 13, true)
-                    .moved([off_x * 0.9, off_y * 0.9, z0 + tier_h * 0.56]));
+                m.add(faceted_solid_ex(`crevice_${i}`, m_basalt, [w * 0.37 * sc_x, d * 0.30 * sc_y, tier_h * 0.28], planes_sec, seed * 53 + i * 13, true, 0, chip_sec * 0.6)
+                    .moved([off_x * 0.9, off_y * 0.9, z0 + tier_h * 0.55]));
             }
         }
-        // Grounded base buttress rocks at game/hero detail
         if dl >= 1 {
-            m.add(faceted_solid("cliff_buttress_l", m_dark, [w * 0.19, d * 0.20, h * 0.24], 12, seed * 61 + 3, true).moved([-w * 0.34, -d * 0.14, 0.0]));
-            m.add(faceted_solid("cliff_buttress_r", m_slate, [w * 0.18, d * 0.18, h * 0.18], 12, seed * 67 + 9, true).moved([w * 0.33, -d * 0.18, 0.0]));
+            m.add(faceted_solid_ex("cliff_buttress_l", m_basalt, [w * 0.19, d * 0.20, h * 0.24], planes_sec, seed * 61 + 3, true, cuts_sec, chip_sec)
+                .moved([-w * 0.33, -d * 0.14, 0.35]));
+            m.add(faceted_solid_ex("cliff_buttress_r", m_slate, [w * 0.18, d * 0.18, h * 0.18], planes_sec, seed * 67 + 9, true, 0, chip_sec)
+                .moved([w * 0.32, -d * 0.18, 0.70]));
+            let n_chips = if dl >= 2 { 5 } else { 2 };
+            m.add(toe_scree(m, [m_basalt, m_slate], w, d, h, n_chips, seed + 7, dl, 1.05));
         }
     } else {
-        // crystal_deposit: wide cleaved dark basalt plinth erupting with sharp hexagonal faceted crystal spires
-        let m_crys = if s.contains("trim") && s.trim != () { n::paint(s.trim) } else { glow("M_Crystal_Teal", [0.14, 0.90, 0.86], 2.6) };
-        let base_h = n::lo(h * 0.28, 280.0);
-        m.add(faceted_solid("crystal_plinth", m_dark, [w * 0.46, d * 0.44, base_h * 0.65], planes, seed * 19, true));
+        // crystal_deposit: fractured basalt plinth with substrate-ray-seated translucent mineral crystals (`crystal` recipe)
+        let m_crys = if has_trim {
+            n::paint(s.trim)
+        } else {
+            mat_lit("M_Crystal_Teal", [0.06, 0.36, 0.38], 0.0, 0.12, [0.10, 0.72, 0.70], 0.55, "crystal")
+        };
+        let m_crys_core = if has_trim {
+            n::paint(s.trim)
+        } else {
+            mat_lit("M_Crystal_Core", [0.05, 0.30, 0.34], 0.0, 0.14, [0.08, 0.62, 0.64], 0.42, "crystal")
+        };
+        let m_crys_tip = if has_trim {
+            n::paint(s.trim)
+        } else {
+            mat_lit("M_Crystal_Tip", [0.08, 0.42, 0.44], 0.0, 0.10, [0.12, 0.78, 0.74], 0.62, "crystal")
+        };
+
+        let base_h = n::lo(h * 0.28, 300.0);
+        let plinth = faceted_solid_ex("crystal_plinth", m_basalt, [w * 0.45, d * 0.43, base_h * 0.66], planes_hero, seed * 19, true, cuts_sec, chip_hero);
+        m.add(plinth);
+
+        let max_crys_len = n::hi(45.0, h * 0.78);
+        let max_crys_r = n::hi(8.0, n::lo(w, d) * 0.095);
+        let main_cnt = if dl >= 1 { cnt } else { n::hi(2.0, (cnt - 1).to_float()).round().to_int() };
+        m.add(crystal_cluster("crys_main", m_crys, m_basalt, plinth, main_cnt, max_crys_len, max_crys_r, seed * 13 + 3));
+
         if dl >= 1 {
-            // Flanking fractured stone wedges gripping the crystal base
-            m.add(faceted_solid("plinth_wedge_l", m_slate, [w * 0.20, d * 0.20, base_h * 0.48], 10, seed * 29 + 5, true).moved([-w * 0.28, -d * 0.14, 0.0]));
-            m.add(faceted_solid("plinth_wedge_r", m_slate, [w * 0.18, d * 0.18, base_h * 0.42], 10, seed * 31 + 9, true).moved([w * 0.29, d * 0.12, 0.0]));
-        }
-
-        let spire_r = n::lo(w, d) * 0.135;
-        let main_ph = dice(seed, 3) * PI() / 3.0;
-        // Central tall hero hexagonal prism with sharp pyramidal termination
-        m.add(crystal_prism("crystal_main", m_crys, [0.0, 0.0, base_h * 0.42], [0.03, -0.04, 1.0], spire_r, h * 0.88, 6, main_ph));
-
-        // Mid tilted radiating cluster (6 at dl==0, 6..8 at dl==1, 6..8 at dl==2)
-        let n_mid = if dl >= 1 { n::hi(6.0, cnt.to_float() + 2.0).round().to_int() } else { 6 };
-        for i in 0..n_mid {
-            let a = 2.0 * PI() * i.to_float() / n_mid.to_float() + dice(seed, i * 9) * 0.35;
-            let tilt = 0.26 + 0.26 * dice(seed, i * 5);
-            let dir = [tilt * a.cos(), tilt * a.sin(), 1.0];
-            let pr = spire_r * (0.52 + 0.26 * dice(seed, i * 13));
-            let ph = h * (0.42 + 0.28 * dice(seed, i * 17));
-            let ox = spire_r * 0.95 * a.cos();
-            let oy = spire_r * 0.95 * a.sin();
-            let fph = dice(seed, i * 23) * PI() / 3.0;
-            m.add(crystal_prism(`crystal_mid_${i}`, m_crys, [ox, oy, base_h * 0.34], dir, pr, ph, 6, fph));
-        }
-
-        // Sharp low radiating micro shards at hero detail (total spires: 7 draft, 7..9 game, 11..13 hero)
-        if dl >= 2 {
-            let n_micro = 4;
-            for i in 0..n_micro {
-                let a = 2.0 * PI() * (i.to_float() + 0.5) / n_micro.to_float() + dice(seed, i * 31) * 0.45;
-                let tilt = 0.44 + 0.24 * dice(seed, i * 37);
-                let dir = [tilt * a.cos(), tilt * a.sin(), 1.0];
-                let pr = spire_r * (0.28 + 0.14 * dice(seed, i * 41));
-                let ph = h * (0.20 + 0.14 * dice(seed, i * 43));
-                let ox = spire_r * 1.65 * a.cos();
-                let oy = spire_r * 1.65 * a.sin();
-                let fph = dice(seed, i * 47) * PI() / 3.0;
-                m.add(crystal_prism(`crystal_shard_${i}`, m_crys, [ox, oy, base_h * 0.30], dir, pr, ph, 6, fph));
+            let wedge_l = faceted_solid_ex("plinth_wedge_l", m_slate, [w * 0.21, d * 0.21, base_h * 0.50], planes_sec, seed * 29 + 5, true, 0, chip_sec)
+                .moved([-w * 0.26, -d * 0.14, 0.5]);
+            let wedge_r = faceted_solid_ex("plinth_wedge_r", m_slate, [w * 0.19, d * 0.19, base_h * 0.44], planes_sec, seed * 31 + 9, true, 0, chip_sec)
+                .moved([w * 0.27, d * 0.12, 1.0]);
+            m.add(wedge_l);
+            m.add(wedge_r);
+            m.add(crystal_cluster("crys_sub", m_crys_core, m_slate, wedge_l, n::hi(2.0, (cnt / 2).to_float()).round().to_int(), max_crys_len * 0.52, max_crys_r * 0.64, seed * 23 + 7));
+            if dl >= 2 {
+                m.add(crystal_cluster("crys_tip", m_crys_tip, m_slate, wedge_r, 2, max_crys_len * 0.44, max_crys_r * 0.56, seed * 37 + 11));
             }
         }
     }
 
-    m.site("base", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [w, d]);
-    m.site("top", [0.0, 0.0, 1.0], [0.0, 0.0, h], [w * 0.4, d * 0.4]);
+    let bb = bounds_of(m);
+    let bx = n::hi(120.0, (bb[1][0] - bb[0][0]) * 0.85);
+    let by = n::hi(120.0, (bb[1][1] - bb[0][1]) * 0.85);
+    let bcx = 0.5 * (bb[0][0] + bb[1][0]);
+    let bcy = 0.5 * (bb[0][1] + bb[1][1]);
+    m.site("base", [0.0, 0.0, -1.0], [bcx, bcy, 0.0], [bx, by]);
+
+    if st == "crystal_deposit" {
+        // Pointed crystal spires cannot host a flat top mount; publish `top` ONLY if an unobstructed >= 200x200 mm basalt shoulder exists.
+        let ledge = top_ledge_site(m, 40000.0, 15.0);
+        if ledge != () && ledge.size[0] >= 200.0 && ledge.size[1] >= 200.0 {
+            m.add_top_ledge_site("top", 40000.0, 15.0);
+        }
+    } else {
+        let min_ledge = n::hi(900.0, w * d * 0.0020);
+        if !m.add_top_ledge_site("top", min_ledge, 24.0) {
+            m.add_top_ledge_site("top", min_ledge, 35.0);
+        }
+    }
+
     m.report("rock_cluster", #{ style: st, size: sz, count: cnt, seed: seed });
     m
 }

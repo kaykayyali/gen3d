@@ -1,5 +1,5 @@
 // Tapered steel or timber street lamp / utility pole mast on a gusseted bolted anchor baseplate,
-// with optional recessed wiring hatch, cantilever luminaire arm(s), or insulator cross-arm bracket.
+// with optional recessed service_hatch wiring panel, cantilever luminaire arm(s), or insulator cross-arm bracket.
 // Stands upright along +Z from Z = 0 to Z = height, centered at (0, 0).
 import "_works" as n;
 import "_standards" as std;
@@ -8,7 +8,7 @@ import "_hardware" as hw;
 fn help() {
     #{ role: "sub_assembly",
        makes: "a tapered galvanized steel or timber pole mast on a gusseted bolted baseplate with optional cantilever luminaire arm(s) or utility cross-arm",
-       fits: #{ kind: "pole", min: [250, 250, 2400], max: [2600, 1800, 12800], styles: ["industrial", "old works"], ports: ["base", "top"] },
+       fits: #{ kind: "pole", min: [250, 250, 2400], max: [2600, 1800, 12800], styles: ["industrial", "old works"], ports: ["base", "top", "sign_mount"] },
        units: "mm",
        fields: #{
            height: "pole height Z = 0..height in mm, 2400 to 12000 (6000)",
@@ -81,18 +81,17 @@ fn make(s) {
         }
     }
 
-    // ---- 2. Tapered mast shaft + finial cap + lower wiring access hatch
+    // ---- 2. Tapered mast shaft + finial cap + lower wiring service_hatch (second distinct host per D-11)
     let shaft_prof = [[0.0, bp_h - 4.0], [br, bp_h - 4.0], [tr, h - 18.0], [tr * 1.15, h - 12.0], [tr * 1.15, h + 14.0], [0.0, h + 28.0]];
     m.add(lathe("mast_shaft", mp, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], shaft_prof, sides));
     if has_hatch {
         let hz = n::lo(950.0, h * 0.24);
         let hr = br + (tr - br) * (hz / h);
-        if dl >= 1 {
-            m.add(hw::bevel_box("access_hatch", mhw, [0.0, -(hr - 2.0), hz], hr * 0.78, 22.0, 320.0, 3.0));
-            m.add(hw::bolt_washer("hatch_lock", mt, [0.0, -(hr + 9.0), hz + 90.0], [0.0, -1.0, 0.0], 14.0, 8.0));
-        } else {
-            m.add(n::crate("access_hatch", mhw, [0.0, -(hr - 2.0), hz], hr * 0.74, 18.0, 310.0));
-        }
+        let hatch_w = n::hi(88.0, hr * 0.96);
+        let hatch_h = n::hi(240.0, n::lo(320.0, h * 0.12));
+        // Welded collar boss seating the flat service_hatch frame cleanly into the tapered shaft
+        m.add(hw::bevel_box("hatch_boss", mhw, [0.0, -(hr - 10.0), hz], hatch_w + 4.0, 28.0, hatch_h + 4.0, 2.0));
+        m.add(hw::service_hatch("access_hatch", mhw, mhw, mt, [0.0, -(hr + 4.0), hz], [0.0, -1.0, 0.0], hatch_w, hatch_h, 10.0));
     }
 
     // ---- 3. Optional cantilever luminaire arm(s) OR utility cross-arm bracket
@@ -114,7 +113,7 @@ fn make(s) {
             if dl >= 1 {
                 m.add(n::band(`arm_collar_${g}`, mhw, [0.0, 0.0, arm_z - 34.0], [0.0, 0.0, 1.0], arm_r - 2.0, arm_r + 16.0, 0.0, 68.0, sides));
                 m.add(hw::bevel_box(`luminaire_head_${g}`, mhw, [0.0, g * (reach + 80.0), arm_z + 290.0], 210.0, 360.0, 82.0, 8.0));
-                m.add(n::crate(`luminaire_lens_${g}`, glow("M_Pole_Lens", [1.0, 0.88, 0.65], 4.0), [0.0, g * (reach + 80.0), arm_z + 246.0], 160.0, 280.0, 10.0));
+                m.add(n::crate(`luminaire_lens_${g}`, glow("M_Pole_Lens", [1.0, 0.88, 0.65], 4.0, "optical_polycarbonate"), [0.0, g * (reach + 80.0), arm_z + 246.0], 160.0, 280.0, 10.0));
             }
         }
         m.port("arm_tip", [0.0, -reach, arm_z + 250.0], [0.0, 0.0, -1.0], #{ kind: "lamp_mount", size: 220.0, gender: "female", radius: 40.0 });
@@ -141,10 +140,11 @@ fn make(s) {
     }
 
     let sz = n::lo(2600.0, h * 0.48);
-    let sr = br + (tr - br) * (sz / h);
+    let sr = br + (tr - br) * ((sz - (bp_h - 4.0)) / ((h - 18.0) - (bp_h - 4.0)));
     m.port("base", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], #{ kind: "pole_base", size: bp_r * 2.0, gender: "male", radius: bp_r });
     m.port("top", [0.0, 0.0, h + 28.0], [0.0, 0.0, 1.0], #{ kind: "pole_top", size: tr * 2.0, gender: "female", radius: tr });
-    m.site("sign_mount", [0.0, -1.0, 0.0], [0.0, -sr, sz], [220.0, 600.0]);
+    m.port("sign_mount", [0.0, -sr, sz], [0.0, -1.0, 0.0], #{ kind: "sign_mount", size: 120.0, gender: "female", radius: sr });
+    m.site("sign_mount", [0.0, -1.0, 0.0], [0.0, -sr, sz], [840.0, n::lo(1100.0, h * 0.44)]);
     m.report("pole_mast", #{ height: h, base_r: br, top_r: tr, material: mat_k, base: base_k, arm: arm_k });
     m
 }

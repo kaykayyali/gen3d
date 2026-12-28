@@ -24,6 +24,8 @@
 
 powder_coat:
   what: "sheet steel with baked paint: cabinets, lockers"
+  class: paint
+  corrosion: true
   under: steel
   wear: {edges: 0.4, chips: 0.15, scratches: {amount: 0.2, color: under}, crevices: 0.4, grime: 0.25, stains: 0, watermarks: 0, rust: 0}
   bump: {pattern: noise, mm: 1.5, amount: 0.12}
@@ -32,6 +34,8 @@ powder_coat:
     - {pattern: smudges, mm: 300, shade: 0.9, rough: 0.15, amount: 0.3}
 enamel:
   what: "thick machine paint over a casting: pumps, valves, tanks"
+  class: paint
+  corrosion: true
   under: primer
   wear: {edges: 0.55, chips: 0.35, scratches: {amount: 0.2, color: under}, crevices: 0.6, dirt: 0.15, grime: 0.4, stains: 0.15, watermarks: 0, rust: 0.05, oil: 0.1}
   bump: {pattern: noise, mm: 4, amount: 0.3}
@@ -40,6 +44,8 @@ enamel:
     - {pattern: grunge, mm: 220, shade: 1.15, rough: 0.12, amount: 0.3}
 safety_paint:
   what: "paint on steel that gets knocked: pallets, guards, floor frames"
+  class: paint
+  corrosion: true
   under: steel
   wear: {edges: 0.75, chips: 0.5, scratches: {amount: 0.5, color: under}, crevices: 0.5, dirt: 0.2, grime: 0.35, stains: 0, watermarks: 0, rust: 0.15}
   bump: {pattern: noise, mm: 3, amount: 0.2}
@@ -47,6 +53,8 @@ safety_paint:
     - {pattern: grunge, mm: 250, shade: 0.75, rough: 0.15, amount: 0.4}
 cast_iron:
   what: "bare casting"
+  class: ferrous
+  corrosion: true
   base: cast_iron
   wear: {crevices: 0.5, dirt: 0.2, grime: 0.2, rust: 0.25, watermarks: 0, oil: 0.1}
   bump: {pattern: noise, mm: 2, amount: 0.5}
@@ -54,6 +62,8 @@ cast_iron:
     - {pattern: clouds, mm: 120, shade: 0.7, amount: 0.4}
 steel:
   what: "bare machined or rolled steel"
+  class: ferrous
+  corrosion: true
   wear: {scratches: {amount: 0.5, color: "#c9cbce"}, crevices: 0.6, dirt: 0.15, grime: 0.25, watermarks: 0.1, rust: 0.08, oil: 0.1}
   bump: {pattern: scratches, mm: 60, amount: 0.08}
   vary:
@@ -61,6 +71,8 @@ steel:
     - {pattern: smudges, mm: 160, shade: 0.8, rough: 0.2, amount: 0.4}
 brushed_steel:
   what: "stainless or brushed sheet: bench tops, covers"
+  class: nonferrous
+  corrosion: false
   wear: {scratches: {amount: 0.5, color: "#d6d8da"}, crevices: 0.35, dirt: 0.05, watermarks: 0.25, rust: 0, oil: 0}
   bump: {pattern: brushed, mm: 60, amount: 0.08}
   vary:
@@ -68,6 +80,8 @@ brushed_steel:
     - {pattern: scratches, mm: 140, shade: 1.15, rough: 0.12, amount: 0.35}
 galvanized:
   what: "hot-dip zinc: trays, brackets, shelving"
+  class: nonferrous
+  corrosion: false
   wear: {scratches: {amount: 0.3, color: "#c6c8c6"}, crevices: 0.4, dirt: 0.1, stains: 0.1, watermarks: 0.15, rust: 0}
   bump: {pattern: noise, mm: 6, amount: 0.08}
   vary:
@@ -75,22 +89,40 @@ galvanized:
     - {pattern: clouds, mm: 180, shade: 0.8, rough: 0.12, amount: 0.4}
 chrome:
   what: "plated and polished"
+  class: nonferrous
+  corrosion: false
   wear: {scratches: 0.15, crevices: 0.25, watermarks: 0.2, rust: 0}
   vary:
     - {pattern: smudges, mm: 90, shade: 0.92, rough: 0.15, amount: 0.4}
 brass:
   what: "brass and bronze fittings, dulled with age and rubbed bright where hands and cloths reach"
+  class: nonferrous
+  corrosion: false
   under: "#d8b469"
   wear: {edges: 0.35, scratches: {amount: 0.3, color: "#e0bd72"}, crevices: {amount: 0.85, color: "#1c150b"}, dirt: 0.15, grime: 0.3}
   vary:
     - {pattern: clouds, mm: 40, shade: 0.34, rough: 0.18, amount: 0.8, patchy: 0.6}
     - {pattern: grunge, mm: 25, shade: 0.22, rough: 0.28, amount: 0.65, patchy: 0.7}
+copper:
+  what: "bare copper pipe, straps and electrical busbars"
+  class: nonferrous
+  corrosion: false
+  under: "#c97b52"
+  wear: {edges: 0.3, scratches: {amount: 0.25, color: "#d68a5e"}, crevices: {amount: 0.65, color: "#2d251b"}, dirt: 0.15, grime: 0.2}
+  vary:
+    - {pattern: clouds, mm: 50, shade: 0.52, rough: 0.18, amount: 0.6, patchy: 0.45}
+    - {pattern: grunge, mm: 30, shade: 0.40, rough: 0.24, amount: 0.45, patchy: 0.5}
 glass:
   what: "panes, sight glasses and lenses: what is behind them shows"
+  class: optical
+  corrosion: false
   clear: 1.0
+  ior: 1.52
   wear: {scratches: {amount: 0.04, color: "#cfd4d2", rough: 0.2}, crevices: {amount: 0.12, rough: 0.12}}
 wood:
   what: "planks and handles, grain along the piece"
+  class: wood
+  corrosion: false
   wear: {scratches: {amount: 0.5, mm: 130, color: "#c89a63"}, crevices: 0.4, dirt: 0.2, grime: 0.3, watermarks: 0.25, oil: 0.2, stains: 0}
   bump: {pattern: woodGrain, mm: 90, amount: 0.25}
   vary:
@@ -98,6 +130,8 @@ wood:
     - {pattern: grunge, mm: 300, shade: 0.6, rough: 0.1, amount: 0.35}
 cardboard:
   what: "cartons"
+  class: paper
+  corrosion: false
   under: "#8a6a45"
   wear: {edges: 0.25, crevices: 0.2, dirt: 0.1, watermarks: 0.1}
   bump: {pattern: stripes, mm: 8, amount: 0.08}
@@ -106,6 +140,8 @@ cardboard:
     - {pattern: clouds, mm: 180, shade: 0.85, amount: 0.4}
 plastic:
   what: "moulded plastic: totes, handles, housings"
+  class: polymer
+  corrosion: false
   wear: {scratches: {amount: 0.35, mm: 80}, crevices: 0.4, dirt: 0.1, dust: 0.1, watermarks: 0}
   bump: {pattern: noise, mm: 0.8, amount: 0.1}
   vary:
@@ -113,12 +149,16 @@ plastic:
     - {pattern: clouds, mm: 200, shade: 0.88, amount: 0.35}
 rubber:
   what: "cables, hoses, gaskets, feet"
+  class: rubber
+  corrosion: false
   wear: {scratches: 0.1, crevices: 0.3, dust: 0.25}
   bump: {pattern: noise, mm: 1, amount: 0.15}
   vary:
     - {pattern: clouds, mm: 60, shade: 1.6, rough: 0.08, amount: 0.35}
 cloth:
   what: "rags and folded cloth"
+  class: textile
+  corrosion: false
   wear: {dirt: 0.2, oil: 0.3}
   bump: {pattern: weave, mm: 4, amount: 0.4}
   vary:
@@ -126,11 +166,15 @@ cloth:
     - {pattern: grunge, mm: 120, shade: 0.6, amount: 0.35}
 print:
   what: "labels, signs and printed plates"
+  class: paper
+  corrosion: false
   wear: {scratches: 0.1, crevices: 0.2, watermarks: 0}
   vary:
     - {pattern: smudges, mm: 90, shade: 0.9, rough: 0.1, amount: 0.3}
 concrete:
   what: "cast concrete: plinths, bare floors"
+  class: concrete
+  corrosion: false
   base: concrete
   wear: {crevices: 0.4, dirt: 0.3, stains: 0.2, watermarks: 0.3, oil: 0.1}
   bump: {pattern: noise, mm: 5, amount: 0.4}
@@ -139,6 +183,8 @@ concrete:
     - {pattern: grunge, mm: 350, shade: 0.7, amount: 0.4}
 floor_paint:
   what: "painted concrete floor and its lines"
+  class: paint
+  corrosion: false
   under: "#77756f"
   wear: {edges: 0, scratches: {amount: 0.3, mm: 500, color: "#6d6b64"}, crevices: 0.45, dirt: {amount: 0.25, mm: 700, color: "#241c13", rough: 0.75}, watermarks: {amount: 0.15, mm: 450}, oil: {amount: 0.12, mm: 260}}
   bump: {pattern: noise, mm: 7, amount: 0.15}
@@ -148,6 +194,8 @@ floor_paint:
     - {pattern: grunge, mm: 700, shade: 0.6, rough: -0.15, amount: 0.35}
 wall_paint:
   what: "rolled paint on plaster"
+  class: paint
+  corrosion: false
   wear: {crevices: 0.35, dirt: {amount: 0.12, mm: 450, color: "#55524a", rough: 0.95}, stains: 0.15, watermarks: {amount: 0.1, mm: 700}}
   bump: {pattern: noise, mm: 4, amount: 0.25}
   vary:
@@ -155,6 +203,8 @@ wall_paint:
     - {pattern: grunge, mm: 600, shade: 0.82, amount: 0.25}
 bark:
   what: "deeply furrowed natural tree bark with mossy dark crevices"
+  class: foliage
+  corrosion: false
   wear: {crevices: {amount: 0.75, mm: 90, color: "#1a130b"}, dirt: 0.35, dust: 0.12}
   bump: {pattern: woodGrain, mm: 36, amount: 0.72}
   vary:
@@ -162,6 +212,8 @@ bark:
     - {pattern: grunge, mm: 220, shade: 0.72, rough: 0.15, amount: 0.45}
 foliage:
   what: "natural botanical leaves and evergreen needle shoots"
+  class: foliage
+  corrosion: false
   wear: {crevices: 0.25, dust: 0.12}
   bump: {pattern: cells, mm: 14, amount: 0.24}
   vary:
@@ -169,8 +221,234 @@ foliage:
     - {pattern: grunge, mm: 40, shade: 1.12, rough: 0.08, amount: 0.30}
 stone:
   what: "fractured natural granite and basalt mineral rock"
+  class: stone
+  corrosion: false
   wear: {crevices: 0.65, dirt: 0.28, dust: 0.22}
   bump: {pattern: cells, mm: 48, amount: 0.58}
   vary:
     - {pattern: clouds, mm: 240, shade: 0.74, rough: 0.10, amount: 0.55}
     - {pattern: grunge, mm: 140, shade: 1.16, rough: 0.14, amount: 0.42}
+anodized_aluminum:
+  what: "hard-coat anodized aluminum: weapon rails, optics, precision housings"
+  class: anodized
+  corrosion: false
+  under: aluminium
+  wear: {edges: 0.22, scratches: {amount: 0.18, mm: 65, color: "#9da2a8", rough: 0.28}, crevices: 0.28, dirt: 0.08, dust: 0.08}
+  bump: {pattern: noise, mm: 0.6, amount: 0.08}
+  vary:
+    - {pattern: smudges, mm: 110, shade: 0.92, rough: 0.10, amount: 0.28}
+    - {pattern: brushed, mm: 45, shade: 1.06, rough: -0.04, amount: 0.18}
+painted_sheet_steel:
+  what: "formed painted sheet steel: vehicle cabs, tool chests, guards, canopies"
+  class: paint
+  corrosion: true
+  under: steel
+  wear: {edges: 0.48, chips: 0.25, scratches: {amount: 0.28, mm: 140, color: under}, crevices: 0.45, dirt: 0.18, grime: 0.25, rust: 0.06}
+  bump: {pattern: noise, mm: 1.2, amount: 0.08}
+  vary:
+    - {pattern: clouds, mm: 380, shade: 1.06, rough: 0.06, amount: 0.24}
+    - {pattern: smudges, mm: 240, shade: 0.92, rough: 0.10, amount: 0.22}
+automotive_paint:
+  what: "gloss automotive body paint over primer: clearcoat sheen with low orange-peel and rocker road dirt"
+  class: paint
+  corrosion: true
+  under: primer
+  wear: {edges: 0.28, chips: 0.16, scratches: {amount: 0.18, mm: 220, color: under}, crevices: 0.35, dirt: 0.22, grime: 0.18, dust: 0.15, rust: 0.03}
+  bump: {pattern: noise, mm: 2.2, amount: 0.05}
+  vary:
+    - {pattern: smudges, mm: 420, shade: 0.95, rough: 0.06, amount: 0.16}
+    - {pattern: clouds, mm: 650, shade: 1.04, rough: 0.04, amount: 0.14}
+forged_steel:
+  what: "drop-forged dark heat-treated steel with hammer scale and micro-pitting"
+  class: ferrous
+  corrosion: true
+  wear: {edges: 0.30, scratches: {amount: 0.35, mm: 75, color: "#b7bbc0"}, crevices: 0.55, dirt: 0.18, grime: 0.25, rust: 0.12, oil: 0.08}
+  bump: {pattern: hammered, mm: 4.5, amount: 0.35}
+  vary:
+    - {pattern: grunge, mm: 80, shade: 0.78, rough: 0.16, amount: 0.40}
+    - {pattern: clouds, mm: 110, shade: 1.15, rough: -0.08, amount: 0.25}
+ground_steel:
+  what: "precision ground or passivated bright machined steel: hammer faces, shafts, pins, trim"
+  class: ferrous
+  corrosion: false
+  wear: {scratches: {amount: 0.22, mm: 55, color: "#dfe2e6"}, crevices: 0.25, dirt: 0.06, rust: 0, oil: 0.06}
+  bump: {pattern: brushed, mm: 28, amount: 0.06}
+  vary:
+    - {pattern: brushed, mm: 42, shade: 1.08, rough: -0.06, amount: 0.32}
+    - {pattern: smudges, mm: 95, shade: 0.90, rough: 0.12, amount: 0.24}
+brake_disc:
+  what: "cast iron/steel ventilated brake rotor with circumferential pad sweep scoring"
+  class: ferrous
+  corrosion: true
+  wear: {crevices: 0.45, dirt: 0.18, grime: 0.22, rust: 0.12}
+  bump: {pattern: brushed, mm: 18, amount: 0.14}
+  vary:
+    - {pattern: stripes, mm: 14, shade: 1.14, rough: -0.14, amount: 0.45}
+    - {pattern: grunge, mm: 60, shade: 0.76, rough: 0.22, amount: 0.25}
+tire_rubber:
+  what: "vulcanized carbon-black tire rubber with fine mold pore texture and tread dust"
+  class: rubber
+  corrosion: false
+  detail_scale_mm: 2.0
+  wear: {crevices: 0.45, dirt: 0.35, dust: 0.30, scratches: 0.08}
+  bump: {pattern: noise, mm: 1.6, amount: 0.20}
+  vary:
+    - {pattern: clouds, mm: 95, shade: 1.32, rough: 0.06, amount: 0.28}
+    - {pattern: grunge, mm: 160, shade: 0.85, rough: 0.05, amount: 0.22}
+automotive_glass:
+  what: "laminated tinted automotive cab glazing"
+  class: optical
+  corrosion: false
+  clear: 0.72
+  ior: 1.52
+  wear: {crevices: 0.10, dust: 0.08}
+optical_polycarbonate:
+  what: "molded optical polycarbonate signal/lamp lens"
+  class: optical
+  corrosion: false
+  clear: 0.35
+  ior: 1.58
+  wear: {dust: 0.06}
+  bump: {pattern: noise, mm: 0.5, amount: 0.04}
+  vary:
+    - {pattern: smudges, mm: 45, shade: 0.96, rough: 0.06, amount: 0.12}
+retroreflector:
+  what: "prismatic amber/red/white safety retroreflector lens"
+  class: optical
+  corrosion: false
+  ior: 1.55
+  detail_scale_mm: 3.0
+  wear: {crevices: 0.15, dust: 0.10}
+  bump: {pattern: cells, mm: 3.2, amount: 0.42}
+  vary:
+    - {pattern: cells, mm: 3.2, shade: 1.22, rough: -0.06, amount: 0.38}
+emissive_optic:
+  what: "non-transmissive lit indicator, screen or bezel optic"
+  class: optical
+  corrosion: false
+  ior: 1.52
+  wear: {dust: 0.04}
+precast_concrete:
+  what: "precast highway/civil concrete: jersey barriers, bollards, curbs"
+  class: concrete
+  corrosion: false
+  base: concrete
+  detail_scale_mm: 8.0
+  wear: {crevices: 0.45, dirt: 0.38, stains: 0.22, watermarks: 0.25, dust: 0.22}
+  bump: {pattern: grunge, mm: 8.0, amount: 0.48}
+  vary:
+    - {pattern: cells, mm: 10.0, shade: 0.86, rough: 0.06, amount: 0.32}
+    - {pattern: clouds, mm: 420, shade: 0.80, rough: 0.08, amount: 0.45}
+    - {pattern: grunge, mm: 180, shade: 0.72, rough: 0.10, amount: 0.42}
+sealed_hardwood:
+  what: "satin-varnished hickory/ash tool handle hardwood"
+  class: wood
+  corrosion: false
+  detail_scale_mm: 4.0
+  wear: {scratches: {amount: 0.32, mm: 95, color: "#cfa26a"}, crevices: 0.35, dirt: 0.18, grime: 0.22, watermarks: 0.10}
+  bump: {pattern: woodGrain, mm: 75, amount: 0.18}
+  vary:
+    - {pattern: woodGrain, mm: 95, shade: 0.68, rough: 0.06, amount: 0.55}
+    - {pattern: smudges, mm: 140, shade: 0.88, rough: -0.06, amount: 0.25}
+canvas_heavy:
+  what: "heavy woven cotton duck canvas tarp: matte, dry, sun-bleached"
+  class: textile
+  corrosion: false
+  detail_scale_mm: 3.0
+  wear: {crevices: 0.35, dirt: 0.28, dust: 0.22, stains: 0.18, watermarks: 0.15, oil: 0}
+  bump: {pattern: weave, mm: 3.0, amount: 0.38}
+  vary:
+    - {pattern: weave, mm: 3.0, shade: 0.84, rough: 0.04, amount: 0.35}
+    - {pattern: clouds, mm: 360, shade: 1.12, rough: 0.04, amount: 0.30}
+    - {pattern: grunge, mm: 240, shade: 0.78, rough: 0.04, amount: 0.25}
+burlap_jute:
+  what: "coarse woven jute burlap sandbag fabric"
+  class: textile
+  corrosion: false
+  detail_scale_mm: 6.0
+  wear: {crevices: 0.45, dirt: 0.42, dust: 0.25, stains: 0.20, oil: 0}
+  bump: {pattern: weave, mm: 6.0, amount: 0.52}
+  vary:
+    - {pattern: weave, mm: 6.0, shade: 0.74, rough: 0.05, amount: 0.48}
+    - {pattern: grunge, mm: 160, shade: 0.70, rough: 0.05, amount: 0.40}
+cord_hemp:
+  what: "twisted three-strand hemp twine and guy rope"
+  class: textile
+  corrosion: false
+  detail_scale_mm: 2.0
+  wear: {crevices: 0.30, dirt: 0.24, dust: 0.18, oil: 0}
+  bump: {pattern: stripes, mm: 2.0, amount: 0.44}
+  vary:
+    - {pattern: stripes, mm: 2.0, shade: 0.78, rough: 0.06, amount: 0.40}
+    - {pattern: grunge, mm: 90, shade: 0.82, rough: 0.06, amount: 0.25}
+bark_fissured:
+  what: "deeply furrowed natural tree bark with mossy crevice occlusion"
+  class: foliage
+  corrosion: false
+  detail_scale_mm: 24.0
+  wear: {crevices: {amount: 0.80, mm: 80, color: "#19130b"}, dirt: 0.32, dust: 0.10}
+  bump: {pattern: woodGrain, mm: 28, amount: 0.78}
+  vary:
+    - {pattern: woodGrain, mm: 34, shade: 0.58, rough: 0.10, amount: 0.68}
+    - {pattern: grunge, mm: 180, shade: 0.70, rough: 0.14, amount: 0.42}
+leaf_broad:
+  what: "broadleaf botanical foliage with cuticle cells and vein relief"
+  class: foliage
+  corrosion: false
+  detail_scale_mm: 10.0
+  wear: {crevices: 0.20, dust: 0.10}
+  bump: {pattern: cells, mm: 10, amount: 0.26}
+  vary:
+    - {pattern: clouds, mm: 55, shade: 0.86, rough: 0.10, amount: 0.42}
+    - {pattern: grunge, mm: 32, shade: 1.12, rough: 0.08, amount: 0.26}
+needle_evergreen:
+  what: "conifer evergreen needle shoots with longitudinal wax sheen"
+  class: foliage
+  corrosion: false
+  detail_scale_mm: 4.0
+  wear: {crevices: 0.24, dust: 0.10}
+  bump: {pattern: stripes, mm: 4.0, amount: 0.28}
+  vary:
+    - {pattern: clouds, mm: 45, shade: 0.82, rough: 0.10, amount: 0.40}
+    - {pattern: grunge, mm: 30, shade: 1.10, rough: 0.08, amount: 0.25}
+granite:
+  what: "coarse multi-mineral crystalline granite"
+  class: stone
+  corrosion: false
+  detail_scale_mm: 8.0
+  wear: {crevices: 0.62, dirt: 0.26, dust: 0.20}
+  bump: {pattern: cells, mm: 8.0, amount: 0.48}
+  vary:
+    - {pattern: cells, mm: 8.0, shade: 0.76, rough: 0.14, amount: 0.55}
+    - {pattern: clouds, mm: 220, shade: 0.80, rough: 0.08, amount: 0.42}
+basalt:
+  what: "dense dark volcanic basalt with angular fracture variation"
+  class: stone
+  corrosion: false
+  detail_scale_mm: 12.0
+  wear: {crevices: 0.65, dirt: 0.24, dust: 0.20}
+  bump: {pattern: noise, mm: 12.0, amount: 0.46}
+  vary:
+    - {pattern: grunge, mm: 140, shade: 0.74, rough: 0.12, amount: 0.48}
+    - {pattern: clouds, mm: 280, shade: 1.14, rough: 0.08, amount: 0.35}
+slate:
+  what: "foliated metamorphic slate with directional cleavage lamination"
+  class: stone
+  corrosion: false
+  detail_scale_mm: 18.0
+  wear: {crevices: 0.58, dirt: 0.22, dust: 0.18}
+  bump: {pattern: stripes, mm: 18.0, amount: 0.44}
+  vary:
+    - {pattern: stripes, mm: 22.0, shade: 0.78, rough: 0.12, amount: 0.48}
+    - {pattern: clouds, mm: 240, shade: 1.12, rough: 0.08, amount: 0.32}
+crystal:
+  what: "translucent natural mineral crystal prism with facet attenuation"
+  class: mineral
+  corrosion: false
+  clear: 0.55
+  ior: 1.54
+  wear: {crevices: 0.12, dust: 0.06}
+  bump: {pattern: noise, mm: 6.0, amount: 0.05}
+  vary:
+    - {pattern: clouds, mm: 85, shade: 0.78, rough: 0.08, amount: 0.35}
+    - {pattern: cells, mm: 38, shade: 1.18, rough: -0.04, amount: 0.24}

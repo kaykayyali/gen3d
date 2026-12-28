@@ -82,6 +82,36 @@ struct Target {
     spec: String,
 }
 
+fn parse_glb_json(glb: &[u8]) -> Option<Value> {
+    if glb.len() < 20 || &glb[0..4] != b"glTF" { return None; }
+    let json_len = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
+    if 20 + json_len > glb.len() || &glb[16..20] != b"JSON" { return None; }
+    serde_json::from_slice(&glb[20..20 + json_len]).ok()
+}
+
+fn verify_motion_glb(t: &Target, art: ArtStyle, qname: &str, bytes: &[u8], expect_motions: usize, expect_col: bool) -> Result<(), String> {
+    let Some(doc) = parse_glb_json(bytes) else {
+        return Err(format!("{} [{}/{}]: invalid GLB JSON header", t.name, art.as_str(), qname));
+    };
+    let nodes = doc["nodes"].as_array().ok_or_else(|| format!("{} [{}/{}]: GLB missing nodes", t.name, art.as_str(), qname))?;
+    let mot_nodes: Vec<&Value> = nodes.iter().filter(|n| {
+        n["name"].as_str().is_some_and(|s| s.starts_with("MOTION_") && !s.ends_with("-colonly"))
+    }).collect();
+    if mot_nodes.len() != expect_motions {
+        return Err(format!("{} [{}/{}]: expected {expect_motions} MOTION_* GLB nodes, got {}", t.name, art.as_str(), qname, mot_nodes.len()));
+    }
+    for mn in &mot_nodes {
+        let mmeta = &mn["extras"]["motion"];
+        if mmeta["kind"].as_str().is_none() || mmeta["pivot_mm"].as_array().is_none() || mmeta["axis"].as_array().is_none() || mn["translation"].as_array().is_none() {
+            return Err(format!("{} [{}/{}]: MOTION node {:?} missing pivot/axis/translation metadata", t.name, art.as_str(), qname, mn["name"]));
+        }
+    }
+    if expect_col && !nodes.iter().any(|n| n["name"].as_str().is_some_and(|s| s.starts_with("MOTION_") && s.ends_with("-colonly"))) {
+        return Err(format!("{} [{}/{}]: missing MOTION_*-colonly collider node", t.name, art.as_str(), qname));
+    }
+    Ok(())
+}
+
 fn build_and_check(t: &Target, art: ArtStyle, qname: &str, export_atlas: bool, export_godot: bool) -> Result<(usize, bool), String> {
     shape::style::set(art);
     quality::set(level(qname));
@@ -95,21 +125,29 @@ fn build_and_check(t: &Target, art: ArtStyle, qname: &str, export_atlas: bool, e
     if tris == 0 {
         return Err(format!("{} [{}/{}]: produced 0 triangles", t.name, art.as_str(), qname));
     }
+    if !m.motions.is_empty() {
+        shape::csg::validate_motions(&m.parts, &m.motions)
+            .map_err(|e| format!("{} [{}/{}]: invalid motion hierarchy: {e}", t.name, art.as_str(), qname))?;
+    }
     let has_mount = !m.sites.is_empty() || !m.ports.is_empty();
-    if export_atlas || export_godot {
+    if export_atlas || export_godot || !m.motions.is_empty() {
         let opts = shape::ExportOpts {
             art_style: art,
             atlas: export_atlas,
             godot: export_godot,
             collision: export_godot,
+            motions: m.motions.clone(),
             ..Default::default()
         };
-        let bytes = shape::glb_export(&m.parts, &m.ports, &scene::joins(&m.report), &opts);
+        let bytes = shape::glb_export_regions(&m.parts, &m.ports, &scene::joins(&m.report), &opts, &m.regions());
         if bytes.is_empty() {
             return Err(format!("{} [{}/{}]: glb_export produced 0 bytes", t.name, art.as_str(), qname));
         }
         if export_godot && !glb_has_godot_channels(&bytes) {
             return Err(format!("{} [{}/{}]: Godot export missing TEXCOORD_2/TEXCOORD_3 attributes", t.name, art.as_str(), qname));
+        }
+        if !m.motions.is_empty() {
+            verify_motion_glb(t, art, qname, &bytes, m.motions.len(), export_godot)?;
         }
     }
     Ok((tris, has_mount))

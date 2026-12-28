@@ -1,12 +1,12 @@
 // Old machine works (about 1900 to 1940): shared paints and small parts for the machine-part generators. `import "_works" as n;`  Units mm.
 // Oxblood, bone enamel, brass, dark steel (wall-concept/DESIGN.md, wing-concept/DESIGN.md). Quality owns the final paint: names are the contract.
-fn oxblood() { mat("M_NIND_Oxblood", [0.21, 0.03, 0.028], 0.1, 0.5) }
-fn bone() { mat("M_NIND_BoneEnamel", [0.57, 0.49, 0.35], 0.0, 0.35) }
+fn oxblood() { mat("M_NIND_Oxblood", [0.21, 0.03, 0.028], 0.1, 0.5, "enamel") }
+fn bone() { mat("M_NIND_BoneEnamel", [0.57, 0.49, 0.35], 0.0, 0.35, "enamel") }
 fn brass() { mat("M_NIND_Brass", [0.62, 0.45, 0.16], 1.0, 0.35, "brass") }
-fn steel() { mat("M_NIND_DarkSteel", [0.10, 0.105, 0.11], 0.9, 0.5) }
-fn iron() { mat("M_NIND_CastIron", [0.06, 0.06, 0.065], 0.6, 0.7) }
-fn copper() { mat("M_NIND_Copper", [0.55, 0.27, 0.14], 1.0, 0.4) }
-fn bright() { mat("M_NIND_BrightSteel", [0.55, 0.56, 0.57], 1.0, 0.3) }
+fn steel() { mat("M_NIND_DarkSteel", [0.10, 0.105, 0.11], 0.9, 0.5, "steel") }
+fn iron() { mat("M_NIND_CastIron", [0.06, 0.06, 0.065], 0.6, 0.7, "cast_iron") }
+fn copper() { mat("M_NIND_Copper", [0.55, 0.27, 0.14], 1.0, 0.4, "copper") }
+fn bright() { mat("M_NIND_BrightSteel", [0.55, 0.56, 0.57], 1.0, 0.3, "ground_steel") }
 fn concrete() { mat("M_NIND_Concrete", [0.36, 0.35, 0.33], 0.0, 0.9, "concrete") }
 fn slate() { mat("M_NIND_Slate", [0.035, 0.04, 0.045], 0.0, 0.55, "print") }
 fn rubber() { mat("M_NIND_Rubber", [0.03, 0.03, 0.03], 0.0, 0.85, "rubber") }
@@ -14,7 +14,8 @@ fn glass() { mat("M_NIND_Glass", [0.75, 0.8, 0.78], 0.0, 0.08, "glass") }
 fn cloth() { mat("M_NIND_Rag", [0.36, 0.31, 0.22], 0.0, 0.95, "cloth") }
 fn lagging() { mat("M_NIND_Lagging", [0.44, 0.41, 0.34], 0.0, 0.9, "cloth") }
 fn wood() { mat("M_NIND_OiledWood", [0.16, 0.1, 0.055], 0.0, 0.7, "wood") }
-fn galv() { mat("M_NIND_Galvanised", [0.42, 0.44, 0.45], 0.9, 0.45) }
+fn galv() { mat("M_NIND_Galvanised", [0.42, 0.44, 0.45], 0.9, 0.45, "galvanized") }
+fn paint_of(name, col, metal, rough, of) { mat(name, col, metal, rough, of) }
 
 fn lo(a, b) { if a < b { a } else { b } }
 fn hi(a, b) { if a > b { a } else { b } }
@@ -29,12 +30,12 @@ fn bolt(nm, m, o, d, af, h) {
     let ud = unit(d);
     let ps = [];
     if detail_level() >= 1 {
-        let wt = hi(1.4, h * 0.22);
-        let ws = if detail_level() >= 2 { 14 } else { 10 };
-        ps.push(lathe(`${nm}_w`, m, o, ud, [[0.0, -1.5], [af * 0.72, -1.5], [af * 0.72, wt], [0.0, wt]], ws));
-        ps.push(rod(`${nm}_h`, m, at(o, ud, wt - 0.5), at(o, ud, wt + h * 0.84), af / 1.732, 6));
+        let wt = hi(1.5, h * 0.24);
+        let ws = if detail_level() >= 2 { 16 } else { 10 };
+        ps.push(lathe(`${nm}_w`, m, o, ud, [[0.0, -1.2], [af * 0.82, -1.2], [af * 0.82, wt], [0.0, wt]], ws));
+        ps.push(rod(`${nm}_h`, m, at(o, ud, wt - 0.5), at(o, ud, wt + h * 0.82), af / 1.732, 6));
         if detail_level() >= 2 {
-            ps.push(lathe(`${nm}_c`, m, at(o, ud, wt + h * 0.84 - 0.5), ud, [[0.0, 0.0], [af * 0.44, 0.0], [af * 0.30, h * 0.18], [0.0, h * 0.18]], 12));
+            ps.push(lathe(`${nm}_c`, m, at(o, ud, wt + h * 0.82 - 0.5), ud, [[0.0, 0.0], [af * 0.44, 0.0], [af * 0.32, h * 0.20], [0.0, h * 0.20]], 12));
         }
     } else {
         ps.push(hex(nm, m, o, ud, af, h));
@@ -89,12 +90,13 @@ fn band(nm, m, o, d, ri, ro, z0, z1, sides) {
 }
 // a solid disc or cylinder with a small chamfer
 fn drum(nm, m, o, d, r, z0, z1, sides) { let c = lo(4.0, 0.1 * r); lathe(nm, m, o, d, [[0.0, z0], [r - c, z0], [r, z0 + c], [r, z1 - c], [r - c, z1], [0.0, z1]], sides) }
-// a round gauge: brass case, bone dial, glass, on a stem from o along d (face looks along f)
+// a round gauge: brass case, bone dial, recessed glass cover lens, on a stem from o along d (face looks along f)
 fn gauge(nm, o, f, r) {
     let gs = if detail_level() >= 2 { 28 } else if detail_level() == 1 { 20 } else { 14 };
-    let ps = [lathe(`${nm}_case`, brass(), o, f, [[0.0, -0.5 * r], [0.9 * r, -0.5 * r], [r, -0.3 * r], [r, 0.12 * r], [0.86 * r, 0.12 * r], [0.86 * r, 0.0], [0.0, 0.0]], gs),
+    let ps = [lathe(`${nm}_case`, brass(), o, f, [[0.0, -0.5 * r], [0.9 * r, -0.5 * r], [r, -0.3 * r], [r, 0.145 * r], [0.86 * r, 0.145 * r], [0.86 * r, 0.0], [0.0, 0.0]], gs),
      lathe(`${nm}_dial`, bone(), o, f, [[0.0, -0.02 * r], [0.85 * r, -0.02 * r], [0.85 * r, 0.03 * r], [0.0, 0.03 * r]], gs),
-     rod(`${nm}_hand`, slate(), at(o, f, 0.07 * r), vadd(at(o, f, 0.07 * r), vadd(vmul(perp(f)[1], 0.62 * r), vmul(perp(f)[0], 0.3 * r))), 0.035 * r, 4)];
+     rod(`${nm}_hand`, slate(), at(o, f, 0.07 * r), vadd(at(o, f, 0.07 * r), vadd(vmul(perp(f)[1], 0.62 * r), vmul(perp(f)[0], 0.3 * r))), 0.035 * r, 4),
+     lathe(`${nm}_glass`, glass(), o, f, [[0.0, 0.112 * r], [0.855 * r, 0.112 * r], [0.855 * r, 0.130 * r], [0.0, 0.130 * r]], gs)];
     ps.append(dial_print(nm, o, f, r)); ps
 }
 // the print of a dial: nine marks on an arc, a boss in the middle, a maker's bar underneath
@@ -202,4 +204,68 @@ fn valve_x(tag, o, d, w, rp, body, trim, chain) {
     for q in 0..4 { let t = PI() / 2.0 * q.to_float() + 0.4; ps.push(rod(`${tag}_spoke${q}`, trim, wc, vadd(wc, vadd(vmul(uv[0], sr * t.cos()), vmul(uv[1], sr * t.sin()))), 0.09 * rp + 2.5, 4)); }
     ps.push(rod(`${tag}_wheel_hub`, trim, at(wc, w, -0.16 * rp - 5.0), at(wc, w, 0.16 * rp + 5.0), 0.34 * rp + 4.0, 10));
     ps
+}
+
+// Revolved or swept curved C-profile weld bead (`width_mm` wide, `height_mm` proud).
+// `pts_or_ring` can be:
+// - Map `#{ o: [x,y,z], axis: [dx,dy,dz], r: radius }` for a revolved cylindrical girth weld
+// - Array of `[x,y,z]` points (if first and last points coincide within 0.5 mm, sweeps a closed ring).
+fn weld_bead(nm, m, pts_or_ring, width_mm, height_mm) {
+    let w = hi(3.0, width_mm);
+    let h = hi(1.0, height_mm);
+    let hw = w * 0.5;
+    if type_of(pts_or_ring) == "map" {
+        let o = pts_or_ring.o;
+        let ax = unit(pts_or_ring.axis);
+        let r = pts_or_ring.r;
+        let sides = if detail_level() >= 2 { 32 } else if detail_level() == 1 { 20 } else { 14 };
+        let embed = lo(1.6, h * 0.75);
+        let prof = [
+            [r - embed, -hw],
+            [r + h * 0.45, -hw * 0.88],
+            [r + h * 0.92, -hw * 0.42],
+            [r + h, 0.0],
+            [r + h * 0.92, hw * 0.42],
+            [r + h * 0.45, hw * 0.88],
+            [r - embed, hw]
+        ];
+        return lathe(nm, m, o, ax, prof, sides);
+    }
+    let pts = pts_or_ring;
+    if pts.len() < 2 { throw `weld_bead ${nm}: needs at least 2 points or #{o, axis, r}`; }
+    let closed = pts.len() >= 4 && dist(pts[0], pts[pts.len() - 1]) < 0.5;
+    let path = if closed { pts.extract(0, pts.len() - 1) } else { pts };
+    let sec = [
+        [-h, -hw * 0.38],
+        [-h * 0.45, -hw * 0.88],
+        [0.0, -hw],
+        [h * 0.45, -hw * 0.88],
+        [h, -hw * 0.38],
+        [h, hw * 0.38],
+        [h * 0.45, hw * 0.88],
+        [0.0, hw],
+        [-h * 0.45, hw * 0.88],
+        [-h, hw * 0.38]
+    ];
+    profile_sweep(nm, m, sec, path, closed)
+}
+
+fn weld_bead_ring(nm, m, pts, width_mm, height_mm) {
+    if pts.len() < 3 { throw `weld_bead_ring ${nm}: needs at least 3 points`; }
+    let w = hi(3.0, width_mm);
+    let h = hi(1.0, height_mm);
+    let hw = w * 0.5;
+    let sec = [
+        [-h, -hw * 0.38],
+        [-h * 0.45, -hw * 0.88],
+        [0.0, -hw],
+        [h * 0.45, -hw * 0.88],
+        [h, -hw * 0.38],
+        [h, hw * 0.38],
+        [h * 0.45, hw * 0.88],
+        [0.0, hw],
+        [-h * 0.45, hw * 0.88],
+        [-h, hw * 0.38]
+    ];
+    profile_sweep(nm, m, sec, pts, true)
 }
