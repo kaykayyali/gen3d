@@ -140,7 +140,15 @@ pub fn read(path: &str) -> Result<Glb, String> {
         let metal = pbr["metallicFactor"].as_f64().unwrap_or(0.0);
         let rough = pbr["roughnessFactor"].as_f64().unwrap_or(0.5);
         let of = m["extras"]["finish"]["made_of"].as_str().map(leak_name).unwrap_or("");
-        Material::new(name, c, metal, rough).of(of)
+        let mut mat = Material::new(name, c, metal, rough).of(of);
+        if let Some(em) = m["emissiveFactor"].as_array() {
+            let e = [0, 1, 2].map(|k| em.get(k).and_then(Value::as_f64).unwrap_or(0.0));
+            if e[0] > 0.0 || e[1] > 0.0 || e[2] > 0.0 {
+                let st = m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"].as_f64().unwrap_or(1.0);
+                mat = mat.lit(e, st);
+            }
+        }
+        mat
     };
     let meshes = j["meshes"].as_array().ok_or("no meshes")?;
     let mut mesh_xf: HashMap<usize, Mat4> = HashMap::new();
