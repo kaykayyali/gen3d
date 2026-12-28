@@ -51,6 +51,7 @@ fn make(s) {
     let m_turret_r = mk_pc.call("M_Console_Turret_R");
     let m_deck_l = mk_pc.call("M_Console_Deck_L");
     let m_deck_r = mk_pc.call("M_Console_Deck_R");
+    let m_top = mk_pc.call("M_Console_Top");
     let m_front_l = mk_pc.call("M_Console_Front_L");
     let m_front_r = mk_pc.call("M_Console_Front_R");
     let m_apron_l = mk_pc.call("M_Console_Apron_L");
@@ -239,13 +240,12 @@ fn make(s) {
             m.add(hw::bevel_box(`knee_soffit_${tag}`, ma, [sx * hx_sof, (y_front + y_skirt) * 0.5, z_under + 6.0], hw_sof, knee_depth - 4.0, 12.0, 2.0));
         }
 
-        // 3. Top roof panels L/R (recessed 1.5 mm clear of rear_panel) & 4-quadrant rear back panels (with service hatch cutout)
+        // 3. Single continuous formed roof cap (recessed 1.5 mm clear of rear_panel, preserves >= 0.80 flat top Site support)
         let roof_y0 = y_turret_top + 2.0;
         let roof_y1 = y_back - pt_t - 1.5;
         let roof_d = n::hi(40.0, roof_y1 - roof_y0);
         let roof_cy = (roof_y0 + roof_y1) * 0.5;
-        m.add(hw::bevel_box("top_panel_l", m_deck_l, [-hx_main, roof_cy, h - 6.0], hw_main, roof_d, 12.0, p_bev));
-        m.add(hw::bevel_box("top_panel_r", m_deck_r, [hx_main, roof_cy, h - 6.0], hw_main, roof_d, 12.0, p_bev));
+        m.add(hw::bevel_box("top_panel", m_top, [0.0, roof_cy, h - 6.0], pw, roof_d, 12.0, p_bev));
 
         let rear_z0 = base_h + 3.0;
         let rear_z1 = h - 3.0;
