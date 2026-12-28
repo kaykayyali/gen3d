@@ -1368,6 +1368,57 @@ pub fn render_defects_png(parts: &[Part], report: Option<&VerifyReport>, tile_si
     crate::png_rgb(ts * 2, ts, &out)
 }
 
+const RENDER_FILES: &[&str] = &[
+    "sheet.png",
+    "uv_checker.png",
+    "normals.png",
+    "materials.png",
+    "uv_map.png",
+    "defects.png",
+];
+
+/// Rotate existing render outputs so only the current and immediately previous render are kept.
+/// Directory mode moves prior `RENDER_FILES` into `<out>/prev/`; single-file mode renames
+/// `<stem>.<ext>` to `<stem>.prev.<ext>`. Older generations are deleted; unrelated files stay untouched.
+fn rotate_render_outputs(out: &Path, single_file: bool) -> Result<(), String> {
+    if single_file {
+        if out.exists() {
+            let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("render");
+            let ext = out.extension().and_then(|s| s.to_str()).unwrap_or("png");
+            let prev_path = out.with_file_name(format!("{stem}.prev.{ext}"));
+            if prev_path.exists() {
+                std::fs::remove_file(&prev_path)
+                    .map_err(|e| format!("cannot remove {}: {e}", prev_path.display()))?;
+            }
+            std::fs::rename(out, &prev_path)
+                .map_err(|e| format!("cannot rotate {} -> {}: {e}", out.display(), prev_path.display()))?;
+        }
+        return Ok(());
+    }
+    let existing: Vec<&str> = RENDER_FILES
+        .iter()
+        .copied()
+        .filter(|name| out.join(name).is_file())
+        .collect();
+    if existing.is_empty() {
+        return Ok(());
+    }
+    let prev = out.join("prev");
+    if prev.exists() {
+        std::fs::remove_dir_all(&prev)
+            .map_err(|e| format!("cannot clear {}: {e}", prev.display()))?;
+    }
+    std::fs::create_dir_all(&prev)
+        .map_err(|e| format!("cannot create {}: {e}", prev.display()))?;
+    for name in existing {
+        let src = out.join(name);
+        let dst = prev.join(name);
+        std::fs::rename(&src, &dst)
+            .map_err(|e| format!("cannot rotate {} -> {}: {e}", src.display(), dst.display()))?;
+    }
+    Ok(())
+}
+
 /// Dispatch rendering (GPU when compiled & available under `Auto`/`Gpu`, else pure-CPU) and write PNGs.
 pub fn render_outputs(
     parts: &[Part],
@@ -1440,6 +1491,9 @@ pub fn render_outputs_with_extras(
             }
         }
     };
+
+    // Rotate only after rendering succeeded so a failed render never wipes current or previous outputs.
+    rotate_render_outputs(out, single_file)?;
 
     let mut files = Vec::new();
     let sheet_path = if single_file { out.to_path_buf() } else { out.join("sheet.png") };
@@ -1570,5 +1624,57 @@ mod tests {
         assert_eq!(img.data.len(), 8 * 8 * 4);
         let s = img.sample_bilinear_repeat(0.5, 0.5);
         assert!(s[2] > 0.45 && s[2] < 0.55 && s[3] > 0.99);
+    }
+
+    #[test]
+    fn render_outputs_retains_only_current_and_last() {
+        let p = test_box();
+        let tmp = std::env::temp_dir().join(format!("gen3d_retain_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let dir_out = tmp.join("dir_run");
+        let dir_s = dir_out.to_str().unwrap();
+        let opts_studio = RenderOpts { preset: LightingPreset::Studio, tile_size: 128, renderer: RendererMode::Cpu, tex_size: 512 };
+        let opts_night = RenderOpts { preset: LightingPreset::Night, tile_size: 128, renderer: RendererMode::Cpu, tex_size: 512 };
+
+        // Run 1 (studio): no prev yet
+        render_outputs(&[p.clone()], &opts_studio, dir_s, None).unwrap();
+        let r1 = std::fs::read(dir_out.join("sheet.png")).unwrap();
+        assert!(!dir_out.join("prev").exists(), "prev/ should not exist after first render");
+
+        // Run 2 (night): sheet = r2, prev/sheet = r1
+        render_outputs(&[p.clone()], &opts_night, dir_s, None).unwrap();
+        let r2 = std::fs::read(dir_out.join("sheet.png")).unwrap();
+        assert_ne!(r1, r2);
+        assert_eq!(std::fs::read(dir_out.join("prev").join("sheet.png")).unwrap(), r1);
+
+        // Run 3 (studio): sheet = r3 (== r1), prev/sheet = r2 (night); no nested prev/prev
+        render_outputs(&[p.clone()], &opts_studio, dir_s, None).unwrap();
+        let r3 = std::fs::read(dir_out.join("sheet.png")).unwrap();
+        assert_eq!(r3, r1);
+        assert_eq!(std::fs::read(dir_out.join("prev").join("sheet.png")).unwrap(), r2);
+        assert!(!dir_out.join("prev").join("prev").exists(), "must never nest prev/prev");
+
+        // Single-file mode: out.png / out.prev.png
+        let file_out = tmp.join("preview.png");
+        let file_prev = tmp.join("preview.prev.png");
+        let file_s = file_out.to_str().unwrap();
+
+        render_outputs(&[p.clone()], &opts_studio, file_s, None).unwrap();
+        let f1 = std::fs::read(&file_out).unwrap();
+        assert!(!file_prev.exists());
+
+        render_outputs(&[p.clone()], &opts_night, file_s, None).unwrap();
+        let f2 = std::fs::read(&file_out).unwrap();
+        assert_ne!(f1, f2);
+        assert_eq!(std::fs::read(&file_prev).unwrap(), f1);
+
+        render_outputs(&[p], &opts_studio, file_s, None).unwrap();
+        let f3 = std::fs::read(&file_out).unwrap();
+        assert_eq!(f3, f1);
+        assert_eq!(std::fs::read(&file_prev).unwrap(), f2);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -31,7 +31,7 @@ gen3d make run s.json --out p.glb --quality draft|game|hero|<mm>   # or --triang
 gen3d make gate_valve s.json --out v.glb --art-style realistic|styled|cartoony [--atlas|--atlas-exact|--no-atlas] [--godot] [--collision]
 gen3d pack check|build packs/workshop.yaml --out dist/workshop --art-style styled --godot [--collision] [--lods] [--theme industrial]
 gen3d check run s.json [--proof] [--strict] [--uv-packed] [--size 2048] [--png dir|file] [--env studio|night] [--renderer auto|cpu|gpu]  # make, measure, prove & preview PNG
-gen3d render thing.glb --out dir|file [--env studio|night] [--renderer auto|cpu|gpu] [--res 512] [--proof]  # 6-view baked-PBR PNG + uv_checker/normals/materials/uv_map/defects (CPU default; 4x MSAA + PCF shadows + SSAO with --features gpu)
+gen3d render thing.glb --out dir|file [--env studio|night] [--renderer auto|cpu|gpu] [--res 512] [--proof]  # 6-view baked-PBR PNG + uv_checker/normals/materials/uv_map/defects (rotates prior render to prev/ or .prev.png; CPU default; 4x MSAA + PCF shadows + SSAO with --features gpu)
 gen3d refine thing.glb --out fine.glb --quality hero   # run the recipe stored in the file again (keeps condition & art-style)
 gen3d lod thing.glb --out thing               # thing_hero.glb, thing_game.glb, thing_draft.glb
 gen3d measure thing.glb [--against fine.glb] [--proof] [--strict] [--uv-packed] [--size 2048] [--png dir|file] [--env studio|night] [--renderer auto|cpu|gpu]  # triangles, size, walls, sharp edges, error in mm

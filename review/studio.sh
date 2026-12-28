@@ -18,6 +18,12 @@ set -- "${ARGS[@]}"
 case "$ROOM" in pale|dark|auto|studio|night) ;; *) echo "--room is pale, dark, auto, studio or night" >&2; exit 2;; esac
 [ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--size N] [--worn X] [--cpu-bake] [--exact-uv] [--full-check] [--no-cache] [--preview] [--room pale|dark|auto|studio|night] <model.glb> <out_dir> [close-up names] [shots.json]" >&2; exit 2; }
 M="$1"; mkdir -p "$2"
+has_prev_sheets=0
+for f in "$2"/sheet*.png; do [ -f "$f" ] && has_prev_sheets=1 && break; done
+if [ "$has_prev_sheets" = 1 ]; then
+  rm -rf "$2/prev" && mkdir -p "$2/prev"
+  mv -f "$2"/sheet*.png "$2/prev/"
+fi
 rm -f "$2"/{front,back,left,right,top,bottom}.png "$2"/{close,join,face,uv,sheet}*.png   # an older run's pictures are not this model's
 if [ -n "$BAKE" ]; then
   [ -f "$2/bake.json" ] && mv -f "$2/bake.json" "$2/bake.prev.json"
