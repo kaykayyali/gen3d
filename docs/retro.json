@@ -2,7 +2,7 @@
  "fixes": [
   {
    "id": "g3d-01",
-   "problem": "session 0ebb2129 (transcript in ~/.claude/projects/C--Users-kayka-projects-harness3d), lines 1430, 2756, 2782, 3324, 9724, 9809, 14302, 14398, 14453: 10 corrections of the kind 'a real one is not like that' (60 screws for 3 or 4, a cable ending on bare hull, a hinge pin with no cap, wear only on the corners, a frame in pieces)",
+   "problem": "early prototype session: 10 corrections of the kind 'a real one is not like that' (60 screws for 3 or 4, a cable ending on bare hull, a hinge pin with no cap, wear only on the corners, a frame in pieces)",
    "rootCause": "brief: generators were designed from how to build the shape; nobody asked, or asked Kay, what the real thing is for, how it is held and where it wears",
    "fix": "docs/briefs/README.md (seven questions and Kay's answer), crates/gen3d/tests/briefs.rs, a line in AGENTS.md and standing-rules.md (gen3d#4)",
    "predicted": "on the next new generator, corrections from Kay about something its brief never asked: 0; about something the brief answered but the program did not do: at most 1",
@@ -12,15 +12,15 @@
     {
      "date": "2026-12-28",
      "work": "Phase C/E 12-generator / 16-variant realistic overhaul (commit 0b09796)",
-     "notes": "briefs.rs passed 3/3; Astra still found assembly/spec parity defects on 7/8 hard-surface items because briefs did not mechanically verify exported GLB geometry",
-     "tagged_by": "agy/whiteboi + gpt-6.3-astra"
+     "notes": "briefs.rs passed 3/3; independent review still found assembly/spec parity defects on 7/8 hard-surface items because briefs did not mechanically verify exported GLB geometry",
+     "tagged_by": "maintainer + independent-reviewer"
     }
    ],
    "verdict": "revised"
   },
   {
    "id": "g3d-02",
-   "problem": "session 0ebb2129 (transcript in ~/.claude/projects/C--Users-kayka-projects-harness3d), lines 13367, 15184: Kay could not tell whether a picture was baked; the last frame and door sheets came from a throwaway renderer without the join, face, UV and dark checks",
+   "problem": "early prototype session: reviewers could not tell whether a picture was baked; the last frame and door sheets came from a throwaway renderer without the join, face, UV and dark checks",
    "rootCause": "tool: baked pictures looked like any other, the review tool could not take a chosen close-up, and its own pictures were poor: the studio lights were a million times too dim, one square-on view was taken from inside the door frame, and after merging it no longer found the welds; it took 20 minutes a model",
    "fix": "studio.sh stamps every picture BAKED <map size> or PREVIEW and removes an older run's pictures; shots.json takes cameras of your own, on sheet_close.png; the lights are at full strength, a side hidden by another part is skipped, the model file carries where it was welded so those places are shot, and a picture takes 24 samples, about 10 s for 45, with no difference seen side by side (gen3d#4)",
    "predicted": "pictures sent to Kay without a stamp: 2 sheets -> 0 on the next generator; 'is this baked?' 1 -> 0",
@@ -31,14 +31,14 @@
      "date": "2026-12-28",
      "work": "Phase C/E 12-generator / 16-variant realistic overhaul (commit 0b09796)",
      "notes": "16/16 hero sheets stamped BAKED 2048; 0 'is this baked?' corrections from Kay",
-     "tagged_by": "agy/whiteboi"
+     "tagged_by": "maintainer"
     }
    ],
    "verdict": "held"
   },
   {
    "id": "g3d-03",
-   "problem": "session 0ebb2129 (transcript in ~/.claude/projects/C--Users-kayka-projects-harness3d), lines 14453, 13253: parts of one frame left separate, three quarters of each weld bead buried; textures too coarse for the scratches",
+   "problem": "early prototype session: parts of one frame left separate, three quarters of each weld bead buried; textures too coarse for the scratches",
    "rootCause": "tool: the sweep printed what was not merged and passed; the bake said its density but not that it was too low",
    "fix": "tests/sweep.rs fails when not_merged is not empty; bake.py reports too_coarse, the materials under 4 texels a millimetre (gen3d#4)",
    "predicted": "separate parts or coarse textures that Kay finds first: 2 -> 0 on the next generator",
@@ -49,7 +49,7 @@
      "date": "2026-12-28",
      "work": "Phase C/E 12-generator / 16-variant realistic overhaul (commit 0b09796)",
      "notes": "SWEEP_N=200 passed 103/103 with not_merged=[], yet disconnected multi-material parts slipped past merge and 2048 atlases stayed undersampled (too_coarse) on large assets -> tracked in #19 and #20; assembly_connected added in touch.rs",
-     "tagged_by": "agy/whiteboi + gpt-6.3-astra"
+     "tagged_by": "maintainer + independent-reviewer"
     }
    ],
    "verdict": "revised"
@@ -58,7 +58,7 @@
    "id": "g3d-04",
    "problem": "2026-12-27 16-variant realistic bake run: ~1+ h lost to 90 s TextureCraft GPU stalls (~50% stall rate), --exact-uv + serial --full-check inside every bake (8m54s/item vs 1m45s-2m26s), missing studio.sh --size/--worn/--cpu-bake flags, and unguarded concurrent GPU bakes",
    "rootCause": "tool: tc.py waited 90 s before CPU fallback with no --cpu-bake override; studio.sh lacked --size/--worn/--cpu-bake and deleted bake.json before re-bake; bake.py lacked a cross-process GPU lock",
-   "fix": "agent-base PR #241 (tc.py 35 s timeout + --cpu-bake / TC_CPU_BAKE=1 + SKILL.md); gen3d review/studio.sh (--size/--worn/--cpu-bake, bake.prev.json rotation); review/bake.py (gen3d_tc_gpu.lock, PID+ns atomic report) and docs/runbooks/bake-and-audit.md (gen3d#21)",
+   "fix": "texture-bake wrapper (tc.py 35 s timeout + --cpu-bake / TC_CPU_BAKE=1 + SKILL.md); gen3d review/studio.sh (--size/--worn/--cpu-bake, bake.prev.json rotation); review/bake.py (gen3d_tc_gpu.lock, PID+ns atomic report) and docs/runbooks/bake-and-audit.md (gen3d#21)",
    "predicted": "2048 batch bake throughput: 8m54s/asset -> <=2m30s/asset; dead GPU stall waits: 90 s -> <=35 s (0 s with --cpu-bake)",
    "check": "python -m py_compile review/bake.py review/wear.py; bash -n review/studio.sh; review/studio.sh --bake - --size 2048 --cpu-bake on next asset batch and compare seconds in bake.json",
    "date": "2026-12-28",
@@ -78,11 +78,11 @@
   },
   {
    "id": "g3d-06",
-   "problem": "2026-12-27 12-object overhaul: 7/8 initial baked Astra audits failed on disconnected multi-material parts (0.17-48 mm gaps), omitted wear defaulting to 1.0 rust, and passivated/UI parts rusting; ran with no Gitea tracking issues and without --preview-first gating",
-   "rootCause": "tool+process: Part::faults()/csg::merge only check single-material manifoldness; review/bake.py forced wear_out=1.0 on empty wear dicts and skipped rust stripping when rust>=0.25; multi-generator wave lacked Gitea tickets and preview-first gate",
-   "fix": "crates/shape/src/touch.rs (assembly_connected), review/bake.py (unconditional passivated rust disable + worn-scaled empty-wear fallback), docs/standing-rules.md (assembly connectivity, preview-first, one Cargo writer, Gitea tracking), gen3d#19..#22 (gen3d#22)",
+   "problem": "2026-12-27 12-object overhaul: 7/8 initial baked independent audits failed on disconnected multi-material parts (0.17-48 mm gaps), omitted wear defaulting to 1.0 rust, and passivated/UI parts rusting; ran with no tracking issues and without --preview-first gating",
+   "rootCause": "tool+process: Part::faults()/csg::merge only check single-material manifoldness; review/bake.py forced wear_out=1.0 on empty wear dicts and skipped rust stripping when rust>=0.25; multi-generator wave lacked tracking tickets and preview-first gate",
+   "fix": "crates/shape/src/touch.rs (assembly_connected), review/bake.py (unconditional passivated rust disable + worn-scaled empty-wear fallback), docs/standing-rules.md (assembly connectivity, preview-first, one Cargo writer, issue tracking), gen3d#19..#22 (gen3d#22)",
    "predicted": "unexpected rust on non-corroding/passivated parts: 3+ materials -> 0; disconnected multi-material parts reaching GPU bake: 7/8 -> 0",
-   "check": "cargo test -p shape assembly_connected; python review/test_wear.py; check next wave's Gitea issues and pre-bake preview sheets",
+   "check": "cargo test -p shape assembly_connected; python review/test_wear.py; check next wave's tracking issues and pre-bake preview sheets",
    "date": "2026-12-28",
    "observed": [],
    "verdict": "pending"

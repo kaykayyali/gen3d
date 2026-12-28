@@ -7,14 +7,14 @@ last-reviewed: 2026-12-17
 
 # Slots, joins and detail for generators
 
-Status: approved by Kay 2026-12-17 (D-13, harness3d#13); being built. Kay's idea (2026-12-17, harness3d#11): every generated item offers snap points at fixed
+Status: approved by Kay 2026-12-17 (D-13); being built. Kay's idea (2026-12-17, #11): every generated item offers snap points at fixed
 fractions of each face, in levels and in a row/column matrix, checked against the item's bounds. A designer then says
 "a plate on the back, a lamp on the plate, a wire from the lamp to cell 2,2 of the back plate that does not cross the
 hull" and never types a coordinate.
 
 ## 1. Why
 
-Measured on the robot and espresso builds of #11 (Qwen 4 designing, one build each):
+Measured on the robot and espresso builds of #11 (a small local model designing, one build each):
 
 | Problem | Evidence |
 |---|---|
@@ -296,7 +296,7 @@ Steps 1 to 3 can be measured on their own before the router.
 
 ## 17. Decided and open
 
-Decided by Kay on 2026-12-17 (D-13, harness3d#13): build this design; top and bottom faces read as in section 4; holes
+Decided by Kay on 2026-12-17 (D-13): build this design; top and bottom faces read as in section 4; holes
 and recesses on a mesh boolean core now (section 11, way 2), not outline features first.
 
 Levels tile the face (1, 3, 5, 7 cells per side), Kay 2026-12-17: "Tile (1, 3, 5)".

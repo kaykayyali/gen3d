@@ -1,5 +1,5 @@
 ---
-purpose: The brief of the bunker's fittings and furniture: 19 generators built for NAGER's hall and crew wing beside the machine works
+purpose: The brief of the bunker's fittings and furniture: 19 generators built for an industrial facility's hall and crew wing beside the machine works
 owner: kaykayyali
 issue: "#9"
 last-reviewed: 2026-12-25

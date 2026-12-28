@@ -8,7 +8,7 @@ last-reviewed: 2026-12-27
 
 > **Role of this document (`docs/decisions/D-14-agent-asset-pipeline-vision.md`)**: This catalog is a **requirements and decomposition benchmark**, *not* a list of 400 bespoke scripts to hand-code into `gen3d`. Its job is to surface the minimal set of **geometry kernels, reusable sub-assemblies, construction knowledge, stylization rules, and pack/export capabilities** needed so any agent can compose AAA assets across all 18 genres on demand.
 
-Source: Humble Bundle **"Best of GODOT 4 Mega Polygon Assets Bundle"** (18 Animpic Studio packs, ~4,400+ low-poly models) mapped against `c:\Users\kayka\projects\gen3d`.
+Source: Humble Bundle **"Best of GODOT 4 Mega Polygon Assets Bundle"** (18 Animpic Studio packs, ~4,400+ low-poly models) mapped against `gen3d`.
 
 ## Summary Scoreboard
 
@@ -213,7 +213,7 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 
 ## 3. Recognition, Function, Stylization, Customizations & Material Zones (`B1`â€“`B16`)
 
-*Guidance from Gemini Carbon & GPT-6.3 Astra: treat `B1`â€“`B16` as catalog categories and private `scripts/_*.rhai` construction libraries â€” never giant mega-generators.*
+*Design guidance: treat `B1`â€“`B16` as catalog categories and private `scripts/_*.rhai` construction libraries â€” never giant mega-generators.*
 
 | Family | Visual Signature (Recognizability) | Mechanical / Spatial Truth | Realistic â†’ Styled â†’ Cartoony | 1â€“3 Customizations | Material Zones |
 |---|---|---|---|---|---|

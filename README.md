@@ -2,7 +2,7 @@
 purpose: What gen3d is and how to run it
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-28
 ---
 
 # gen3d
@@ -10,38 +10,52 @@ last-reviewed: 2026-12-27
 An **agent-usable procedural 3D asset pipeline**. `gen3d` curates the geometry kernels, construction knowledge
 (`Site`/`Slot`/`Port` assembly, fasteners, kinematics, physical checks), reusable sub-assemblies, and multi-style
 material/export tooling (`realistic` / `styled` / `cartoony`, PBR bakes, shared palette atlases, LODs, collision) so
-any agent can build AAA game-ready assets on demand (`docs/decisions/D-14-agent-asset-pipeline-vision.md`).
+developers and coding agents can build game-ready assets on demand (`docs/decisions/D-14-agent-asset-pipeline-vision.md`).
 
 Consuming projects compose the specific assets they need via scenes, `gen()`, pack manifests, and project-local
 `GEN3D_SCRIPTS`; this codebase stays focused on the reusable pipeline and sub-assembly library rather than hand-coding
 one-off asset catalogs. A JSON spec goes in; a closed, validated mesh with UVs and PBR/atlas materials comes out as
-`.glb` or `.stl`, or a reason why the spec cannot work. Kernels and validators are Rust; sub-assemblies and generators
-are Rhai scripts, read on every call, so a construction rule changes without a rebuild.
+`.glb` or `.stl`, or an error explaining why the spec cannot work. Kernels and validators are Rust; sub-assemblies and
+generators are Rhai scripts, loaded on every call, so a construction rule changes without a rebuild.
 
-```
+## Features
+
+- **Validated procedural geometry**: watertight, outward-facing meshes with UV checks and physical clearance validation.
+- **Composable construction**: reusable `Site`/`Slot`/`Port` mounts, fasteners, kinematics, and shared `scripts/_*.rhai` kits.
+- **Multi-style export**: `realistic`, `styled`, and `cartoony` modes with PBR bakes, shared palette atlases, LODs, and collision shapes.
+- **Pack builds**: declarative YAML manifests (`packs/*.yaml`) built into organized output directories for engines like Godot.
+- **Live script iteration**: Rhai generators are read at runtime with no Rust recompilation required.
+
+## Quickstart
+
+```sh
 cargo build --release
-gen3d list                                   # the generators
+gen3d list                                   # list available generators
 gen3d catalog [--role r] [--kind k]          # structured discovery: roles, kinds, ports, sites, kit modules
 gen3d standards                              # canonical ergonomics, modular grid, and art-style proportion curves
 gen3d audit [--quick]                        # enforce D-15 uniformity: names, roles, 3-mode builds, sites/ports, packs
-gen3d params hinged_panel                    # the fields of one, with an example
+gen3d params hinged_panel                    # inspect a generator's fields and example spec
 gen3d make hinged_panel spec.json --out door.glb
-gen3d make scene scene.json --out thing.glb  # many generators put together so that they hold
+gen3d make scene scene.json --out thing.glb  # assemble multiple generators together
 gen3d make run s.json --out p.glb --quality draft|game|hero|<mm>   # or --triangles 8000; --soften 2
 gen3d make gate_valve s.json --out v.glb --art-style realistic|styled|cartoony [--atlas|--atlas-exact|--no-atlas] [--godot] [--collision]
 gen3d pack check|build packs/workshop.yaml --out dist/workshop --art-style styled --godot [--collision] [--lods] [--theme industrial]
-gen3d check run s.json                        # make and measure, write nothing
-gen3d refine thing.glb --out fine.glb --quality hero   # run the recipe stored in the file again (keeps condition & art-style)
-gen3d lod thing.glb --out thing               # thing_hero.glb, thing_game.glb, thing_draft.glb
-gen3d measure thing.glb --against fine.glb    # triangles, size, walls, sharp edges, error in mm
+gen3d check run s.json                       # build and measure without writing output
+gen3d refine thing.glb --out fine.glb --quality hero   # rerun the recipe stored in a .glb (keeps condition & art-style)
+gen3d lod thing.glb --out thing              # thing_hero.glb, thing_game.glb, thing_draft.glb
+gen3d measure thing.glb --against fine.glb   # triangles, size, walls, sharp edges, error in mm
 ```
+
+## Repository layout
 
 | Path | What |
 |---|---|
 | `crates/shape` | meshes, booleans, polygon extrude/profile sweep/loft/mirror and organic/fabric kernels (`K6`–`K8`), UVs, style/palette-atlas export, checks, glTF and STL |
-| `crates/gen-*` | the generators in Rust; `gen-script` runs the Rhai ones |
-| `crates/gen3d` | the program, scenes, slots and cuts |
-| `scripts/` | the generators in Rhai (and private `_*.rhai` construction kits) |
-| `crates/gen3d/tests/proto/` | stand-in machines and room topics that only the compose tests use (no briefs, not generators of the program) |
-| `review/` | bake a model and take its review pictures (`BAKED <size>` for realistic PBR, `ATLAS <size>` for palette-atlas styled/cartoony). `studio.sh --room dark` (or `auto`) lights bare metal and glass; `pale` is the default. `test_metal.py` checks that metal and glass come through the bake |
-| `docs/slots.md` | design of slots, joins, runs and struts |
+| `crates/gen-*` | Rust generators; `gen-script` runs the Rhai ones |
+| `crates/gen3d` | CLI program, scenes, slots, and cuts |
+| `scripts/` | Rhai generators and private `_*.rhai` construction kits |
+| `packs/` | declarative asset-pack manifests built by `gen3d pack` |
+| `crates/gen3d/tests/proto/` | stand-in fixtures used only by compose tests (not public generators) |
+| `review/` | bake a model and render review sheets (`BAKED <size>` for realistic PBR, `ATLAS <size>` for palette-atlas styled/cartoony). `studio.sh --room dark` (or `auto`) lights bare metal and glass; `pale` is the default. `test_metal.py` checks metal and glass through the bake |
+| `docs/slots.md` | design of slots, joins, runs, and struts |
+| `docs/standing-rules.md` | project conventions and verification rules |

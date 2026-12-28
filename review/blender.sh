@@ -16,9 +16,9 @@ if [ "$H" = here ]; then
   ls "$O"/*.png >/dev/null 2>&1 || { echo "Blender wrote no pictures in $O" >&2; exit 1; }
   exit 0
 fi
-D=scratch/gen3d/look_$$_$RANDOM; R="ssh -o BatchMode=yes $H"
-$R "mkdir -p ~/$D"; trap '$R "rm -r ~/$D"' EXIT
+D=/tmp/gen3d_look_$$_$RANDOM; R="ssh -o BatchMode=yes $H"
+$R "mkdir -p $D"; trap '$R "rm -r $D"' EXIT
 scp -q -o BatchMode=yes "$HERE/$S" "$HERE/render_device.py" $H:$D/; scp -q -o BatchMode=yes "$M" $H:$D/model.glb
 A=""; if [ -n "$J" ]; then scp -q -o BatchMode=yes "$J" $H:$D/shots.json; A=/r/shots.json; fi
-$R "cd ~/$D && G=\$(if [ -e /dev/kfd ]; then echo --device /dev/kfd --device /dev/dri/renderD128 --group-add \$(stat -c %g /dev/kfd) -e HOME=/tmp; fi); sudo -n docker run --rm \$G --network none --user 1000:1000 --cpus 12 --memory 8g -v \$PWD:/r --entrypoint /opt/blender/blender $I -b --python /r/$S -- /r/model.glb /r '$N' $A $W 2>&1 | grep -E 'RENDER|Error:|Traceback' || true"
+$R "cd $D && G=\$(if [ -e /dev/kfd ]; then echo --device /dev/kfd --device /dev/dri/renderD128 --group-add \$(stat -c %g /dev/kfd) -e HOME=/tmp; fi); sudo -n docker run --rm \$G --network none --user 1000:1000 --cpus 12 --memory 8g -v \$PWD:/r --entrypoint /opt/blender/blender $I -b --python /r/$S -- /r/model.glb /r '$N' $A $W 2>&1 | grep -E 'RENDER|Error:|Traceback' || true"
 scp -q -o BatchMode=yes "$H:$D/*.png" "$O/"

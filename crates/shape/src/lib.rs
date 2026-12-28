@@ -16,7 +16,7 @@ pub mod organic;
 pub mod cloth;
 pub mod foliage;
 pub type V3 = [f64; 3];
-/// One UV unit is this many millimetres on the surface, on every part (NAGER's panel tile is 150 cm).
+/// One UV unit is this many millimetres on the surface, on every part (standard panel tile is 150 cm).
 pub const UV_TILE_MM: f64 = 1500.0;
 
 pub fn add(a: V3, b: V3) -> V3 { [a[0] + b[0], a[1] + b[1], a[2] + b[2]] }
@@ -1160,7 +1160,7 @@ mod outline_tests {
 mod shading_tests {
     use super::*;
     /// a long straight tube shades round, not in bands: every side corner's normal points straight out from the axis
-    /// (by area the split quads leaned them up to half a facet, harness3d chair review 2026-12-18)
+    /// (by area the split quads leaned them up to half a facet, chair geometry review 2026-12-18)
     #[test]
     fn a_long_tube_has_radial_normals() {
         let p = Part::rod("t", FITTING, Frame::at([0.0, 0.0, 0.0], [0.0, 1.0, 0.0]), 12.0, 0.0, 400.0, 35);

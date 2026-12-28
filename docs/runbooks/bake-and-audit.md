@@ -7,11 +7,11 @@ last-reviewed: 2026-12-28
 
 # Multi-asset bake and audit wave
 
-Last verified: 2026-12-28 by agy/whiteboi
+Last verified: 2026-12-28 by maintainer
 
 ## Purpose
 
-Run multi-generator batches on WhiteBoi without Cargo `.pdb` locks, TextureCraft GPU stall piling, or unverified assemblies reaching 2048px bakes (one Cargo writer, one GPU bake slot, up to 3 preview renders).
+Run multi-generator batches on Windows without Cargo `.pdb` locks, TextureCraft GPU stall piling, or unverified assemblies reaching 2048px bakes (one Cargo writer, one GPU bake slot, up to 3 preview renders).
 
 ## Steps
 
@@ -22,7 +22,7 @@ Run multi-generator batches on WhiteBoi without Cargo `.pdb` locks, TextureCraft
 | 3. Hero bake | `1` GPU bake (`gen3d_tc_gpu.lock`) | Run parallel CPU `mesh_check.py --self-intersections --strict --coplanar-budget 10000000` pre-flight on >40k-tri meshes, then `review/studio.sh --bake <scene> --size 2048 [--worn X] [--cpu-bake] [--exact-uv] <model.glb> <out_dir>`. |
 | 4. Streaming audit | overlaps stage 3 | Hand each finished `baked.glb` and contact sheets to an independent reviewer immediately while the next asset bakes. |
 
-Set `TC_CPU_BAKE=1` (or pass `--cpu-bake`) when TextureCraft GPU bakes stall repeatedly (`agent-base#241` cuts GPU stall timeout `90 s -> 35 s`). Keep `GEN3D_WEAR_WORKERS=1` on Windows to avoid scipy thread-safety crashes.
+Set `TC_CPU_BAKE=1` (or pass `--cpu-bake`) when TextureCraft GPU bakes stall repeatedly (35 s GPU stall timeout, down from 90 s). Keep `GEN3D_WEAR_WORKERS=1` on Windows to avoid scipy thread-safety crashes.
 
 ## Verify
 

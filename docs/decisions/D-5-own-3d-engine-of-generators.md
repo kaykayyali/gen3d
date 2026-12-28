@@ -6,14 +6,14 @@ last-reviewed: 2026-12-16
 id: D-5
 date: 2026-12-16
 status: active
-decided-by: https://git.damascusfront.net/kaykayyali/harness3d/issues/5
+decided-by: issue #5
 ---
 
 ## Decision
 
 1. Sculta is connected as a modelling tool now and compared with Blender.
 2. We build our own engine in Rust: crates for the base shapes, and crates for purpose-built generators such as pipe, cable and wire systems, crates, shelves and sci-fi parts. It has a CAD mode and a creative mode.
-3. Every generator has validators and limits inside which it always works. UVs and PBR materials follow one established pattern, taken from NAGER Outfitters.
+3. Every generator has validators and limits inside which it always works. UVs and PBR materials follow one established pattern, taken from the project's existing asset convention.
 4. The engine sits behind a CLI or MCP. The small model thinks and checks itself; the output is procedural. Edge cases are fixed when found.
 
 ## Kay's words

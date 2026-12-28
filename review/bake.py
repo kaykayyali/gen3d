@@ -8,11 +8,11 @@ UVs are packed the fast way, with a warning; --exact-uv packs them the original 
 Before the bake one quick check runs, on the packed UVs: packing happens after the generator, so the generator cannot vouch
 for it. What the generator does vouch for (closed, right way out, no empty triangles, nothing moving cuts in) it checks on every
 build. --full-check adds the slow proof of the mesh (surfaces crossing themselves, faces in one plane, folded or
-overlapping UVs): run it when a generator is new or has changed, not for every model it makes (Kay, 2026-12-22).
+overlapping UVs): run it when a generator is new or has changed, not for every model it makes.
 
 The finish of each material comes from the scene ("finish" on a material), else from the recipe gen3d wrote into the model:
 what it is made of (crates/shape/src/materials.yaml) and the condition it is in (conditions.yaml). The skill is found at TEXTURE_BAKE, else in the installed
-skills (~/.claude/skills/texture-bake), else in the agent-base checkout. Needs numpy, scipy and
+skills (~/.local/share/texture-bake). Needs numpy, scipy and
 Pillow, as the skill's scrape.py does.
 
 Wear is painted from the shape of the part, with one setting, --worn: wear.py, described in WEAR.md.
@@ -22,7 +22,7 @@ from pathlib import Path
 
 
 def skill_dir():
-    for d in (os.environ.get("TEXTURE_BAKE"), Path.home() / ".claude/skills/texture-bake", Path.home() / "projects/agent-base/skills/texture-bake"):
+    for d in (os.environ.get("TEXTURE_BAKE"), Path.home() / ".local/share/texture-bake"):
         if d and (Path(d) / "tc.py").exists():
             return Path(d)
     sys.exit("the texture-bake skill is not installed: set TEXTURE_BAKE to its folder")
@@ -620,7 +620,7 @@ def main():
     if not A.size: A.size = next((n for n in (1024, 2048) if n * min(per_mm.values()) >= DENSITY), 4096)
     gate = subprocess.run([sys.executable, str(SKILL / "uv_report.py"), str(uv), "--size", str(A.size), "--json"], capture_output=True, text=True)
     uvr = json.loads(gate.stdout)
-    # HaBB's mesh and UV proof (texture-bake mesh_check.py): surfaces crossing themselves (an inside-out cap), same-facing
+    # Mesh and UV proof (texture-bake mesh_check.py): surfaces crossing themselves (an inside-out cap), same-facing
     # coplanar faces, degenerate or zero-UV triangles, UV overlaps over a quarter texel, folded UV triangles, stretch.
     # Only with --full-check.
     mesh, proven = {}, True

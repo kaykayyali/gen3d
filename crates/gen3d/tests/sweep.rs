@@ -75,7 +75,7 @@ swept! {
         json!({"items": items}) };
 }
 
-// The old-works family (NAGER): parts of machines, the machines made of them, service runs, and a room put together from a plan.
+// The industrial works family: parts of machines, the machines made of them, service runs, and a room put together from a plan.
 swept! {
     poured_floor "poured_floor" |d| { let (l, w) = (d.f(2400.0, 14000.0), d.f(2400.0, 12000.0)); let t = d.f(150.0, 300.0); let a = d.f(-0.4, 0.1) * l;
         let bridges = if d.n(0, 1) == 1 { json!([[d.of(&["front", "back"]), a.round(), (a + d.f(700.0, 1600.0)).round()]]) } else { json!([]) };

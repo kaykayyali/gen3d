@@ -1,4 +1,4 @@
-"""look_nind.py <model.glb> <out_dir> <shots.json>: pictures of a gen3d model, Cycles on the processor. Miner (big-red/t30).
+"""look_nind.py <model.glb> <out_dir> <shots.json>: pictures of a gen3d model, Cycles on the processor.
 shots.json: {"samples": 48, "size": [1536, 1024], "world": 0.02, "lamps": [{"at": [x,y,z], "watts": 60, "rgb": [1,.8,.55], "r": 0.05}],
              "shots": [{"name": "a", "eye": [x,y,z], "at": [x,y,z], "lens": 24}]}   metres, z up, gen3d's own frame / 1000."""
 import bpy, sys, json, math, mathutils
