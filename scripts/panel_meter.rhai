@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a round brass panel meter",
+    #{ role: "sub_assembly", makes: "a round brass panel meter",
        units: "mm",
        fields: #{ radius: "(70)" },
        example: #{ radius: 70 } }
@@ -13,5 +13,6 @@ fn make(s) {
     let m = model();
     let r = n::opt(s, "radius", 70.0);
     m.add(n::gauge("meter", [0.0, 0.0, 0.5 * r], Z, r));
+    m.site("back", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [2.0 * r, 2.0 * r]);
     m
 }

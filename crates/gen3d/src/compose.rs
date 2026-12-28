@@ -327,7 +327,7 @@ pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
     }
     for s in b.boxes.iter().filter(|s| how.only.as_ref().is_none_or(|o| o == &s.id)) {
         let t0 = Instant::now();
-        let gray = |m: Material| Made { parts: vec![cuboid("box", m, [-s.size[0] / 2.0, -s.size[1] / 2.0, 0.0], [s.size[0] / 2.0, s.size[1] / 2.0, s.size[2]])], ports: vec![], frames: vec![], sites: vec![], path: vec![], report: json!({}) };
+        let gray = |m: Material| Made { parts: vec![cuboid("box", m, [-s.size[0] / 2.0, -s.size[1] / 2.0, 0.0], [s.size[0] / 2.0, s.size[1] / 2.0, s.size[2]])], ports: vec![], frames: vec![], sites: vec![], path: vec![], motions: vec![], report: json!({}) };
         let (mut m, row) = if how.gray { (gray(tint(&s.kind)), json!({"id": s.id, "kind": s.kind})) } else {
             match fit(&json!({"kind": s.kind, "box": s.size, "style": b.style, "seed": s.seed, "gen": s.gen})) {
                 Ok(m) => { let r = json!({"id": s.id, "kind": s.kind, "gen": m.report["gen"], "ports": m.report["fit"]["ports"]}); (m, r) }
@@ -335,9 +335,14 @@ pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
             }
         };
         let mut row = row;
-        if how.merge && row.get("gen").is_some() && !gen_script::moves(row["gen"].as_str().unwrap_or("")) {
-            let (whole, left, _) = csg::merge(std::mem::take(&mut m.parts));
-            row["not_merged"] = json!(left.len()); m.parts = whole;
+        let legacy_moves = gen_script::moves(row["gen"].as_str().unwrap_or("")) && m.motions.is_empty();
+        if how.merge && row.get("gen").is_some() && !legacy_moves {
+            let seps = m.separables();
+            let regs = m.regions();
+            let mr = csg::merge_with_identity(std::mem::take(&mut m.parts), &m.motions, &seps, &regs).map_err(|e| vec![e])?;
+            row["not_merged"] = json!(mr.not_merged.len());
+            m.parts = mr.parts;
+            m.motions = mr.motions;
         }
         if row.get("gen").is_some() { let (lo, hi) = bounds(&m.parts); row["fills"] = json!(format!("{:.0}%", 100.0 * (0..3).map(|i| hi[i] - lo[i]).product::<f64>() / s.size.iter().product::<f64>())); }
         if how.gray && s.clear > 0.0 { m.parts.push(cuboid("clear", SPACE, [-s.size[0] / 2.0, -s.size[1] / 2.0 - s.clear, -s.at[2]], [s.size[0] / 2.0, -s.size[1] / 2.0, -s.at[2] + 6.0])); }

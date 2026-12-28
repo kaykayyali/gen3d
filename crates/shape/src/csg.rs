@@ -330,10 +330,47 @@ pub fn join(parts: &[Part]) -> Result<Part, String> {
     for p in &parts[1..] { m = m.union(&to_m(p)?); }
     back(&m, &parts[0])
 }
+/// Exact boolean intersection volume between two closed solids (0.0 when disjoint).
+pub fn intersection_volume(a: &Part, b: &Part) -> Result<f64, String> {
+    let ((a0, a1), (b0, b1)) = (a.bounds(), b.bounds());
+    if (0..3).any(|k| a0[k] >= b1[k] || b0[k] >= a1[k]) {
+        return Ok(0.0);
+    }
+    Ok(to_m(a)?.intersection(&to_m(b)?).volume())
+}
+
 /// How a group of parts moves against the rest: about a line, in degrees, or along a direction, in mm. `from` and `to` count
 /// from where the parts are now.
 #[derive(Clone, Debug)]
 pub struct Motion { pub parts: Vec<String>, pub turn: bool, pub o: V3, pub axis: V3, pub from: f64, pub to: f64 }
+
+/// Validate that every motion references existing parts and that overlapping motions form a strict containment hierarchy (no partial crossing overlaps).
+pub fn validate_motions(parts: &[Part], motions: &[Motion]) -> Result<(), String> {
+    use std::collections::BTreeSet;
+    let present: std::collections::HashSet<&str> = parts.iter().map(|p| p.name.as_str()).collect();
+    let mut sets: Vec<BTreeSet<&str>> = Vec::with_capacity(motions.len());
+    for (mi, mot) in motions.iter().enumerate() {
+        if mot.parts.is_empty() {
+            return Err(format!("motion {mi} has no parts"));
+        }
+        for pn in &mot.parts {
+            if !present.contains(pn.as_str()) {
+                return Err(format!("{pn} is said to move, but there is no such part"));
+            }
+        }
+        sets.push(mot.parts.iter().map(String::as_str).collect());
+    }
+    for i in 0..sets.len() {
+        for j in (i + 1)..sets.len() {
+            if sets[i].is_disjoint(&sets[j]) { continue; }
+            if !(sets[i].is_subset(&sets[j]) || sets[j].is_subset(&sets[i])) {
+                return Err(format!("ambiguous motion membership: motions {i} and {j} partially overlap without strict nesting"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Where a moving part cuts into one that stays: its name, the other's, how far along and how much, mm3. Parts may touch.
 /// Looked at every 5 degrees, or in 36 steps of a slide, and at both ends.
 pub fn strikes(parts: &[Part], m: &Motion) -> Result<Option<(String, String, f64, f64)>, String> {
@@ -360,49 +397,118 @@ pub fn strikes(parts: &[Part], m: &Motion) -> Result<Option<(String, String, f64
     }
     Ok(None)
 }
+
+pub struct MergeResult {
+    pub parts: Vec<Part>,
+    pub motions: Vec<Motion>,
+    pub not_merged: Vec<String>,
+    pub seams: Vec<V3>,
+    pub regions: HashMap<String, String>,
+}
+
+/// Merge touching intersecting parts per `(motion_group_signature, material, region)` while preserving
+/// separable parts and remapping motion part lists and region tags deterministically.
+pub fn merge_with_identity(
+    parts: Vec<Part>,
+    motions: &[Motion],
+    separable: &[String],
+    regions: &HashMap<String, String>,
+) -> Result<MergeResult, String> {
+    validate_motions(&parts, motions)?;
+    let n = parts.len();
+    let sep_set: std::collections::HashSet<&str> = separable.iter().map(String::as_str).collect();
+    let sigs: Vec<Vec<usize>> = parts.iter().map(|p| {
+        motions.iter().enumerate().filter(|(_, mot)| mot.parts.iter().any(|pn| pn == &p.name)).map(|(mi, _)| mi).collect()
+    }).collect();
+    fn reg_of<'a>(name: &'a str, regions: &'a HashMap<String, String>) -> Option<&'a str> {
+        regions.get(name).map(String::as_str).or_else(|| name.split_once('.').map(|(pfx, _)| pfx))
+    }
+
+    let boxes: Vec<(V3, V3)> = parts.iter().map(Part::bounds).collect();
+    let solid: Vec<Option<Manifold>> = parts.iter().map(|p| to_m(p).ok()).collect();
+    let (mut up, mut seams): (Vec<usize>, Vec<V3>) = ((0..n).collect(), vec![]);
+    fn top(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i]; } i }
+    for i in 0..n {
+        if sep_set.contains(parts[i].name.as_str()) { continue; }
+        for j in (i + 1)..n {
+            if sep_set.contains(parts[j].name.as_str()) { continue; }
+            if parts[i].material != parts[j].material || sigs[i] != sigs[j] || reg_of(&parts[i].name, regions) != reg_of(&parts[j].name, regions) || top(&mut up, i) == top(&mut up, j) { continue; }
+            if (0..3).any(|k| boxes[i].0[k] >= boxes[j].1[k] || boxes[j].0[k] >= boxes[i].1[k]) { continue; }
+            let (Some(a), Some(b)) = (&solid[i], &solid[j]) else { continue };
+            let both = a.intersection(b);
+            if both.volume() > 0.01 {
+                let g = both.get_mesh_gl64(0); let p = g.num_prop as usize;
+                let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+                for v in g.vert_properties.chunks(p) { for k in 0..3 { lo[k] = lo[k].min(v[k]); hi[k] = hi[k].max(v[k]); } }
+                seams.push(mul(add(lo, hi), 0.5));
+                let (i, j) = (top(&mut up, i), top(&mut up, j)); up[i.max(j)] = i.min(j);
+            }
+        }
+    }
+    let (mut out, mut left) = (vec![], vec![]);
+    let mut remap: HashMap<String, String> = HashMap::new();
+    for r in 0..n {
+        let mut of: Vec<&Part> = (0..n).filter(|&i| top(&mut up, i) == r).map(|i| &parts[i]).collect();
+        if of.is_empty() { continue; }
+        of.sort_by(|a, b| b.volume().total_cmp(&a.volume()));
+        if of.len() == 1 {
+            remap.insert(of[0].name.clone(), of[0].name.clone());
+            out.push(of[0].clone());
+            continue;
+        }
+        let all: Vec<Part> = of.iter().map(|p| (*p).clone()).collect();
+        match join(&all) {
+            Ok(p) => {
+                for src in &all { remap.insert(src.name.clone(), p.name.clone()); }
+                out.push(p);
+            }
+            // one at a time: whatever will not go on cleanly stays a part of its own
+            // (a big group is not tried one by one: every try costs the whole of what is there already)
+            Err(_) if all.len() > 40 => {
+                left.extend(all[1..].iter().map(|p| p.name.clone()));
+                for src in &all { remap.insert(src.name.clone(), src.name.clone()); }
+                out.extend(all);
+            }
+            Err(_) => {
+                let (mut one, mut own) = (all[0].clone(), vec![]);
+                remap.insert(all[0].name.clone(), one.name.clone());
+                for p in &all[1..] {
+                    match join(&[one.clone(), p.clone()]) {
+                        Ok(q) => { one = q; remap.insert(p.name.clone(), one.name.clone()); }
+                        Err(_) => { left.push(p.name.clone()); remap.insert(p.name.clone(), p.name.clone()); own.push(p.clone()); }
+                    }
+                }
+                out.push(one); out.extend(own);
+            }
+        }
+    }
+    let mut new_motions = Vec::with_capacity(motions.len());
+    for mot in motions {
+        let mut m2 = mot.clone();
+        let mut seen = std::collections::HashSet::new();
+        let mut new_parts = Vec::new();
+        for pn in &mot.parts {
+            let mapped = remap.get(pn).cloned().unwrap_or_else(|| pn.clone());
+            if seen.insert(mapped.clone()) { new_parts.push(mapped); }
+        }
+        m2.parts = new_parts;
+        new_motions.push(m2);
+    }
+    let mut new_regions = HashMap::new();
+    for (orig, reg) in regions {
+        let mapped = remap.get(orig).cloned().unwrap_or_else(|| orig.clone());
+        new_regions.entry(mapped).or_insert_with(|| reg.clone());
+    }
+    Ok(MergeResult { parts: out, motions: new_motions, not_merged: left, seams, regions: new_regions })
+}
+
 /// The parts of one rigid thing with one skin each: parts of one material that run into each other become one solid, named
 /// as the biggest of them, and what was buried between them is gone (a weld bead was three quarters inside its tubes: triangles and
 /// texture nobody sees). Parts that only touch stay apart. A join that would leave a fault is not made; its part is named.
 /// Last come the places where parts ran into each other: no two parts meet there any more, so a review has to be told.
 pub fn merge(parts: Vec<Part>) -> (Vec<Part>, Vec<String>, Vec<V3>) {
-    let n = parts.len();
-    let boxes: Vec<(V3, V3)> = parts.iter().map(Part::bounds).collect();
-    let solid: Vec<Option<Manifold>> = parts.iter().map(|p| to_m(p).ok()).collect();
-    let (mut up, mut seams): (Vec<usize>, Vec<V3>) = ((0..n).collect(), vec![]);
-    fn top(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i]; } i }
-    for i in 0..n { for j in i + 1..n {
-        if parts[i].material != parts[j].material || top(&mut up, i) == top(&mut up, j) { continue; }
-        if (0..3).any(|k| boxes[i].0[k] >= boxes[j].1[k] || boxes[j].0[k] >= boxes[i].1[k]) { continue; }
-        let (Some(a), Some(b)) = (&solid[i], &solid[j]) else { continue };
-        let both = a.intersection(b);
-        if both.volume() > 0.01 {
-            let g = both.get_mesh_gl64(0); let p = g.num_prop as usize;
-            let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-            for v in g.vert_properties.chunks(p) { for k in 0..3 { lo[k] = lo[k].min(v[k]); hi[k] = hi[k].max(v[k]); } }
-            seams.push(mul(add(lo, hi), 0.5));
-            let (i, j) = (top(&mut up, i), top(&mut up, j)); up[i.max(j)] = i.min(j);
-        }
-    } }
-    let (mut out, mut left) = (vec![], vec![]);
-    for r in 0..n {
-        let mut of: Vec<&Part> = (0..n).filter(|&i| top(&mut up, i) == r).map(|i| &parts[i]).collect();
-        if of.is_empty() { continue; }
-        of.sort_by(|a, b| b.volume().total_cmp(&a.volume()));
-        if of.len() == 1 { out.push(of[0].clone()); continue; }
-        let all: Vec<Part> = of.iter().map(|p| (*p).clone()).collect();
-        match join(&all) {
-            Ok(p) => out.push(p),
-            // one at a time: whatever will not go on cleanly stays a part of its own
-            // (a big group is not tried one by one: every try costs the whole of what is there already)
-            Err(_) if all.len() > 40 => { left.extend(all[1..].iter().map(|p| p.name.clone())); out.extend(all); }
-            Err(_) => {
-                let (mut one, mut own) = (all[0].clone(), vec![]);
-                for p in &all[1..] { match join(&[one.clone(), p.clone()]) { Ok(q) => one = q, Err(_) => { left.push(p.name.clone()); own.push(p.clone()); } } }
-                out.push(one); out.extend(own);
-            }
-        }
-    }
-    (out, left, seams)
+    let r = merge_with_identity(parts, &[], &[], &HashMap::new()).unwrap();
+    (r.parts, r.not_merged, r.seams)
 }
 #[cfg(test)]
 mod tests {
@@ -434,5 +540,45 @@ mod tests {
         let post = m.iter().find(|p| p.name == "post").unwrap();
         assert!(post.volume() < a.volume() + b.volume() - 100.0, "the buried part of the bead is still counted");
         assert!(post.faults().is_empty());
+    }
+
+    #[test]
+    fn merge_with_identity_preserves_motion_groups_separables_and_regions() {
+        let bx = |name: &str, m: Material, x0: f64, x1: f64| {
+            let mut p = Part::loft(name, m, &[(cut_rect(x1 - x0, 20.0, 0.0), 0.0), (cut_rect(x1 - x0, 20.0, 0.0), 20.0)]);
+            let cx = (x0 + x1) * 0.5;
+            for v in &mut p.v { v[0] += cx; }
+            p
+        };
+        // Carrier (Motion 0) contains caliper + tire + hub; Wheel spin (Motion 1) contains tire + hub; chassis is static
+        let parts = vec![
+            bx("chassis", FITTING, 0.0, 20.0),
+            bx("caliper", FITTING, 15.0, 35.0), // touches chassis AND tire/hub, but is in Motion 0 only
+            bx("tire", FITTING, 30.0, 50.0),    // in Motion 0 & 1
+            bx("hub", FITTING, 45.0, 65.0),     // in Motion 0 & 1 -> merges with tire!
+            bx("bag_0", FITTING, 100.0, 120.0), // separable!
+            bx("bag_1", FITTING, 115.0, 135.0), // touches bag_0 with same material, must stay separate!
+        ];
+        let motions = vec![
+            Motion { parts: vec!["caliper".into(), "tire".into(), "hub".into()], turn: true, o: [25.0, 0.0, 10.0], axis: [0.0, 0.0, 1.0], from: -28.0, to: 28.0 },
+            Motion { parts: vec!["tire".into(), "hub".into()], turn: true, o: [45.0, 0.0, 10.0], axis: [1.0, 0.0, 0.0], from: 0.0, to: 360.0 },
+        ];
+        let sep = vec!["bag_0".to_string(), "bag_1".to_string()];
+        let mr = merge_with_identity(parts, &motions, &sep, &HashMap::new()).unwrap();
+        let names: Vec<&str> = mr.parts.iter().map(|p| p.name.as_str()).collect();
+        // chassis, caliper, merged(tire+hub), bag_0, bag_1 = 5 parts
+        assert_eq!(mr.parts.len(), 5, "got {names:?}");
+        assert!(names.contains(&"chassis"));
+        assert!(names.contains(&"caliper"));
+        assert!(names.contains(&"bag_0") && names.contains(&"bag_1"));
+        assert_eq!(mr.motions[1].parts.len(), 1);
+        assert_eq!(mr.motions[0].parts.len(), 2);
+
+        // Partial crossing overlap is rejected
+        let bad_motions = vec![
+            Motion { parts: vec!["chassis".into(), "caliper".into()], turn: true, o: [0.0; 3], axis: [0.0, 0.0, 1.0], from: 0.0, to: 10.0 },
+            Motion { parts: vec!["caliper".into(), "tire".into()], turn: true, o: [0.0; 3], axis: [0.0, 0.0, 1.0], from: 0.0, to: 10.0 },
+        ];
+        assert!(validate_motions(&mr.parts, &bad_motions).is_err());
     }
 }

@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a camshaft housing with a fuel pump block and plungers",
+    #{ role: "archetype", makes: "a camshaft housing with a fuel pump block and plungers",
        units: "mm",
        fields: #{ length: "(760)", depth: "(110)", height: "(130)", plungers: "list of x on the pump block ([-60, 60])", paint: "(steel)" },
        example: #{ length: 760 } }

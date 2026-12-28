@@ -17,7 +17,7 @@ Pillow, as the skill's scrape.py does.
 
 Wear is painted from the shape of the part, with one setting, --worn: wear.py, described in WEAR.md.
 """
-import argparse, array, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, array, contextlib, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 
@@ -34,27 +34,137 @@ import glb, tc  # noqa: E402
 import scrape, wear  # noqa: E402  (numpy and scipy, as the skill's own scrape.py)
 
 KEPT = ("scratches", "oil", "dust", "stains", "watermarks")   # marks of the material, not of the shape
+NONFERROUS_NAMES = {"brass", "copper", "galvanized", "zinc", "chrome", "brushed_steel", "aluminium", "aluminum", "anodized_aluminum", "anodized"}
+FERROUS_NAMES = {"steel", "cast_iron", "iron", "forged_steel", "ground_steel", "brake_disc"}
+OPTICAL_NAMES = {"glass", "automotive_glass", "optical_polycarbonate", "retroreflector"}
+OTHER_NAMES = {"wood", "sealed_hardwood", "cardboard", "plastic", "rubber", "tire_rubber", "cloth", "canvas_heavy", "burlap_jute", "cord_hemp",
+               "concrete", "precast_concrete", "bark", "bark_fissured", "foliage", "leaf_broad", "needle_evergreen", "stone", "granite", "basalt", "slate", "crystal", "print"}
+TEXTILE_NAMES = {"cloth", "canvas_heavy", "burlap_jute", "cord_hemp"}
+PASSIVATED_TOKENS = ("blackoxide", "black_oxide", "stainless", "passivated", "brightsteel", "bright_steel")
+MACRO_DENSITY = 0.5   # minimum texels/mm for macro-only surfaces without sub-mm authored detail
+
+
+def _amt(v):
+    if isinstance(v, dict):
+        v = v.get("amount", 0.0)
+    return max(0.0, min(1.0, float(v)))
+
+
+def _is_textile(f):
+    return (f.get("class") or "").lower() == "textile" or (f.get("made_of") or "").lower() in TEXTILE_NAMES
+
+
+def _is_corroding(f):
+    if f.get("corrosion") is False:
+        return False
+    cls = (f.get("class") or "").lower()
+    if cls in ("nonferrous", "anodized", "optical", "mineral", "stone", "wood", "textile", "rubber", "concrete", "foliage", "polymer", "paper"):
+        return False
+    under = (f.get("under") or "").lower()
+    if under in NONFERROUS_NAMES or (under.startswith("#") and f.get("corrosion") is not True and cls != "paint"):
+        return False
+    made = (f.get("made_of") or "").lower()
+    if made in NONFERROUS_NAMES or made in OPTICAL_NAMES or made in OTHER_NAMES:
+        return False
+    return True
+
+
+def _allowed_marks(f, st):
+    cls = (f.get("class") or "").lower()
+    made = (f.get("made_of") or "").lower()
+    if st == "optical" or cls == "optical" or made in OPTICAL_NAMES:
+        return set()
+    allowed = set(KEPT)
+    if st not in ("paint", "steel"):
+        allowed.discard("stains")   # stains runs drippingRust in TextureCraft
+    if _is_textile(f) or cls in ("mineral", "foliage", "paper") or made in (*TEXTILE_NAMES, "crystal", "bark", "bark_fissured", "foliage", "leaf_broad", "needle_evergreen", "cardboard"):
+        allowed.discard("oil")
+    return allowed
 
 
 def finishes(mats, scene_mats, worn):
     """A finish per glTF material: the scene's own (M_<name>), else the recipe the model carries (materials.yaml, with the
-    room's condition worked in); the skill fills the rest."""
+    room's condition worked in); enforces semantic filtering and preserves authored 0 wear amounts."""
     out = {}
     for m in mats:
         n = m["name"]
         s = scene_mats.get(n[2:]) if n.startswith("M_") else None
-        if s and "finish" in s: out[n] = dict(s["finish"])
+        is_emissive = any(x > 0 for x in m.get("emissiveFactor", [0, 0, 0]))
+        is_transmissive = "KHR_materials_transmission" in (m.get("extensions") or {})
+        if s and "finish" in s:
+            f = json.loads(json.dumps(s["finish"]))
         elif (m.get("extras") or {}).get("finish"):
-            f = dict(m["extras"]["finish"]); w = f.get("wear", {})
-            # wear.py lays chips, rust, dirt and grime by the shape; of the recipe's own marks the rest stays
-            f["marks"] = {k: v for k, v in w.items() if k in KEPT and not (k == "scratches" and f.get("under"))}
-            out[n] = f
-        # The numbers come from the engine's own file. The UV step goes through Blender, which leaves out a value that is glTF's
-        # default (metallicFactor 1.0), and the skill takes a missing one for 0: every bare metal was baked as paint.
+            f = json.loads(json.dumps(m["extras"]["finish"]))
+        elif is_emissive or is_transmissive:
+            # Unclassified emissive or transmissive materials never fall back to steel corrosion
+            f = {"class": "optical", "corrosion": False}
+        else:
+            # Preserve minimal fallback for standard unclassified materials (and test_wear.py)
+            f = {"under": "steel"}
         pbr = m.get("pbrMetallicRoughness", {})
-        f = out.setdefault(n, {"under": "steel"})
-        for k, v in (("color", pbr.get("baseColorFactor", [1.0] * 4)[:3]), ("roughness", pbr.get("roughnessFactor", 1.0)), ("metallic", pbr.get("metallicFactor", 1.0))): f.setdefault(k, v)
-        f["wear"] = {k: 1.0 for k in LAYERS[stuff(f)]} if worn > 0 else {}
+        for k, v in (("color", pbr.get("baseColorFactor", [1.0] * 4)[:3]),
+                     ("roughness", pbr.get("roughnessFactor", 1.0)),
+                     ("metallic", pbr.get("metallicFactor", 1.0))):
+            f.setdefault(k, v)
+        if not f.get("class") and not f.get("made_of") and (is_emissive or is_transmissive):
+            f["class"] = "optical"
+            f["corrosion"] = False
+        w = dict(f.get("wear") or {})
+        if not (s and "finish" in s):
+            made_l = (f.get("made_of") or "").lower()
+            n_l = n.lower()
+            if made_l == "ground_steel" or any(tok in n_l for tok in PASSIVATED_TOKENS):
+                f["corrosion"] = False
+                w.pop("rust", None)
+        st = stuff(f)
+        if worn <= 0:
+            f["wear"] = {}
+            f["marks"] = {}
+        else:
+            allowed_m = _allowed_marks(f, st)
+            marks = {}
+            for k, v in w.items():
+                if k not in KEPT or k not in allowed_m or (k == "scratches" and f.get("under")):
+                    continue
+                amt = _amt(v)
+                if amt <= 0.0:
+                    continue
+                marks[k] = dict(v) if isinstance(v, dict) else {"amount": amt, "mm": 180}
+            f["marks"] = marks
+            wear_out = {}
+            if w:
+                cls_l = (f.get("class") or "").lower()
+                made_l = (f.get("made_of") or "").lower()
+                only_explicit_dirt = cls_l in ("foliage", "mineral", "optical") or made_l in ("foliage", "leaf_broad", "needle_evergreen", "crystal")
+                chip_amt = max(_amt(w.get("edges", 0.0)), _amt(w.get("chips", 0.0)))
+                if "dirt" in w:
+                    dirt_amt = _amt(w["dirt"])
+                elif only_explicit_dirt:
+                    dirt_amt = 0.0
+                else:
+                    dirt_amt = max(_amt(w.get("crevices", 0.0)), _amt(w.get("grime", 0.0)), _amt(w.get("dust", 0.0)))
+                polish_amt = _amt(w["polish"]) if "polish" in w else max(_amt(w.get("edges", 0.0)), _amt(w.get("scratches", 0.0)), 0.35 if any(x in w for x in ("edges", "scratches", "crevices", "dirt")) else 0.0)
+                for k in LAYERS[st]:
+                    if k in w:
+                        wear_out[k] = _amt(w[k])
+                    elif k in ("bare", "rim"):
+                        wear_out[k] = chip_amt
+                    elif k == "rust":
+                        wear_out[k] = _amt(w.get("rust", 0.0))
+                    elif k == "stain":
+                        wear_out[k] = _amt(w.get("stains", w.get("stain", 0.0)))
+                    elif k == "dirt":
+                        wear_out[k] = dirt_amt
+                    elif k == "polish":
+                        wear_out[k] = polish_amt
+                    else:
+                        wear_out[k] = 0.0
+            else:
+                # Missing wear keys scale with requested `worn` (and respect corrosion=False), never force 1.0
+                for k in LAYERS[st]:
+                    wear_out[k] = 0.0 if (k == "rust" and not _is_corroding(f)) else round(worn, 3)
+            f["wear"] = wear_out
+        out[n] = f
     return out
 
 
@@ -68,9 +178,33 @@ def how_worn(asked, scene):
 
 
 def stuff(f):
-    """What wear can do to a material: paint chips, metal rubs bright and rusts or tarnishes, anything else only gets dirty."""
-    if f["metallic"] > 0.5: return "steel" if f.get("made_of", "steel") in ("steel", "cast_iron", "iron") else "metal"
-    return "paint" if f.get("under") else "other"
+    """Semantic wear routing: paint (ferrous/clean), steel (ferrous), metal (nonferrous/anodized), optical, or other."""
+    cls = (f.get("class") or "").lower()
+    made = (f.get("made_of") or "").lower()
+    under = (f.get("under") or "").lower()
+    if cls == "optical" or made in OPTICAL_NAMES or (not cls and not made and f.get("clear", 0) > 0):
+        return "optical"
+    if cls == "ferrous":
+        return "steel" if _is_corroding(f) else "metal"
+    if cls in ("nonferrous", "anodized"):
+        return "metal"
+    if cls == "paint":
+        if f.get("under"):
+            return "paint" if _is_corroding(f) else "paint_clean"
+        return "other"
+    if cls in ("mineral", "stone", "wood", "textile", "rubber", "concrete", "foliage", "polymer", "paper"):
+        return "other"
+    if made in NONFERROUS_NAMES:
+        return "metal"
+    if made in FERROUS_NAMES:
+        return "steel" if _is_corroding(f) else "metal"
+    if made in OTHER_NAMES:
+        return "other"
+    if f.get("metallic", 0.0) > 0.5:
+        return "steel" if under in ("", *FERROUS_NAMES) and _is_corroding(f) and f.get("made_of", "steel") in FERROUS_NAMES else "metal"
+    if f.get("under"):
+        return "paint" if _is_corroding(f) else "paint_clean"
+    return "other"
 
 
 # kind of wear -> colour, roughness, metalness, opacity, step in the surface; bottom layer first
@@ -78,14 +212,28 @@ BARE, RUST, DIRT = ("#3a342f", 0.6, 0.55, 1.0, -0.004), ("#80491f", 0.88, 0.0, 0
 FILM = (*DIRT[:3], 0.45, 0.0)      # on bare metal dirt is a film: the metal still shows through (test_metal.py)
 STAIN = ("stained", 0.75, 0.0, 0.75, 0.0)      # the paint itself, browned: tan on cream, dark on red
 LAYERS = {"paint": {"stain": STAIN, "rim": ("#a58a62", 0.8, 0.0, 0.8, -0.002), "rust": RUST, "bare": BARE, "dirt": ("#3a2614", 0.9, 0.0, 0.75, 0.0)},
+          "paint_clean": {"stain": STAIN, "rim": ("#a58a62", 0.8, 0.0, 0.8, -0.002), "bare": BARE, "dirt": ("#3a2614", 0.9, 0.0, 0.75, 0.0)},
           "steel": {"polish": ("#a4a6a8", 0.3, 1.0, 0.6, 0.0), "rust": RUST, "dirt": FILM},
           "metal": {"polish": (None, 0.25, 1.0, 0.7, 0.0), "dirt": FILM},
+          "optical": {},
           "other": {"dirt": DIRT}}
+
+
+def on_last_effect(run):
+    """Session.run, where the effect "@last" is the one the step before it made: its number is not known beforehand."""
+    def step(self, cid, params, *a, **k):
+        if params.get("effect") == "@last": params = {**params, "effect": self.last_effect}
+        got = run(self, cid, params, *a, **k)
+        if isinstance(got, dict) and got.get("effect") is not None: self.last_effect = got["effect"]
+        return got
+    return step
 
 
 def grained(reach):
     """tc.py's layers with a recipe's `bump` and `vary` put between the base and the wear. The patterns are laid through the
     model from three sides, not along its UVs, so they cross a seam unbroken and are as large as the recipe says on every part.
+    A pattern may say how it is laid instead ("lay", the settings of TextureCraft's layer.fill.projection): the grain of a
+    barrel's staves runs along them only when it goes round the barrel (cylindrical), whatever side is looked at.
     reach: half the model's diagonal in mm, the size TextureCraft gives one mark at scale 1."""
     plain = tc.layer_steps
     def steps(f, base_dir, work, scraped=None):
@@ -96,25 +244,36 @@ def grained(reach):
         if b:
             a = b.get("amount", 0.2) * 0.02
             out.append(("layer.fill.set", {"channel": "height", **pattern(b), "low": -a, "high": a}))
-            out.append(("layer.fill.projection", {"projection": "triplanar"}))
+            out.append(("layer.fill.projection", {"projection": "triplanar", **(b.get("lay") or {})}))
+        min_rough = max(0.88, f["roughness"] - 0.04) if _is_textile(f) else 0.04
         for i, p in enumerate(f.get("vary") or []):
             c = [max(0.0, min(1.0, x * p.get("shade", 1.0))) for x in f["color"]]
-            r = max(0.04, min(1.0, f["roughness"] + p.get("rough", 0.0)))
+            r = max(min_rough, min(1.0, f["roughness"] + p.get("rough", 0.0)))
             out += [("layer.add.fill", {"name": f"{p['pattern']} {i + 1}", "color": c, "roughness": r, "metallic": f["metallic"]}),
                     ("_mask", [("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.35, **pattern(p)}),
+                               *([("layer.fill.projection", {"effect": "@last", **p["lay"]})] if p.get("lay") else []),
                                *([("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": 0.6, "contrast": p["patchy"]})] if p.get("patchy") else [])]),
                     ("layer.blend", {"channel": "all", "opacity": p.get("amount", 0.3)})]
-        for kind, (color, rough, metal, opacity, step) in LAYERS[stuff(f)].items():      # wear.py's pictures
-            if kind not in (scraped or {}): continue
+        st = stuff(f)
+        for kind, (color, rough, metal, opacity, step) in LAYERS[st].items():      # wear.py's pictures
+            w_amt = float((f.get("wear") or {}).get(kind, 0.0))
+            if w_amt <= 0.0 or kind not in (scraped or {}): continue
+            if kind == "bare" and st in ("paint", "paint_clean"):
+                u = f.get("under", "steel")
+                if u in tc.METALS and u != "steel":
+                    color, rough, metal = tc.METALS[u]
+                elif isinstance(u, str) and u.startswith("#"):
+                    color, rough, metal = u, 0.6, 0.0
             if color == "stained": color = [round(0.55 * x * k + 0.45 * r, 4) for x, k, r in zip(f["color"], (0.75, 0.55, 0.32), (0.36, 0.13, 0.035))]
             color = color or [min(1.0, 1.25 * x) for x in f["color"]]
-            out += [("layer.add.fill", {"name": kind, "color": color, "roughness": rough, "metallic": metal}),
+            out += [("layer.add.fill", {"name": kind, "color": color, "roughness": max(min_rough, rough), "metallic": metal}),
                     *([("layer.fill.set", {"channel": "height", "value": step})] if step else []),
-                    ("_mask", [("effect.add.fill", {"target": "mask", "image": scraped[kind]})]), ("layer.blend", {"channel": "all", "opacity": opacity})]
+                    ("_mask", [("effect.add.fill", {"target": "mask", "image": scraped[kind]})]), ("layer.blend", {"channel": "all", "opacity": round(opacity * w_amt, 3)})]
         ao = {"generator": "ambientOcclusion", "sectionInvert": True}
         def cut(at): return ("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": at, "contrast": 0.7})
         for kind, w in (f.get("marks") or {}).items():
             a = w["amount"]
+            if a <= 0.0: continue
             def grain(p, mm=None): return ("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.3, **pattern({"pattern": p, "mm": mm or w["mm"]})})
             mask = {"scratches": [grain("scratches")],
                     "crevices": [("effect.add.generator", {**ao, "sectionContrast": 0.5})],
@@ -127,7 +286,7 @@ def grained(reach):
                     "oil": [grain("clouds"), cut(0.15 + 0.25 * a)]}[kind]
             c = w.get("color", "under")
             col, rough, met = (tc.METALS.get(f.get("under", "steel"), (f.get("under"), 0.5, 0.0))) if c == "under" else (c, w.get("rough", 0.8), f["metallic"] if kind == "scratches" else 0.0)
-            out += [("layer.add.fill", {"name": kind, "color": col, "roughness": rough, "metallic": met}), ("_mask", mask),
+            out += [("layer.add.fill", {"name": kind, "color": col, "roughness": max(min_rough, rough), "metallic": met}), ("_mask", mask),
                     ("layer.blend", {"channel": "all", "opacity": round(min(1.0, a * (1.0 if kind in ("rust", "oil", "scratches") else 0.85)), 3)})]
         return out
     return steps
@@ -158,6 +317,50 @@ def retarget(engine_glb, tc_glb, out, size):
             for t in range(0, len(I), 3):
                 c = (W[I[t]], W[I[t + 1]], W[I[t + 2]])
                 uvs[(mat, frozenset(c))] = {c[k]: U[I[t + k]] for k in range(3)}
+    tri_grid = None
+    PERMS = ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0))
+    def fallback_match(mat, pts):
+        nonlocal tri_grid
+        if tri_grid is None:
+            tri_grid = {}
+            for ni, nd in enumerate(jo["nodes"]):
+                if "mesh" not in nd: continue
+                m = wo[ni]
+                for p in jo["meshes"][nd["mesh"]]["primitives"]:
+                    P, U = glb.get(jo, bo, p["attributes"]["POSITION"]), glb.get(jo, bo, p["attributes"]["TEXCOORD_0"])
+                    I = glb.get(jo, bo, p["indices"])
+                    mt_name = jo["materials"][p["material"]]["name"]
+                    W_raw = [tuple(sum(m[r][c] * v[c] for c in range(3)) + m[r][3] for r in range(3)) for v in P]
+                    for t in range(0, len(I), 3):
+                        q = (W_raw[I[t]], W_raw[I[t + 1]], W_raw[I[t + 2]])
+                        qu = (U[I[t]], U[I[t + 1]], U[I[t + 2]])
+                        cx = (q[0][0] + q[1][0] + q[2][0]) / 3.0
+                        cy = (q[0][1] + q[1][1] + q[2][1]) / 3.0
+                        cz = (q[0][2] + q[1][2] + q[2][2]) / 3.0
+                        cell = (int(cx // 1e-3), int(cy // 1e-3), int(cz // 1e-3))
+                        tri_grid.setdefault((mt_name, cell), []).append((q, qu))
+        cx = (pts[0][0] + pts[1][0] + pts[2][0]) / 3.0
+        cy = (pts[0][1] + pts[1][1] + pts[2][1]) / 3.0
+        cz = (pts[0][2] + pts[1][2] + pts[2][2]) / 3.0
+        bx, by, bz = int(cx // 1e-3), int(cy // 1e-3), int(cz // 1e-3)
+        best_d2, best_uvs = (1e-4) ** 2, None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for q, qu in tri_grid.get((mat, (bx + dx, by + dy, bz + dz)), ()):
+                        for perm in PERMS:
+                            d2 = 0.0
+                            for k in range(3):
+                                a, b = pts[k], q[perm[k]]
+                                dd = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+                                if dd > d2:
+                                    d2 = dd
+                                if d2 > best_d2:
+                                    break
+                            else:
+                                best_d2 = d2
+                                best_uvs = (qu[perm[0]], qu[perm[1]], qu[perm[2]])
+        return best_uvs
     # the engine's own parts, rebuilt with the new UVs
     wi = glb.world(ji)
     new = bytearray()
@@ -177,18 +380,26 @@ def retarget(engine_glb, tc_glb, out, size):
         prims = []
         for p in mesh["primitives"]:
             P, N, I = glb.get(ji, bi, p["attributes"]["POSITION"]), glb.get(ji, bi, p["attributes"]["NORMAL"]), glb.get(ji, bi, p["indices"])
+            extras = [(k, glb.get(ji, bi, a), ji["accessors"][a]["type"]) for k, a in p["attributes"].items() if k not in ("POSITION", "NORMAL", "TEXCOORD_0")]
             mat = ji["materials"][p["material"]]["name"]
-            W = [key([sum(m[r][c] * v[c] for c in range(3)) + m[r][3] for r in range(3)]) for v in P]
+            W_raw = [tuple(sum(m[r][c] * v[c] for c in range(3)) + m[r][3] for r in range(3)) for v in P]
+            W = [key(w) for w in W_raw]
             verts, idx, seen = [], [], {}
             for t in range(0, len(I), 3):
                 c = (W[I[t]], W[I[t + 1]], W[I[t + 2]])
                 hit = uvs.get((mat, frozenset(c)))
-                if hit is None: missing += 1
+                if hit is not None:
+                    tri_uvs = (hit[c[0]], hit[c[1]], hit[c[2]])
+                else:
+                    tri_uvs = fallback_match(mat, (W_raw[I[t]], W_raw[I[t + 1]], W_raw[I[t + 2]]))
+                    if tri_uvs is None:
+                        missing += 1
+                        tri_uvs = ((0.0, 0.0), (0.0, 0.0), (0.0, 0.0))
                 for k in range(3):
-                    uv = hit[c[k]] if hit else (0.0, 0.0)
+                    uv = tri_uvs[k]
                     vk = (I[t + k], round(uv[0], 6), round(uv[1], 6))
                     if vk not in seen:
-                        seen[vk] = len(verts); verts.append((P[I[t + k]], N[I[t + k]], uv))
+                        seen[vk] = len(verts); verts.append((P[I[t + k]], N[I[t + k]], uv, [vals[I[t + k]] for _, vals, _ in extras]))
                     idx.append(seen[vk])
             pos = array.array("f", [x for v in verts for x in v[0]])
             nor = array.array("f", [x for v in verts for x in v[1]])
@@ -199,6 +410,9 @@ def retarget(engine_glb, tc_glb, out, size):
             q["attributes"] = {"POSITION": put(pos.tobytes(), 34962, 5126, "VEC3", len(verts), mn, mx),
                                "NORMAL": put(nor.tobytes(), 34962, 5126, "VEC3", len(verts)),
                                "TEXCOORD_0": put(tex.tobytes(), 34962, 5126, "VEC2", len(verts))}
+            for ei, (k, _, typ) in enumerate(extras):
+                flat = array.array("f", [x for v in verts for x in (v[3][ei] if isinstance(v[3][ei], (tuple, list)) else (v[3][ei],))])
+                q["attributes"][k] = put(flat.tobytes(), 34962, 5126, typ, len(verts))
             q["indices"] = put(ind.tobytes(), 34963, 5125, "SCALAR", len(idx))
             prims.append(q)
         meshes.append({**mesh, "primitives": prims})
@@ -214,11 +428,38 @@ def retarget(engine_glb, tc_glb, out, size):
     by_name = {mt["name"]: mt for mt in jo["materials"]}
     mats = []
     for mt in ji["materials"]:
-        t = dict(by_name.get(mt["name"], mt))
+        src_t = by_name.get(mt["name"])
+        t = json.loads(json.dumps(src_t if src_t is not None else mt))
+        t_pbr = t.setdefault("pbrMetallicRoughness", {})
+        mt_pbr = mt.get("pbrMetallicRoughness") or {}
+        if "baseColorTexture" not in t_pbr and "baseColorFactor" in mt_pbr:
+            t_pbr["baseColorFactor"] = list(mt_pbr["baseColorFactor"])
+        elif "baseColorTexture" in t_pbr:
+            t_pbr.setdefault("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
+        if "metallicRoughnessTexture" not in t_pbr:
+            if "metallicFactor" in mt_pbr:
+                t_pbr["metallicFactor"] = mt_pbr["metallicFactor"]
+            if "roughnessFactor" in mt_pbr:
+                t_pbr["roughnessFactor"] = mt_pbr["roughnessFactor"]
+        else:
+            t_pbr.setdefault("metallicFactor", 1.0)
+            t_pbr.setdefault("roughnessFactor", 1.0)
         if any(mt.get("emissiveFactor", [0, 0, 0])):
-            t["emissiveFactor"] = mt["emissiveFactor"]
-            if "extensions" in mt: t.setdefault("extensions", {}).update({k: v for k, v in mt["extensions"].items() if k == "KHR_materials_emissive_strength"})
-        if "KHR_materials_transmission" in mt.get("extensions", {}): t.setdefault("extensions", {})["KHR_materials_transmission"] = mt["extensions"]["KHR_materials_transmission"]
+            t["emissiveFactor"] = list(mt["emissiveFactor"])
+        mt_ext = mt.get("extensions") or {}
+        t_ext = dict(t.get("extensions") or {})
+        for ext_name in ("KHR_materials_emissive_strength", "KHR_materials_transmission", "KHR_materials_ior", "KHR_materials_volume"):
+            if ext_name in mt_ext:
+                t_ext[ext_name] = json.loads(json.dumps(mt_ext[ext_name]))
+        if t_ext:
+            t["extensions"] = t_ext
+        if mt.get("extras"):
+            t_ex = dict(t.get("extras") or {})
+            t_ex.update(json.loads(json.dumps(mt["extras"])))
+            t["extras"] = t_ex
+        for k in ("doubleSided", "alphaMode", "alphaCutoff"):
+            if k in mt:
+                t[k] = mt[k]
         mats.append(t)
     j = dict(ji)
     j["meshes"], j["materials"], j["images"] = meshes, mats, images
@@ -236,6 +477,52 @@ def retarget(engine_glb, tc_glb, out, size):
 
 
 DENSITY = 4.0   # texels a millimetre: a scratch half a millimetre wide is two texels, not a smear
+
+
+def smallest_feature(f):
+    """Smallest authored surface feature (mm, pattern) from detail_scale_mm, bump, and vary."""
+    cand = []
+    if f.get("detail_scale_mm"):
+        cand.append((float(f["detail_scale_mm"]), (f.get("bump") or {}).get("pattern") or "detail"))
+    b = f.get("bump")
+    if isinstance(b, dict) and b.get("mm"):
+        cand.append((float(b["mm"]), b.get("pattern", "noise")))
+    for p in f.get("vary") or []:
+        if isinstance(p, dict) and p.get("mm"):
+            cand.append((float(p["mm"]), p.get("pattern", "noise")))
+    if not cand:
+        return None, None
+    return min(cand, key=lambda t: t[0])
+
+
+def feature_diagnostics(finishes_map, per_mm, size):
+    """Report macro vs effective detail texel density, smallest represented feature, and Nyquist undersampling."""
+    macro = {m: round(size * d, 2) for m, d in per_mm.items()}
+    detail = dict(macro)
+    smallest, too_coarse, unresolved = {}, {}, {}
+    for m, eff in detail.items():
+        f = finishes_map.get(m, {})
+        sm_mm, pat = smallest_feature(f)
+        smallest[m] = round(sm_mm, 3) if sm_mm is not None else None
+        if sm_mm is not None and sm_mm > 0:
+            nyquist = (4.0 if pat in ("weave", "stripes", "cells") else 2.0) / sm_mm
+            req = max(MACRO_DENSITY, nyquist)
+        else:
+            req = MACRO_DENSITY
+        if eff < req:
+            too_coarse[m] = eff
+            unresolved[m] = {
+                "effective_texels_per_mm": eff,
+                "required_texels_per_mm": round(req, 3),
+                "smallest_feature_mm": smallest[m],
+            }
+    return {
+        "macro_texels_per_mm": macro,
+        "effective_detail_texels_per_mm": detail,
+        "smallest_represented_feature_mm": smallest,
+        "too_coarse": too_coarse,
+        "unresolved_undersampling": unresolved,
+    }
 
 
 def density(path):
@@ -268,6 +555,46 @@ def half_diagonal(path):
     return 500.0 * sum((y - x) ** 2 for x, y in zip(lo, hi)) ** 0.5
 
 
+@contextlib.contextmanager
+def _tc_gpu_lock():
+    """Cross-process lock around TextureCraft GPU bakes so concurrent runs do not multiply stalls."""
+    lock_path = Path(tempfile.gettempdir()) / "gen3d_tc_gpu.lock"
+    with open(lock_path, "a+", encoding="utf-8") as fh:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.5)
+            try:
+                yield
+            finally:
+                fh.seek(0)
+                with contextlib.suppress(OSError):
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def _emit_report(payload, report_path=None):
+    txt = json.dumps(payload, indent=1)
+    if report_path:
+        rp = Path(report_path)
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        tmp = rp.with_name(f".{rp.name}.{os.getpid()}.{time.time_ns()}.tmp")
+        tmp.write_text(txt + "\n", encoding="utf-8")
+        os.replace(tmp, rp)
+    print(txt, flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("scene"); ap.add_argument("glb"); ap.add_argument("out")
@@ -275,6 +602,7 @@ def main():
     ap.add_argument("--worn", type=float, help="how worn: 0 new, 0.5 years of use, 1 neglected; else the scene's \"worn\", else what its \"condition\" stands for, else 0.5")
     ap.add_argument("--exact-uv", action="store_true", help="the original, slower UV packing, for a picture-perfect model")
     ap.add_argument("--full-check", action="store_true", help="also prove the mesh, slowly: for a new or changed generator")
+    ap.add_argument("--report", help="write bake report JSON atomically to this path")
     A = ap.parse_args()
     t0 = time.time()
     scene = json.loads(Path(A.scene).read_text(encoding="utf-8")) if A.scene != "-" else {}
@@ -298,34 +626,41 @@ def main():
     mesh, proven = {}, True
     if A.full_check:
         mc = subprocess.run([sys.executable, str(SKILL / "mesh_check.py"), "--glb", str(uv), "--self-intersections", "--strict",
-                             "--texture-size", str(A.size)], capture_output=True, text=True)
+                             "--texture-size", str(A.size), "--coplanar-budget", "10000000"], capture_output=True, text=True)
         line = next((l for l in mc.stdout.splitlines() if l.startswith("GEOMETRY_REPORT ")), "")
         mesh = json.JSONDecoder().raw_decode(line[len("GEOMETRY_REPORT "):])[0] if line else {"error": (mc.stdout + mc.stderr)[-1500:]}
         proven = mc.returncode == 0
     if gate.returncode or not proven:
         keys = ("same_mesh_crossings", "coplanar_pairs", "degenerate_triangles", "zero_area_uv", "uv_overlap_pairs", "uv_folded_triangles", "truncated", "error")
-        print(json.dumps({"ok": False, "out": None, "refused": "the UV or mesh gate failed; nothing was baked",
-                          "uv_gate": "pass" if gate.returncode == 0 else {m: x for m, x in uvr.items() if not x["pass"]},
-                          "mesh_gate": ("pass" if A.full_check else "not run") if proven else {k: (mesh.get(k) if not isinstance(mesh.get(k), list) else mesh[k][:8]) for k in keys if mesh.get(k)},
-                          "uv_glb": str(uv)}, indent=1))
+        _emit_report({"ok": False, "out": None, "refused": "the UV or mesh gate failed; nothing was baked",
+                      "uv_gate": "pass" if gate.returncode == 0 else {m: x for m, x in uvr.items() if not x["pass"]},
+                      "mesh_gate": ("pass" if A.full_check else "not run") if proven else {k: (mesh.get(k) if not isinstance(mesh.get(k), list) else mesh[k][:8]) for k in keys if mesh.get(k)},
+                      "uv_glb": str(uv)}, A.report)
         sys.exit(1)
     worn = how_worn(A.worn, scene)
+    fin = finishes(ji["materials"], scene.get("materials", {}), worn)
+    only_kinds = {m: {k for k, v in f["wear"].items() if v > 0} for m, f in fin.items()}
     tc.layer_steps, seen, pictures = grained(half_diagonal(uv)), {}, {}
     def shaped(path, out_dir, size, amounts, seed=7):      # the skill asks kind by kind; the shape is read once
-        if not pictures: pictures.update(wear.masks(path, out_dir, size, worn, report=seen))
-        return {m: pictures[Path(out_dir).name][m] for m in amounts}
+        if not any(only_kinds.values()):
+            return {}
+        if not pictures: pictures.update(wear.masks(path, out_dir, size, worn, report=seen, only_kinds=only_kinds))
+        return {m: pictures[Path(out_dir).name][m] for m in amounts if m in pictures.get(Path(out_dir).name, {})}
+    tc.Session.run = on_last_effect(tc.Session.run)
     tc.UNDER, scrape.masks = set(wear.KINDS), shaped
-    rep = tc.bake(uv, finishes(ji["materials"], scene.get("materials", {}), worn), work / "tc", A.size,
-                  base_dir=Path(A.scene).parent if A.scene != "-" else Path("."))
+    with _tc_gpu_lock():
+        rep = tc.bake(uv, fin, work / "tc", A.size,
+                      base_dir=Path(A.scene).parent if A.scene != "-" else Path("."))
     t1 = time.time()
     missing = retarget(A.glb, rep["textured_glb"], A.out, A.size)
-    have = {m: round(A.size * d, 2) for m, d in per_mm.items()}
+    diag = feature_diagnostics(fin, per_mm, A.size)
     ok = rep["ok"] and missing == 0
-    print(json.dumps({"ok": ok, "out": A.out, "texture_sets": rep["texture_sets"], "triangles_without_uv": missing,
-                      "uv_gate": "pass", "mesh_gate": "pass" if A.full_check else "not run: --full-check", "size": A.size, "texels_per_mm": have, "too_coarse": {m: d for m, d in have.items() if d < DENSITY},
-                      "uv_packing": packed.get("packing"), **({"warning": warning} if warning else {}), "stalls": rep["stalls"], "worn": {"setting": worn, **seen, "share": rep["worn"]},
-                      "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},
-                      "project": rep["project"]}, indent=1))
+    _emit_report({"ok": ok, "out": A.out, "texture_sets": rep["texture_sets"], "triangles_without_uv": missing,
+                  "uv_gate": "pass", "mesh_gate": "pass" if A.full_check else "not run: --full-check", "size": A.size,
+                  "texels_per_mm": diag["macro_texels_per_mm"], **diag,
+                  "uv_packing": packed.get("packing"), **({"warning": warning} if warning else {}), "stalls": rep["stalls"], "worn": {"setting": worn, **seen, "share": rep["worn"]},
+                  "seconds": {"uv": round(t_uv - t0, 1), **rep["seconds"], "retarget": round(time.time() - t1, 1)},
+                  "project": rep["project"]}, A.report)
     if not A.keep: shutil.rmtree(work, ignore_errors=True)
     sys.exit(0 if ok else 1)
 

@@ -3,7 +3,7 @@
 // the run lies along x through the middle; one lamp, or two when the box is 1400 wide or more.
 import "_works" as n;
 fn help() {
-    #{ makes: "caged well-glass lamps hanging from a conduit run under the ceiling",
+    #{ role: "archetype", makes: "caged well-glass lamps hanging from a conduit run under the ceiling",
        fits: #{ kind: "lamp", min: [620, 180, 100], max: [2200, 500, 1500], clear: 0, styles: ["industrial", "old works"], ports: [] },
        units: "mm",
        fields: #{ box: "[width, depth, height]: its top is the ceiling (1300, 300, 450)", lit: "true: the bulb glows (true)", paint: "of the cast parts (iron)" },

@@ -1,7 +1,7 @@
 // A poured concrete floor: bays with bitumen joints, and a gutter along the walls with a rebate its grating lies in. Top at z = 0, middle at x = y = 0.
 import "_works" as n;
 fn help() {
-    #{ makes: "a poured concrete floor in bays, with joints and a gutter along the walls",
+    #{ role: "archetype", makes: "a poured concrete floor in bays, with joints and a gutter along the walls",
        units: "mm",
        fields: #{ size: "[length, width] between the walls (needed)", lines_x: "where the joints across the length are (every `bay`)", lines_y: "the same for the width (every `bay`)", bay: "greatest bay when the lines are not given (2400)",
            skirt: "how far it runs on under the walls (400)", thick: "thickness (200)", joint: "width of a joint (12)", bevel: "tooled edge of a bay (6)",

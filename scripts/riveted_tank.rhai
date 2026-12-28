@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a riveted upright tank on legs with manhole, sight glass and nozzles",
+    #{ role: "archetype", makes: "a riveted upright tank on legs with manhole, sight glass and nozzles",
        fits: #{ kind: "machine", min: [700, 600, 1200], max: [1300, 1300, 2400], clear: 700, styles: ["industrial", "old works"], ports: ["in", "out", "drain", "relief"] },
        units: "mm",
        fields: #{ box: "[width, depth, height] of a place in a room: the tank is the biggest that fits, with nozzles in, out, drain and relief (then radius, height and reach are not given)", radius: "(350)", height: "over all (2100)", legs: "height of the legs (330)", seams: "rows of rivets (3)", rivets: "in a row (18)", nozzles: "list of [name, height, side (1: +x, -1: -x), DN]", reach: "how far a nozzle face is from the middle (radius + 50)", paint: "(bone)", trim: "of the legs (oxblood)" },

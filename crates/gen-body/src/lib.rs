@@ -178,7 +178,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
 }
 
 pub fn help() -> Value {
-    json!({"name": "body", "makes": "a plain solid body to build on, no lid or hinge: rounded, tapered, barrel-shaped or any outline of straight stretches", "units": "mm; stands on z = 0, centred, front faces -y",
+    json!({"name": "body", "role": "primitive", "makes": "a plain solid body to build on, no lid or hinge: rounded, tapered, barrel-shaped or any outline of straight stretches", "units": "mm; stands on z = 0, centred, front faces -y",
         "fields": {"size": "[width, depth, height] at the bottom (needed)", "round": "radius of the upright corners seen from above; half the short side makes the ends fully round",
             "cut": "45 degree cut of the upright corners instead of round", "edge": "radius of the top and bottom edges, default 4 % of the smallest size",
             "taper": "width and depth at the top as a share of the bottom, 0.3 to 2, default 1", "bulge": "extra width from 30 to 70 % of the height, -0.3 to 0.4: 0.1 is a barrel, -0.1 a waist",

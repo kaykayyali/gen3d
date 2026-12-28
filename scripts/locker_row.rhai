@@ -3,7 +3,7 @@
 // The middle of the row is the origin in x and y, the floor is z = 0, the doors look to -y.
 import "_works" as n;
 fn help() {
-    #{ makes: "a row of steel works lockers with louvred doors, hasps, padlocks and number plates",
+    #{ role: "archetype", makes: "a row of steel works lockers with louvred doors, hasps, padlocks and number plates",
        fits: #{ kind: "locker", min: [320, 420, 1800], max: [2400, 650, 2300], clear: 700, styles: ["industrial", "old works"], ports: [] },
        units: "mm",
        fields: #{ box: "[width, depth, height] (1200, 500, 1900)", first: "the number on the first door, 1 to 90 (1)", paint: "(steel)", seed: "which doors have lost their padlock" },

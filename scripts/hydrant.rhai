@@ -3,7 +3,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a wall hydrant: valve in the drop, bend to the front, hose coupling with a cap on a chain",
+    #{ role: "archetype", makes: "a wall hydrant: valve in the drop, bend to the front, hose coupling with a cap on a chain",
        units: "mm",
        fields: #{ pipe: "outer diameter of the feed (100)", paint: "(oxblood)", trim: "wheel, coupling and cap (brass)" },
        example: #{ pipe: 100 } }

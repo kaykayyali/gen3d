@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a tall pump air vessel with a brass cap and a gauge",
+    #{ role: "archetype", makes: "a tall pump air vessel with a brass cap and a gauge",
        units: "mm",
        fields: #{ radius: "(80)", height: "(900)", gauge: "true or false (true)", paint: "(oxblood)" },
        example: #{ radius: 80, height: 900 } }

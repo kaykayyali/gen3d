@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a cleaning rag, lying or hanging",
+    #{ role: "archetype", makes: "a cleaning rag, lying or hanging",
        units: "mm",
        fields: #{ size: "about (260)", hang: "true or false (false)", seed: "which crumple (1)" },
        example: #{ size: 260 } }

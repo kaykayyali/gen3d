@@ -144,7 +144,10 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
     }
     // lit details of a sub-assembly take the scene's own glow colour when nothing is said about them
     let glow = s.materials.iter().filter(|(_, m)| m.glow.is_some()).map(|(n, _)| n).min().and_then(|n| mats.get(n.as_str()).copied());
-    let (mut parts, mut ports, mut places, mut rows) = (Vec::<Part>::new(), vec![], HashMap::<String, Xf>::new(), vec![]);
+    let (mut parts, mut ports, mut motions, mut places, mut rows) = (Vec::<Part>::new(), vec![], vec![], HashMap::<String, Xf>::new(), vec![]);
+    let mut item_motions: Vec<Vec<csg::Motion>> = vec![vec![]; s.items.len()];
+    let mut item_separables: Vec<Vec<String>> = vec![vec![]; s.items.len()];
+    let mut item_regions: Vec<HashMap<String, String>> = vec![HashMap::new(); s.items.len()];
     let mut sites: HashMap<String, (Site, String)> = HashMap::new();
     let mut owners: HashMap<String, Vec<([f64; 4], String)>> = HashMap::new();     // who took which part of a site
     let mut moved: Vec<String> = vec![];                                                  // items put at the nearest free place
@@ -309,7 +312,7 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
                 m.apply(&Xf { x: [k, 0.0, 0.0], y: [0.0, k, 0.0], z: [0.0, 0.0, k], t: [0.0; 3] });
                 for q in &mut m.sites { q.size = q.size.map(|v| v * k); q.at.x = unit(q.at.x); q.at.y = unit(q.at.y); q.at.z = unit(q.at.z); q.taken.iter_mut().for_each(|t| *t = t.map(|v| v * k)); }
                 for q in &mut m.frames { q.1.x = unit(q.1.x); q.1.y = unit(q.1.y); q.1.z = unit(q.1.z); }
-                for q in &mut m.ports { q.dir = unit(q.dir); q.radius *= k; }
+                for q in &mut m.ports { q.dir = unit(q.dir); q.radius *= k; q.size *= k; }
                 m
             }
             _ => made,
@@ -393,7 +396,7 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
                 let best = parts[host.clone()].iter().flat_map(|p| [(p.shoot(o, d), 1.0), (p.shoot(o, mul(d, -1.0)), -1.0)]).filter_map(|(x, s)| x.map(|(t, _)| t * s)).min_by(|a: &f64, b| a.abs().total_cmp(&b.abs()));
                 match best { Some(t) if t.abs() < 400.0 => f.t = add(o, mul(d, t + 0.3)), _ => bad.push(format!("{}: there is nothing of {h} behind or before it to snap to; move it in front of a surface of {h} and let it face away from that surface", it.name)) }
             }
-            let mut m = Made { parts: made.parts.clone(), ports: made.ports.clone(), frames: made.frames.clone(), sites: made.sites.clone(), path: made.path.clone(), report: Value::Null };
+            let mut m = Made { parts: made.parts.clone(), ports: made.ports.clone(), frames: made.frames.clone(), sites: made.sites.clone(), path: made.path.clone(), motions: made.motions.clone(), report: made.report.clone() };
             m.apply(&f);
             welds.extend(joins(&made.report).into_iter().map(|p| f.p(p)));
             if it.gen == "cut" {
@@ -446,9 +449,12 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
                 p.name = format!("{tag}_{}", p.name);
             }
             for q in &mut m.ports { q.name = format!("{tag}_{}", q.name); }
+            for mo in &mut m.motions { mo.parts = mo.parts.iter().map(|pn| format!("{tag}_{pn}")).collect(); }
+            for sp in m.separables() { item_separables[no].push(format!("{tag}_{sp}")); }
+            for (pn, reg) in m.regions() { item_regions[no].insert(format!("{tag}_{pn}"), reg); }
             for q in &m.sites { let mut q = q.clone(); q.name = format!("{tag}.{}", q.name); sites.insert(q.name.clone(), (q, it.name.clone())); }
             for (n, x) in &m.frames { places.insert(format!("{tag}.{n}"), *x); }
-            parts.extend(m.parts); ports.extend(m.ports);
+            parts.extend(m.parts); ports.extend(m.ports); item_motions[no].extend(m.motions.clone()); motions.extend(m.motions);
         }
         owner.resize(parts.len(), no);
         range.insert(&it.name, first..parts.len());
@@ -461,17 +467,35 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
     if s.strict && !through.is_empty() { return Err(through); }
     let (loose, pairs) = holds_together(s, &parts, &owner);
     if s.strict && !loose.is_empty() { return Err(loose); }
-    // the parts of one item are one rigid thing: it leaves here with one skin a material, and nothing buried under it
+    // the parts of one item are one rigid thing: it leaves here with one skin a material per motion group, and nothing buried under it
     let (mut whole, mut apart) = (vec![], vec![]);
+    let mut final_motions = vec![];
+    let mut final_regions: HashMap<String, String> = HashMap::new();
     let moves: Vec<bool> = s.items.iter().map(|i| gen_script::moves(&i.gen)).collect();
     let mut left = parts.into_iter().zip(owner.iter().copied()).peekable();
     while let Some((p, no)) = left.next() {
         let mut of = vec![p];
         while let Some((p, _)) = left.next_if(|x| x.1 == no) { of.push(p); }
-        let (w, a, at) = if whole_items && !moves[no] { csg::merge(of) } else { (of, vec![], vec![]) };
-        whole.extend(w); apart.extend(a); welds.extend(at);
+        let legacy_moves = moves[no] && item_motions[no].is_empty();
+        if whole_items && !legacy_moves {
+            let mr = csg::merge_with_identity(of, &item_motions[no], &item_separables[no], &item_regions[no])
+                .map_err(|e| vec![format!("{}: {e}", s.items[no].name)])?;
+            whole.extend(mr.parts);
+            apart.extend(mr.not_merged);
+            welds.extend(mr.seams);
+            final_motions.extend(mr.motions);
+            final_regions.extend(mr.regions);
+        } else {
+            csg::validate_motions(&of, &item_motions[no]).map_err(|e| vec![format!("{}: {e}", s.items[no].name)])?;
+            whole.extend(of);
+            final_motions.extend(item_motions[no].clone());
+            final_regions.extend(item_regions[no].clone());
+        }
     }
+    let _ = motions;
     let mut m = finish(whole, ports, vec![])?;
+    m.motions = final_motions;
+    if !final_regions.is_empty() { m.report["_regions"] = json!(final_regions); }
     m.report["not_merged"] = json!(apart);
     m.report["joins"] = json!(welds);
     m.report["loose"] = json!(loose);
@@ -804,7 +828,7 @@ fn holds_together(s: &Scene, parts: &[Part], owner: &[usize]) -> (Vec<String>, u
     (out, pairs)
 }
 pub fn help() -> Value {
-    json!({"name": "scene", "makes": "many generator calls put together so that they hold", "fields": {
+    json!({"name": "scene", "role": "scene", "makes": "many generator calls put together so that they hold", "fields": {
         "materials": "{name: {color: '#rrggbb', metallic, roughness, finish?} or {glow: '#rrggbb', strength}}; finish says how it is worn when the model is baked: {base?: a TextureCraft material such as steel_painted_worn or galvanized, under?: what worn paint shows (steel, zinc, aluminium, brass, primer, black or '#rrggbb'), wear: {edges, chips, dirt, dust, grime, rust, stains: 0..1 each}}; paint wears at edges and chips, dirt and dust gather in corners, metal gets grime",
         "items": "[{name, gen, spec, material, trim, paint: {part: material}, ...one way to place it}]",
         "place it 1: on a site (best)": "to: '<item>.<site>:<row>,<col>' puts it on a cell (3 x 3 per site, row 1 at the top seen from outside; '@3:' for 5 x 5; '1,1-1,3' spans cells), fill: 0.1 to 1 sizes it to that share of the cell; fix: screws, rivets, bolts or none holds it on (default screws for a plate; anything else gets two lugs); or to: '<item>.<site>' with pos: [across, up] as shares 0 to 1 of the site, default the middle; grid: [columns, rows] for many copies, with area: [x0, y0, x1, y1] for a part of the site; turn: [x, y, z] degrees. It is laid on that surface, always touches it, and is refused where there is no room. Items make new sites: a plate has top, left, right, upper, lower; a turned piece with a flat top has top; battery has plus and minus, sockets has socket0 and on, core has top",
@@ -902,5 +926,19 @@ mod tests {
                 assert!((d - skin).abs() < 0.12, "{kind}: {} is {:.2} mm off the middle", q.name, (d - skin).abs());
             }
         }
+    }
+    #[test]
+    fn scene_scales_port_size_alongside_radius() {
+        let s: Scene = serde_json::from_value(json!({
+            "items": [
+                {"name": "host", "gen": "plate", "spec": {"size": [400, 400], "thickness": 20}},
+                {"name": "el", "gen": "electrical_box", "spec": {"size": [150, 195, 68]}, "to": "host.top", "fill": 0.5}
+            ]
+        })).unwrap();
+        let m = make(&s).unwrap();
+        let p = m.ports.iter().find(|p| p.name == "el_conduit_bottom").unwrap();
+        // electrical_box bbox (~190x247 with ears+glands) scaled down to 0.5*400=200 => k ≈ 0.81 => size ≈ 20.2 (< 25.0)
+        assert!((p.size - 2.0 * p.radius).abs() < 1e-6, "size={} radius={}", p.size, p.radius);
+        assert!(p.size < 24.0 && p.size > 15.0, "expected Port.size to scale with radius, got {}", p.size);
     }
 }

@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a brass sight-feed lubricator",
+    #{ role: "sub_assembly", makes: "a brass sight-feed lubricator",
        units: "mm",
        fields: #{ feeds: "(4)", size: "[width, depth, height] (150, 90, 110)" },
        example: #{ feeds: 4 } }
@@ -21,5 +21,7 @@ fn make(s) {
     m.add(rod("level_glass", n::glass(), [0.0, -d / 2.0 - 4.0, 0.45 * h], [0.0, -d / 2.0 - 8.0, 0.45 * h], 0.14 * h, 10));
     m.add(rod("drain_plug", br, [w / 2.0 - 20.0, -d / 2.0, 14.0], [w / 2.0 - 20.0, -d / 2.0 - 12.0, 14.0], 7.0, 6));
     m.add(rod("ratchet_arm", n::bright(), [w / 2.0, 0.0, 0.6 * h], [w / 2.0 + 14.0, -70.0, 0.6 * h + 40.0], 5.0, 5));
+    m.site("base", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [w, d]);
+    m.port("feed_out", [0.0, 0.0, h + 50.0], Z, #{ kind: "oil_feed", size: w, gender: "male", radius: 7.0 });
     m
 }

@@ -342,11 +342,11 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     let report = json!({"ok": true, "kind": s.kind, "length_mm": r2(total), "box": [lo.map(r2), hi.map(r2)], "sag_mm": sag.iter().map(|&x| r2(x)).collect::<Vec<_>>(),
         "tightest_bend_mm": if tight < 1e6 { json!(r2(tight)) } else { json!("straight") }, "misses_a_holding_point_by_mm": r2(miss), "triangles": tris,
         "parts": parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), "every_part_closed": true, "ports": ports, "warnings": warn});
-    Ok(Made { parts, ports, frames: vec![], sites: vec![], path, report })
+    Ok(Made { parts, ports, frames: vec![], sites: vec![], path, motions: vec![], report })
 }
 
 pub fn help() -> Value {
-    json!({"name": "run", "makes": "pipe, hose, cable, wire, rope or string through the points that hold it", "units": "mm, z up", "fields": {
+    json!({"name": "run", "role": "primitive", "makes": "pipe, hose, cable, wire, rope or string through the points that hold it", "units": "mm, z up", "fields": {
         "kind": "pipe | hose | cable | wire | rope | string | neon (needed); neon is a glowing glass tube that bends like a pipe", "radius": "outer radius, 0.2 to 1000 (needed)",
         "points": "[[x,y,z], ...] start, end, and between them only places where something holds the run (a clamp, hook or post; for a pipe: its corners). Never add a point in the air to make it hang; use sag. At least 4 x radius apart (needed)",
         "sag": "how far it hangs below the straight line between two points, in mm; one number or one per span; 0 is pulled tight; not for pipe. The easiest way to say how much it hangs",

@@ -4,7 +4,7 @@ import "_lib" as lib;
 
 fn help() {
     #{
-        makes: "a lever, arm or crank: a pivot boss, an arm (round rod or flat bar) out from it at an angle, and an end grip (ball, bar, pedal, knob or plate); optionally a second arm opposite",
+        role: "sub_assembly", makes: "a lever, arm or crank: a pivot boss, an arm (round rod or flat bar) out from it at an angle, and an end grip (ball, bar, pedal, knob or plate); optionally a second arm opposite",
         units: "mm; the pivot is at the origin and the boss sticks out along axis (y by default); angle 0 points the arm up (z; for axis z, +y) and turns by the right-hand rule about the axis",
         fields: #{
             length: "pivot centre to grip centre, 20 to 2000 (needed)",

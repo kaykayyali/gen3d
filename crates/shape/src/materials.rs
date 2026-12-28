@@ -26,12 +26,17 @@ fn laid(old: &Value, new: &Value, much: f64) -> Value {
     Value::Object(o)
 }
 const PATTERNS: [&str; 11] = ["noise", "clouds", "grunge", "scratches", "smudges", "brushed", "cells", "stripes", "weave", "woodGrain", "hammered"];
-const KEYS: [&str; 9] = ["what", "from", "base", "under", "clear", "wear", "bump", "vary", "also_vary"];
+const CLASSES: [&str; 14] = ["paint", "ferrous", "nonferrous", "anodized", "optical", "mineral", "stone", "wood", "textile", "rubber", "concrete", "foliage", "polymer", "paper"];
+const KEYS: [&str; 13] = ["what", "from", "base", "under", "clear", "wear", "bump", "vary", "also_vary", "class", "corrosion", "ior", "detail_scale_mm"];
 
 fn check(name: &str, m: &Value) -> Vec<String> {
     let mut bad = vec![];
     let Some(o) = m.as_object() else { return vec![format!("{name}: it is a list of settings, such as from, wear and vary")] };
     for k in o.keys() { if !KEYS.contains(&k.as_str()) { bad.push(format!("{name}: there is no {k}; there are {}", KEYS.join(", "))); } }
+    if !m["class"].is_null() && !m["class"].as_str().is_some_and(|c| CLASSES.contains(&c)) { bad.push(format!("{name}: class {} is not known; there are {}", m["class"], CLASSES.join(", "))); }
+    if !m["corrosion"].is_null() && !m["corrosion"].is_boolean() { bad.push(format!("{name}: corrosion must be true or false")); }
+    if !m["ior"].is_null() && !m["ior"].as_f64().is_some_and(|x| (1.0..=2.5).contains(&x)) { bad.push(format!("{name}: ior must be a number from 1.0 to 2.5")); }
+    if !m["detail_scale_mm"].is_null() && !m["detail_scale_mm"].as_f64().is_some_and(|x| x > 0.0) { bad.push(format!("{name}: detail_scale_mm must be above 0")); }
     if !m["clear"].is_null() && !m["clear"].as_f64().is_some_and(|x| (0.0..=1.0).contains(&x)) { bad.push(format!("{name}: clear is a number from 0 to 1, how much light goes through")); }
     for (k, v) in m["wear"].as_object().into_iter().flatten() {
         if !WEAR.contains(&k.as_str()) { bad.push(format!("{name}: there is no wear {k}; there are {}", WEAR.join(", "))); }
@@ -99,18 +104,40 @@ pub fn condition(c: &Value) -> Result<(), Vec<String>> {
     with(|b| b.now = now);
     Ok(())
 }
-/// What a material is made of when nobody said: a yellow bare metal is brass, another one steel; something glossy is glass if it is
-/// called so, else a print; the rest is painted steel.
+/// What a material is made of when nobody said: emissives get a safe non-corroding, non-transmissive optical fallback;
+/// a yellow bare metal is brass, another one steel; something glossy is glass if it is called so, else a print; the rest is painted steel.
 fn guess(m: &Material) -> &'static str {
+    if m.strength > 0.0 { return "emissive_optic"; }
     if m.metallic > 0.5 { if m.color[0] > 2.0 * m.color[2] && m.color[1] > 1.3 * m.color[2] { "brass" } else { "steel" } }
     else if m.roughness < 0.2 { if m.name.to_ascii_lowercase().contains("glass") { "glass" } else { "print" } }
     else { "powder_coat" }
+}
+fn infer_class(r: &Value, m: &Material) -> &'static str {
+    if let Some(c) = r["class"].as_str() {
+        for &known in &CLASSES { if known == c { return known; } }
+    }
+    if r["clear"].as_f64().is_some_and(|c| c > 0.0) || m.strength > 0.0 { "optical" }
+    else if !r["under"].is_null() { "paint" }
+    else if m.metallic > 0.5 { "ferrous" }
+    else { "polymer" }
+}
+fn can_corrode(r: &Value, class: &str) -> bool {
+    if let Some(b) = r["corrosion"].as_bool() { return b; }
+    match class {
+        "ferrous" => true,
+        "paint" => matches!(r["under"].as_str(), None | Some("steel" | "primer" | "cast_iron" | "iron")),
+        _ => false,
+    }
 }
 /// What goes into the file for one material.
 pub fn finished(m: &Material) -> Value {
     let name = if m.of.is_empty() { guess(m) } else { m.of };
     let Ok(mut r) = recipe(name) else { return Value::Null };
     r["made_of"] = json!(name);
+    let class = infer_class(&r, m);
+    let corrodes = can_corrode(&r, class);
+    r["class"] = json!(class);
+    r["corrosion"] = json!(corrodes);
     if let Some(c) = with(|b| b.now.clone()) {
         if r["wear"].is_null() { r["wear"] = json!({}); }
         for (k, v) in c["wear"].as_object().into_iter().flatten() {
@@ -121,6 +148,11 @@ pub fn finished(m: &Material) -> Value {
         if let Some(l) = c["vary"].as_array() { if r["vary"].is_null() { r["vary"] = json!([]); } r["vary"].as_array_mut().unwrap().extend(l.iter().cloned()); }
     }
     if let Some(w) = r["wear"].as_object_mut() {
+        // Enforce semantic eligibility AFTER recipe inheritance and global condition merging
+        if !corrodes { w.remove("rust"); }
+        if class == "optical" || class == "mineral" {
+            for k in ["edges", "chips", "rust", "oil", "stains", "watermarks"] { w.remove(k); }
+        }
         w.retain(|_, v| amount(v).unwrap_or(0.0) > 0.0);
         let looks = yaml(include_str!("wear.yaml"), "wear.yaml").unwrap();
         for (k, v) in w.iter_mut() { let much = amount(v).unwrap(); *v = laid(&looks[k], v, much); }
@@ -141,11 +173,15 @@ mod tests {
         assert_eq!(made("M_A", [0.55, 0.56, 0.57], 1.0, 0.3), "steel");
         assert_eq!(made("M_A", [0.62, 0.45, 0.16], 0.0, 0.35), "powder_coat");
         assert_eq!((made("M_Sight_Glass", [0.75, 0.8, 0.78], 0.0, 0.08), made("M_Dial", [0.9; 3], 0.0, 0.1)), ("glass".into(), "print".into()));
+        let glow_f = super::finished(&Material::glow("M_Glow", [1.0, 0.2, 0.1], 3.0));
+        assert_eq!(glow_f["made_of"], "emissive_optic");
+        assert_eq!(glow_f["corrosion"], false);
+        assert!(glow_f["clear"].is_null(), "unclassified emissives must not become transmissive: {glow_f}");
         assert!(check("x", &json!({"clear": 2})).len() == 1);
     }
     #[test]
     fn a_recipe_builds_on_another_and_a_condition_lies_over_it() {
-        for n in names() { let r = recipe(&n).unwrap(); assert!(check(&n, &r).is_empty(), "{:?}", check(&n, &r)); }
+        for n in names() { let r = recipe(&n).unwrap(); assert!(check(&n, &r).is_empty(), "{n}: {:?}", check(&n, &r)); }
         learn("greasy: {from: enamel, wear: {grime: 0.9}, also_vary: [{pattern: smudges, mm: 200, shade: 0.4, amount: 0.6}]}", "t", false).unwrap();
         let (a, b) = (recipe("enamel").unwrap(), recipe("greasy").unwrap());
         assert_eq!((amount(&b["wear"]["grime"]), &b["wear"]["edges"]), (Some(0.9), &a["wear"]["edges"]));
@@ -156,6 +192,15 @@ mod tests {
         condition(&json!("rusted_out")).unwrap();
         assert!(amount(&finished("steel", 1.0, 0.4)["wear"]["rust"]).unwrap() > 0.7);
         assert!(finished("rubber", 0.0, 0.7)["wear"]["rust"].is_null() && finished("rubber", 0.0, 0.7)["wear"]["edges"].is_null());
+        // Semantic non-corroding recipes never get rust even under rusted_out
+        for safe in ["anodized_aluminum", "optical_polycarbonate", "crystal", "canvas_heavy", "leaf_broad", "brass", "galvanized", "granite", "sealed_hardwood"] {
+            let f = finished(safe, 0.0, 0.5);
+            assert_eq!(f["corrosion"], json!(false), "{safe} corrosion flag");
+            assert!(f["wear"]["rust"].is_null(), "{safe} got rust under rusted_out: {f}");
+        }
+        assert!(finished("leaf_broad", 0.0, 0.5)["clear"].is_null());
+        assert!(finished("canvas_heavy", 0.0, 0.92)["wear"]["oil"].is_null());
+        assert!(amount(&finished("painted_sheet_steel", 0.0, 0.4)["wear"]["rust"]).unwrap() > 0.5);
         condition(&json!({"like": "new", "dust": 0.5})).unwrap();
         assert_eq!(finished("enamel", 0.2, 0.5)["wear"]["dust"], json!({"amount": 0.5, "mm": 330, "color": "#8f8676", "rough": 0.97}));
         condition(&json!({"like": "filthy", "crevices": {"amount": 0.3, "color": "#101010"}})).unwrap();

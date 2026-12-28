@@ -1,36 +1,45 @@
 #!/bin/bash
-# studio.sh [--bake scene.json|-] [--exact-uv] [--full-check] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]
+# studio.sh [--bake scene.json|-] [--size N] [--worn X] [--cpu-bake] [--exact-uv] [--full-check] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]
 # Review pictures (studio.py): six sides, close-ups, every join from two sides, big faces square-on
 # and on a UV grid; then sheet.png, sheet_close.png, sheet_joins.png, sheet_faces.png and sheet_uv.png. shots.json holds
 # points to see as joins and cameras of your own (studio.py says how). Every picture is stamped: BAKED and its map size, or PREVIEW. A picture more than 30% near-black
 # fails the run (HaBB's NAGER-RETRO-018/019: a dark render hides what it should show). A model is shown only once baked (bake.py marks it): --bake bakes it here first (scene for the
 # finishes, or - for the defaults); --preview renders an unbaked model.
 # --exact-uv bakes with the original, slower UV packing, for a picture-perfect model; without it the bake warns.
+# --size N passes map size (1024/2048/4096) to bake.py; --worn X overrides wear (0..1); --cpu-bake sets TC_CPU_BAKE=1.
 # --full-check also proves the mesh before the bake, slowly: for a new or changed generator, not for every model it makes.
 # --room: the light of the soft pictures. pale (the default) is even, for shapes and paint; dark is a dark room with bright lamps, for
 # bare metal and glass; auto takes dark when over a tenth of the surface is one of these. The square-on faces are lit the same in every room.
 # blender.sh says where it renders: on a graphics card, of this machine unless LOOK_HOST names another.
 set -e
-HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; FULL=""; ROOM=pale; ARGS=()
-while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --exact-uv) EXACT=--exact-uv; shift;; --full-check) FULL=--full-check; shift;; --preview) PREVIEW=1; shift;; --room) ROOM="$2"; shift 2;; *) ARGS+=("$1"); shift;; esac; done
+HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; FULL=""; SIZE=""; WORN=""; CPU_BAKE=""; ROOM=pale; ARGS=()
+while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --size) SIZE="--size $2"; shift 2;; --worn) WORN="--worn $2"; shift 2;; --cpu-bake) CPU_BAKE=1; shift;; --exact-uv) EXACT=--exact-uv; shift;; --full-check) FULL=--full-check; shift;; --preview) PREVIEW=1; shift;; --room) ROOM="$2"; shift 2;; *) ARGS+=("$1"); shift;; esac; done
 set -- "${ARGS[@]}"
 case "$ROOM" in pale|dark|auto) ;; *) echo "--room is pale, dark or auto" >&2; exit 2;; esac
-[ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--exact-uv] [--full-check] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]" >&2; exit 2; }
+[ -n "$2" ] || { echo "use: studio.sh [--bake scene.json|-] [--size N] [--worn X] [--cpu-bake] [--exact-uv] [--full-check] [--preview] [--room pale|dark|auto] <model.glb> <out_dir> [close-up names] [shots.json]" >&2; exit 2; }
 M="$1"; mkdir -p "$2"
 rm -f "$2"/{front,back,left,right,top,bottom}.png "$2"/{close,join,face,uv,sheet}*.png   # an older run's pictures are not this model's
 if [ -n "$BAKE" ]; then
-  python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" $EXACT $FULL > "$2/bake.json" || { cat "$2/bake.json" >&2; exit 1; }
+  [ -f "$2/bake.json" ] && mv -f "$2/bake.json" "$2/bake.prev.json"
+  rm -f "$2"/bake.json.tmp
+  if [ -n "$CPU_BAKE" ]; then
+    TC_CPU_BAKE=1 python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" --report "$2/bake.json" $SIZE $WORN $EXACT $FULL > /dev/null || { [ -f "$2/bake.json" ] && cat "$2/bake.json" >&2; exit 1; }
+  else
+    python "$HERE/bake.py" "$BAKE" "$M" "$2/baked.glb" --keep "$2/bake" --report "$2/bake.json" $SIZE $WORN $EXACT $FULL > /dev/null || { [ -f "$2/bake.json" ] && cat "$2/bake.json" >&2; exit 1; }
+  fi
   M="$2/baked.glb"
 fi
 BAKED=$(python - "$M" <<'PY'
 import json, struct, sys
 b = open(sys.argv[1], "rb").read(); n = struct.unpack("<I", b[12:16])[0]
 x = json.loads(b[20:20 + n]).get("asset", {}).get("extras", {})
-print(f"BAKED {x['baked_size']}" if x.get("baked") and x.get("baked_size") else "")
+if x.get("baked") and x.get("baked_size"): print(f"BAKED {x['baked_size']}")
+elif x.get("atlas") and x.get("atlas_size"): print(f"ATLAS {x['atlas_size']}")
+else: print("")
 PY
 )
 if [ -z "$BAKED" ] && [ -z "$PREVIEW" ]; then
-  echo "$M is not baked, so it is not shown as a result. Bake and render: studio.sh --bake <scene.json|-> $M $2" >&2
+  echo "$M is not baked (or atlas-packed), so it is not shown as a result. Bake and render: studio.sh --bake <scene.json|-> $M $2" >&2
   echo "For a shape-only look, --preview stamps every picture PREVIEW - not baked." >&2
   exit 1
 fi
@@ -51,7 +60,8 @@ for p in pics:
 # the stamp goes on every picture, so one without it did not come from here
 for p in pics:
     im = Image.open(p).convert("RGB"); g = ImageDraw.Draw(im); w = g.textlength(stamp, font=font)
-    g.rectangle([0, 0, w + 40, 60], fill=(20, 110, 50) if stamp.startswith("BAKED") else (170, 20, 20)); g.text((20, 6), stamp, fill=(255, 255, 255), font=font)
+    fill = (20, 110, 50) if stamp.startswith("BAKED") else ((20, 85, 145) if stamp.startswith("ATLAS") else (170, 20, 20))
+    g.rectangle([0, 0, w + 40, 60], fill=fill); g.text((20, 6), stamp, fill=(255, 255, 255), font=font)
     im.save(p)
 def sheet(names, out, cols):
     ims = [Image.open(d / f"{n}.png").convert("RGB") for n in names if (d / f"{n}.png").exists()]

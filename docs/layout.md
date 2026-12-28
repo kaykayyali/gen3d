@@ -2,7 +2,7 @@
 purpose: Where every file in gen3d goes (enforced by docs-check layout)
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-22
+last-reviewed: 2026-12-26
 ---
 
 # Layout
@@ -19,6 +19,8 @@ docs/runbooks/) is always allowed (agent-base ADR-0052). Declare everything else
 | `examples/` | scenes |
 | `review/` | bake and review pictures |
 | `docs/slots.md` | design of slots, joins, runs and struts |
+| `docs/asset-pack-catalog.md` | 18-pack Humble Bundle Godot 4 asset catalog mapped to gen3d generators and remake waves |
+| `packs/` | declarative asset-pack manifests built by `gen3d pack` |
 | `docs/briefs/` | what each new generator is for, answered with Kay before it is built (#4) |
 | `docs/retro.json` | retro fixes, each with its prediction and check |
 
@@ -29,8 +31,10 @@ allow:
   - crates/**
   - scripts/**
   - examples/**
+  - packs/**
   - review/**
   - docs/slots.md
+  - docs/asset-pack-catalog.md
   - docs/briefs/**
   - docs/retro.json
 exempt-frontmatter:

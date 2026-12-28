@@ -124,5 +124,220 @@ class Wear(unittest.TestCase):
         self.assertEqual({k for v in bake.LAYERS.values() for k in v}, set(wear.KINDS)); self.assertEqual(list(wear.KINDS), sorted(wear.KINDS))
 
 
+def multi_model(path, groups):
+    """Build a multi-node/multi-material GLB: groups = [(mat_dict, [piece_0, piece_1, ...]), ...]."""
+    mats, meshes, nodes, views, accs, bin_data = [], [], [], [], [], bytearray()
+    for gi, (mat_dict, pieces) in enumerate(groups):
+        mats.append(mat_dict)
+        T, N = (np.concatenate([p[i] for p in pieces]).astype(np.float32) for i in (0, 1))
+        n = len(T); k = int(np.ceil(max(n, 1) ** .5))
+        c = np.stack([np.arange(n) % k, np.arange(n) // k], 1)[:, None]
+        U = ((c + np.array([[.1, .1], [.9, .1], [.1, .9]])) / k).astype(np.float32)
+        a_start = len(accs)
+        for a, typ in ((T, "VEC3"), (N, "VEC3"), (U, "VEC2")):
+            a = a.reshape(n * 3, -1)
+            views.append({"buffer": 0, "byteOffset": len(bin_data), "byteLength": a.nbytes})
+            accs.append({"bufferView": len(views) - 1, "componentType": 5126, "count": n * 3, "type": typ,
+                         "min": a.min(0).tolist(), "max": a.max(0).tolist()})
+            bin_data.extend(a.tobytes())
+        idx = array.array("I", range(n * 3)).tobytes()
+        views.append({"buffer": 0, "byteOffset": len(bin_data), "byteLength": len(idx)})
+        accs.append({"bufferView": len(views) - 1, "componentType": 5125, "count": n * 3, "type": "SCALAR"})
+        bin_data.extend(idx)
+        meshes.append({"name": f"mesh_{gi}", "primitives": [{"attributes": {"POSITION": a_start, "NORMAL": a_start + 1, "TEXCOORD_0": a_start + 2}, "indices": a_start + 3, "material": gi}]})
+        nodes.append({"name": f"node_{gi}", "mesh": gi})
+    glb.write(path, {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}],
+                     "nodes": nodes, "materials": mats, "buffers": [{"byteLength": len(bin_data)}],
+                     "bufferViews": views, "accessors": accs, "meshes": meshes}, bytes(bin_data))
+    return path
+
+
+class Milestone1B(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dir.cleanup()
+
+    def test_wheel_region_scale_matches_standalone_and_on_5m_vehicle(self):
+        d = Path(self.dir.name)
+        rim = tube(.225, .18, seg=32, at=(0, .37, 0), axis=2, rows=4)
+        lugs = [tube(.014, .016, seg=8, at=(.11 * np.cos(a), .37 + .11 * np.sin(a), .18), axis=2, rows=1)
+                for a in np.linspace(0, 2 * np.pi, 4, endpoint=False)]
+        alone = wear.Shape(multi_model(d / "wheel_alone.glb", [({"name": "M_Rim"}, [rim, *lugs])]))
+        body = box((-2.5, .25, -1.8), (2.5, 1.85, 0.0), n=4)
+        on_veh = wear.Shape(multi_model(d / "wheel_on_veh.glb", [({"name": "M_Rim"}, [rim, *lugs]), ({"name": "M_Body"}, [body])]))
+        rim_alone_c = alone.region_c[alone.piece_mat == "M_Rim"]
+        rim_veh_c = on_veh.region_c[on_veh.piece_mat == "M_Rim"]
+        body_veh_c = on_veh.region_c[on_veh.piece_mat == "M_Body"]
+        self.assertEqual(len(rim_alone_c), len(rim_veh_c))
+        for a, b in zip(sorted(rim_alone_c), sorted(rim_veh_c)):
+            self.assertAlmostEqual(a, b, places=6)
+        self.assertGreater(body_veh_c[0], 2.0 * rim_veh_c[0])
+        # Verify rim bare/chip share stays consistent across standalone vs 5m vehicle (not blown up by 5m diagonal)
+        out_a, out_v = d / "m_a", d / "m_v"
+        out_a.mkdir(); out_v.mkdir()
+        da = wear.masks(d / "wheel_alone.glb", out_a, size=128, worn=0.7, only=("M_Rim",), only_kinds={"M_Rim": {"bare"}})
+        dv = wear.masks(d / "wheel_on_veh.glb", out_v, size=128, worn=0.7, only=("M_Rim",), only_kinds={"M_Rim": {"bare"}})
+        self.assertAlmostEqual(da["bare"]["M_Rim"][1], dv["bare"]["M_Rim"][1], delta=0.05)
+
+    def test_semantic_routing_under_rusted_out_and_canvas_roughness(self):
+        mats = [
+            {"name": "M_Steel", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "steel", "wear": {"rust": 0.9, "oil": 0.2}}}, "pbrMetallicRoughness": {"metallicFactor": 1.0, "roughnessFactor": 0.35}},
+            {"name": "M_Brass", "extras": {"finish": {"class": "nonferrous", "corrosion": False, "made_of": "brass", "wear": {"rust": 0.8, "stains": 0.6}}}, "pbrMetallicRoughness": {"metallicFactor": 1.0, "roughnessFactor": 0.35}},
+            {"name": "M_Anodized", "extras": {"finish": {"class": "anodized", "corrosion": False, "made_of": "anodized_aluminum", "wear": {"rust": 0.9, "stains": 0.5}}}, "pbrMetallicRoughness": {"metallicFactor": 0.9, "roughnessFactor": 0.3}},
+            {"name": "M_Optic", "extras": {"finish": {"class": "optical", "corrosion": False, "made_of": "optical_polycarbonate", "clear": 0.35, "wear": {"rust": 0.8, "stains": 0.5, "oil": 0.4}}}, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.08}},
+            {"name": "M_Crystal", "extras": {"finish": {"class": "mineral", "corrosion": False, "made_of": "crystal", "clear": 0.55, "wear": {"rust": 0.8, "stains": 0.5, "oil": 0.4}}}, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.12}},
+            {"name": "M_Canvas", "extras": {"finish": {"class": "textile", "corrosion": False, "made_of": "canvas_heavy", "wear": {"dirt": 0.3, "oil": 0.4, "rust": 0.9, "stains": 0.6}, "vary": [{"pattern": "weave", "mm": 4, "shade": 0.8, "rough": -0.3, "amount": 0.4}]}}, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.92}},
+        ]
+        worn = bake.how_worn(None, {"condition": "rusted_out"})
+        fin = bake.finishes(mats, {}, worn)
+        self.assertIn("rust", fin["M_Steel"]["wear"])
+        for n in ("M_Brass", "M_Anodized", "M_Optic", "M_Crystal", "M_Canvas"):
+            self.assertNotIn("rust", fin[n]["wear"], n)
+            self.assertNotIn("stains", fin[n]["marks"], n)
+        self.assertEqual(fin["M_Optic"]["wear"], {})
+        self.assertEqual(fin["M_Optic"]["marks"], {})
+        self.assertNotIn("bare", fin["M_Crystal"]["wear"])
+        self.assertNotIn("oil", fin["M_Crystal"]["marks"])
+        self.assertNotIn("oil", fin["M_Canvas"]["marks"])
+        # Verify canvas layers generated for TextureCraft keep roughness >= 0.88
+        orig_layer_steps = bake.tc.layer_steps
+        try:
+            steps = bake.grained(500.0)(fin["M_Canvas"], Path("."), Path("."), {"dirt": "M_Canvas_dirt.png"})
+            fill_roughs = [p["roughness"] for cid, p in steps if cid == "layer.add.fill" and "roughness" in p]
+            self.assertTrue(fill_roughs)
+            self.assertGreaterEqual(min(fill_roughs), 0.88)
+        finally:
+            bake.tc.layer_steps = orig_layer_steps
+
+    def test_unclassified_emissive_and_authored_zero_wear(self):
+        mats = [
+            {"name": "M_LED", "emissiveFactor": [1.0, 0.2, 0.0], "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.2}},
+            {"name": "M_Pane", "extensions": {"KHR_materials_transmission": {"transmissionFactor": 0.8}}, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.05}},
+            {"name": "M_Fallback", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.5}},
+            {"name": "M_ZeroRust", "extras": {"finish": {"under": "steel", "wear": {"rust": 0, "bare": 0.0, "edges": 0.5}}}, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.4}},
+            {"name": "M_NoChips", "extras": {"finish": {"under": "steel", "wear": {"edges": 0, "chips": 0}}}, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.4}},
+        ]
+        fin = bake.finishes(mats, {}, 0.8)
+        self.assertEqual(bake.stuff(fin["M_LED"]), "optical")
+        self.assertNotIn("under", fin["M_LED"])
+        self.assertNotIn("clear", fin["M_LED"])
+        self.assertEqual(fin["M_LED"]["wear"], {})
+        self.assertEqual(bake.stuff(fin["M_Pane"]), "optical")
+        self.assertEqual(bake.stuff(fin["M_Fallback"]), "paint")
+        self.assertEqual(fin["M_ZeroRust"]["wear"]["rust"], 0.0)
+        self.assertEqual(fin["M_ZeroRust"]["wear"]["bare"], 0.0)
+        self.assertEqual(fin["M_NoChips"]["wear"]["bare"], 0.0)
+        self.assertEqual(fin["M_NoChips"]["wear"]["rim"], 0.0)
+
+    def test_retarget_preserves_finish_ior_transmission_emissive_and_pbr(self):
+        d = Path(self.dir.name)
+        eng, tc_in, out = d / "eng.glb", d / "tc.glb", d / "out.glb"
+        tri = box((0, 0, 0), (.2, .2, .2), n=1)
+        mats_eng = [{
+            "name": "M_GlowCrystal",
+            "pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.7, 0.9, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.12},
+            "emissiveFactor": [0.1, 0.4, 0.6],
+            "extensions": {
+                "KHR_materials_emissive_strength": {"emissiveStrength": 1.5},
+                "KHR_materials_transmission": {"transmissionFactor": 0.55},
+                "KHR_materials_ior": {"ior": 1.54},
+            },
+            "extras": {"finish": {"class": "mineral", "corrosion": False, "made_of": "crystal"}},
+        }]
+        mats_tc = [{"name": "M_GlowCrystal", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0]}}]
+        multi_model(eng, [(mats_eng[0], [tri])])
+        multi_model(tc_in, [(mats_tc[0], [tri])])
+        missing = bake.retarget(str(eng), str(tc_in), str(out), 1024)
+        self.assertEqual(missing, 0)
+        j_out, _ = glb.read(out)
+        m = j_out["materials"][0]
+        self.assertEqual(m["extras"]["finish"]["made_of"], "crystal")
+        self.assertEqual(m["extensions"]["KHR_materials_ior"]["ior"], 1.54)
+        self.assertEqual(m["extensions"]["KHR_materials_transmission"]["transmissionFactor"], 0.55)
+        self.assertEqual(m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"], 1.5)
+        self.assertEqual(m["emissiveFactor"], [0.1, 0.4, 0.6])
+        self.assertEqual(m["pbrMetallicRoughness"]["roughnessFactor"], 0.12)
+        self.assertEqual(m["pbrMetallicRoughness"]["baseColorFactor"], [0.2, 0.7, 0.9, 1.0])
+
+    def test_only_kinds_empty_masks_and_feature_diagnostics(self):
+        d = Path(self.dir.name)
+        mpath = multi_model(d / "two.glb", [({"name": "M_Optic"}, [box((0, 0, 0), (.1, .1, .1), n=2)]),
+                                              ({"name": "M_Paint"}, [box((.2, 0, 0), (.4, .2, .2), n=2)])])
+        out_m = d / "only_m"; out_m.mkdir()
+        res = wear.masks(mpath, out_m, size=64, worn=0.5, only_kinds={"M_Optic": set(), "M_Paint": {"dirt"}})
+        self.assertEqual(list(res["dirt"].keys()), ["M_Paint"])
+        self.assertEqual(res["bare"], {})
+        self.assertFalse((out_m / "M_Optic_dirt.png").exists())
+        self.assertTrue((out_m / "M_Paint_dirt.png").exists())
+        fin = {
+            "M_Canvas": {"bump": {"pattern": "weave", "mm": 4.0}},
+            "M_Macro": {},
+        }
+        bad = bake.feature_diagnostics(fin, {"M_Canvas": 0.75 / 1000.0, "M_Macro": 0.75 / 1000.0}, 1000)
+        self.assertIn("M_Canvas", bad["too_coarse"])
+        self.assertIn("M_Canvas", bad["unresolved_undersampling"])
+        self.assertNotIn("M_Macro", bad["too_coarse"])
+        good = bake.feature_diagnostics(fin, {"M_Canvas": 1.2 / 1000.0, "M_Macro": 0.75 / 1000.0}, 1000)
+        self.assertEqual(good["too_coarse"], {})
+        self.assertEqual(good["unresolved_undersampling"], {})
+
+    def test_passivated_steel_powder_coat_and_atomic_report(self):
+        d = Path(self.dir.name)
+        mats = [
+            {"name": "M_Screw_BlackOxide", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "steel", "wear": {"crevices": 0.6, "dirt": 0.15, "rust": 0.08}}}, "pbrMetallicRoughness": {"metallicFactor": 0.85, "roughnessFactor": 0.32}},
+            {"name": "M_NIND_BrightSteel", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "ground_steel", "wear": {"crevices": 0.25, "dirt": 0.06, "rust": 0.03}}}, "pbrMetallicRoughness": {"metallicFactor": 1.0, "roughnessFactor": 0.30}},
+            {"name": "M_Console_Steel", "extras": {"finish": {"class": "paint", "corrosion": True, "made_of": "powder_coat", "under": "steel", "wear": {"edges": 0.4, "chips": 0.15, "crevices": 0.4}}}, "pbrMetallicRoughness": {"metallicFactor": 0.02, "roughnessFactor": 0.45}},
+            {"name": "M_Raw_Steel", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "steel", "wear": {"crevices": 0.6, "dirt": 0.15, "rust": 0.08}}}, "pbrMetallicRoughness": {"metallicFactor": 0.9, "roughnessFactor": 0.5}},
+        ]
+        fin = bake.finishes(mats, {}, 0.5)
+        self.assertEqual(fin["M_Screw_BlackOxide"]["wear"].get("rust", 0.0), 0.0)
+        self.assertEqual(fin["M_NIND_BrightSteel"]["wear"].get("rust", 0.0), 0.0)
+        self.assertEqual(fin["M_Console_Steel"]["wear"].get("rust", 0.0), 0.0)
+        self.assertEqual(fin["M_Console_Steel"]["wear"].get("stain", 0.0), 0.0)
+        self.assertGreater(fin["M_Raw_Steel"]["wear"].get("rust", 0.0), 0.0)
+        # Foliage/mineral recipes without explicit `dirt` must not trigger wear.py masks
+        fol = [
+            {"name": "M_Needles", "extras": {"finish": {"class": "foliage", "corrosion": False, "made_of": "needle_evergreen", "wear": {"crevices": 0.24, "dust": 0.1}}}, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.65}},
+            {"name": "M_Bark", "extras": {"finish": {"class": "foliage", "corrosion": False, "made_of": "bark_fissured", "wear": {"crevices": 0.8, "dirt": 0.32, "dust": 0.1}}}, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.9}},
+        ]
+        ffin = bake.finishes(fol, {}, 0.5)
+        self.assertEqual(ffin["M_Needles"]["wear"].get("dirt", 0.0), 0.0)
+        self.assertGreater(ffin["M_Bark"]["wear"].get("dirt", 0.0), 0.0)
+        # Verify atomic report overwrite never leaves trailing bytes from a larger prior file
+        rp = d / "bake.json"
+        rp.write_text("{" + "x" * 4000 + "}", encoding="utf-8")
+        bake._emit_report({"ok": True, "size": 2048}, str(rp))
+        parsed = bake.json.loads(rp.read_text(encoding="utf-8"))
+        self.assertEqual(parsed, {"ok": True, "size": 2048})
+
+    def test_t4_passivated_high_rust_empty_wear_scaling_and_t6_early_exit(self):
+        mats = [
+            {"name": "M_Screw_BlackOxide", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "steel", "wear": {"rust": 0.65, "dirt": 0.2}}}, "pbrMetallicRoughness": {"metallicFactor": 0.85, "roughnessFactor": 0.32}},
+            {"name": "M_Screw_ForcedRust", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "steel", "wear": {"rust": 0.65}}}, "pbrMetallicRoughness": {"metallicFactor": 0.85, "roughnessFactor": 0.32}},
+            {"name": "M_Unclassified_Raw", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.5}},
+        ]
+        # Force explicit scene corrosion: True on M_Screw_ForcedRust via scene_mats
+        fin = bake.finishes(mats, {"Screw_ForcedRust": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "steel", "wear": {"rust": 0.65}}}}, 0.4)
+        self.assertEqual(fin["M_Screw_BlackOxide"]["wear"].get("rust", 0.0), 0.0)
+        self.assertGreater(fin["M_Screw_ForcedRust"]["wear"].get("rust", 0.0), 0.0)
+        # Empty wear dict on unclassified / bare-steel material must scale by requested `worn` (0.4), never force 1.0
+        mats_empty = [
+            {"name": "M_Unclassified_Raw", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.5}},
+            {"name": "M_Unclassified_Steel", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "steel"}}, "pbrMetallicRoughness": {"metallicFactor": 1.0, "roughnessFactor": 0.4}},
+        ]
+        fin_empty = bake.finishes(mats_empty, {}, 0.4)
+        self.assertEqual(fin_empty["M_Unclassified_Raw"]["wear"]["dirt"], 0.4)
+        self.assertEqual(fin_empty["M_Unclassified_Steel"]["wear"]["rust"], 0.4)
+        self.assertEqual(fin_empty["M_Unclassified_Steel"]["wear"]["dirt"], 0.4)
+        self.assertEqual(fin["M_Unclassified_Raw"]["wear"]["dirt"], 0.4)
+        # T6: empty only_kinds must short-circuit before Shape() even on a missing GLB path
+        out = wear.masks("nonexistent_model_should_not_be_opened.glb", Path(self.dir.name), size=64, worn=0.5, only_kinds={"M_Optic": set()})
+        self.assertEqual(out, {k: {} for k in wear.KINDS})
+
+
 if __name__ == "__main__":
     unittest.main()

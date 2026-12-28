@@ -6,6 +6,13 @@ use std::collections::HashMap;
 
 pub struct Glb { pub parts: Vec<Part>, pub recipe: Value }
 
+fn leak_name(s: &str) -> &'static str {
+    use std::sync::Mutex;
+    static NAMES: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+    let mut g = NAMES.lock().unwrap();
+    *g.get_or_insert_with(HashMap::new).entry(s.to_string()).or_insert_with(|| Box::leak(s.to_string().into_boxed_str()))
+}
+
 pub fn read(path: &str) -> Result<Glb, String> {
     let d = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
     let word = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap()) as usize;
@@ -20,18 +27,81 @@ pub fn read(path: &str) -> Result<Glb, String> {
         let o = v["byteOffset"].as_u64().unwrap_or(0) as usize;
         (0..n).map(|i| u32::from_le_bytes(bin[o + 4 * i..o + 4 * i + 4].try_into().unwrap())).collect()
     };
+    let nodes = j["nodes"].as_array().cloned().unwrap_or_default();
+    let mut parent: Vec<Option<usize>> = vec![None; nodes.len()];
+    for (ni, n) in nodes.iter().enumerate() {
+        for c in n["children"].as_array().into_iter().flatten() {
+            if let Some(ci) = c.as_u64() { parent[ci as usize] = Some(ni); }
+        }
+    }
+    let world_shift = |mut ni: usize| -> [f64; 3] {
+        let mut s = [0.0; 3];
+        loop {
+            if let Some(tr) = nodes[ni]["translation"].as_array() {
+                for k in 0..3 { s[k] += tr[k].as_f64().unwrap_or(0.0); }
+            }
+            match parent[ni] { Some(p) => ni = p, None => break }
+        }
+        s
+    };
+    let read_mat = |mi: Option<u64>| -> Material {
+        let Some(m) = mi.and_then(|i| j["materials"].get(i as usize)) else { return FITTING };
+        let name = leak_name(m["name"].as_str().unwrap_or("M_Unknown"));
+        let pbr = &m["pbrMetallicRoughness"];
+        let c = pbr["baseColorFactor"].as_array().map(|a| [0, 1, 2].map(|k| a[k].as_f64().unwrap_or(1.0))).unwrap_or([1.0, 1.0, 1.0]);
+        let metal = pbr["metallicFactor"].as_f64().unwrap_or(0.0);
+        let rough = pbr["roughnessFactor"].as_f64().unwrap_or(0.5);
+        let of = m["extras"]["finish"]["made_of"].as_str().map(leak_name).unwrap_or("");
+        Material::new(name, c, metal, rough).of(of)
+    };
+    let meshes = j["meshes"].as_array().ok_or("no meshes")?;
+    let mut mesh_shift: HashMap<usize, [f64; 3]> = HashMap::new();
+    for (ni, n) in nodes.iter().enumerate() {
+        if let Some(mi) = n["mesh"].as_u64() { mesh_shift.entry(mi as usize).or_insert_with(|| world_shift(ni)); }
+    }
     let mut parts = vec![];
-    for m in j["meshes"].as_array().ok_or("no meshes")? {
-        let p = &m["primitives"][0];
-        let (pos, uv, ix) = (data(&p["attributes"]["POSITION"]), data(&p["attributes"]["TEXCOORD_0"]), data(&p["indices"]));
-        let f = |x: u32| f32::from_bits(x) as f64;
-        let mut at: HashMap<[u32; 3], u32> = HashMap::new();
-        let mut v: Vec<V3> = vec![];
-        // back to millimetres, z up
-        let id: Vec<u32> = pos.chunks(3).map(|c| *at.entry([c[0], c[1], c[2]]).or_insert_with(|| { v.push([f(c[0]) * 1000.0, -f(c[2]) * 1000.0, f(c[1]) * 1000.0]); v.len() as u32 - 1 })).collect();
-        let t: Vec<[u32; 3]> = ix.chunks(3).map(|c| [0, 1, 2].map(|k| id[c[k] as usize])).collect();
-        let uvs = ix.chunks(3).map(|c| [0, 1, 2].map(|k| { let o = c[k] as usize * 2; [f(uv[o]), f(uv[o + 1])] })).collect();
-        parts.push(Part { name: m["name"].as_str().unwrap_or("").into(), material: FITTING, v, t, uv: uvs });
+    for (mi, m) in meshes.iter().enumerate() {
+        let mname = m["name"].as_str().unwrap_or("");
+        if mname.ends_with("-colonly") { continue; }
+        let sh = mesh_shift.get(&mi).copied().unwrap_or([0.0; 3]);
+        let prims = m["primitives"].as_array().cloned().unwrap_or_default();
+        for (pi, p) in prims.iter().enumerate() {
+            let (Some(ap), Some(ai)) = (p["attributes"].get("POSITION"), p.get("indices")) else { continue };
+            let (pos, ix) = (data(ap), data(ai));
+            let uv = p["attributes"].get("TEXCOORD_0").map(&data);
+            let f = |x: u32| f32::from_bits(x) as f64;
+            let mat = read_mat(p["material"].as_u64());
+            let total_tris = ix.len() / 3;
+            let slices: Vec<usize> = p["extras"]["part_tris"].as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as usize)).collect())
+                .filter(|v: &Vec<usize>| v.iter().sum::<usize>() == total_tris)
+                .unwrap_or_else(|| vec![total_tris]);
+            let mut off = 0usize;
+            for (si, &ntris) in slices.iter().enumerate() {
+                let mut at: HashMap<[u64; 3], u32> = HashMap::new();
+                let mut v: Vec<V3> = vec![];
+                let mut t: Vec<[u32; 3]> = Vec::with_capacity(ntris);
+                let mut uvs: Vec<[[f64; 2]; 3]> = Vec::with_capacity(ntris);
+                for tri_i in off..off + ntris {
+                    let c = &ix[tri_i * 3..tri_i * 3 + 3];
+                    let mut tri = [0u32; 3];
+                    let mut tuv = [[0.0f64; 2]; 3];
+                    for k in 0..3 {
+                        let vi = c[k] as usize;
+                        let po = vi * 3;
+                        let pt = [(f(pos[po]) + sh[0]) * 1000.0, -(f(pos[po + 2]) + sh[2]) * 1000.0, (f(pos[po + 1]) + sh[1]) * 1000.0];
+                        let key = pt.map(|x| (x * 1e4).round() as i64 as u64);
+                        tri[k] = *at.entry(key).or_insert_with(|| { v.push(pt); v.len() as u32 - 1 });
+                        tuv[k] = match &uv { Some(u) => [f(u[vi * 2]), f(u[vi * 2 + 1])], None => [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]][k] };
+                    }
+                    t.push(tri);
+                    uvs.push(tuv);
+                }
+                off += ntris;
+                let pname = if prims.len() == 1 && slices.len() == 1 { mname.to_string() } else { format!("{mname}_p{pi}_{si}") };
+                parts.push(Part { name: pname, material: mat, v, t, uv: uvs });
+            }
+        }
     }
     Ok(Glb { parts, recipe: j["asset"]["extras"]["recipe"].clone() })
 }

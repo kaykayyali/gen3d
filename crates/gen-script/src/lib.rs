@@ -29,18 +29,45 @@ pub fn is_script(name: &str) -> bool { names().iter().any(|n| n == name) }
 
 /// What a script builds: parts, places that swing (like a lid), sites to put things on, extra report.
 #[derive(Clone, Default)]
-pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>, motions: Vec<csg::Motion>, ports: Vec<Port>, report: Map }
+pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>, motions: Vec<csg::Motion>, ports: Vec<Port>, separable: Vec<String>, regions: HashMap<String, String>, report: Map }
 
 /// What another generator made, in a script's hands: it is moved and turned whole, then placed in the model under a name.
 #[derive(Clone)]
-pub struct Child { parts: Vec<Part>, sites: Vec<Site>, ports: Vec<Port>, gen: String }
+pub struct Child { parts: Vec<Part>, sites: Vec<Site>, ports: Vec<Port>, motions: Vec<csg::Motion>, separable: Vec<String>, regions: HashMap<String, String>, gen: String }
 impl Child {
-    fn of(m: Made) -> Child { let gen = m.report["gen"].as_str().unwrap_or("").to_string(); Child { parts: m.parts, sites: m.sites, ports: m.ports, gen } }
+    fn of(m: Made) -> Child {
+        let gen = m.report["gen"].as_str().unwrap_or("").to_string();
+        let separable = m.separables();
+        let regions = m.regions();
+        Child { parts: m.parts, sites: m.sites, ports: m.ports, motions: m.motions, separable, regions, gen }
+    }
     fn apply(&self, x: &Xf) -> Child {
         let mut c = self.clone();
         for p in &mut c.parts { for v in &mut p.v { *v = x.p(*v); } }
         for s in &mut c.sites { s.at = x.after(&s.at); }
         for q in &mut c.ports { q.pos = x.p(q.pos); q.dir = x.dir(q.dir); }
+        for m in &mut c.motions { m.o = x.p(m.o); m.axis = unit(x.dir(m.axis)); }
+        c
+    }
+    fn mirrored(&self, origin: V3, normal: V3) -> Child {
+        let mut c = self.clone();
+        for p in &mut c.parts { *p = poly::mirror_part(p, origin, normal); }
+        for s in &mut c.sites {
+            let t = poly::mirror_point(s.at.t, origin, normal);
+            let z = unit(poly::mirror_dir(s.at.z, normal));
+            let y = unit(poly::mirror_dir(s.at.y, normal));
+            let x = unit(cross(y, z));
+            s.at = Xf { x, y, z, t };
+        }
+        for q in &mut c.ports {
+            q.pos = poly::mirror_point(q.pos, origin, normal);
+            q.dir = unit(poly::mirror_dir(q.dir, normal));
+        }
+        for m in &mut c.motions {
+            m.o = poly::mirror_point(m.o, origin, normal);
+            m.axis = unit(poly::mirror_dir(m.axis, normal));
+            if m.turn { let (a, b) = (-m.to, -m.from); m.from = a; m.to = b; }
+        }
         c
     }
 }
@@ -82,13 +109,12 @@ fn moved(p: &Part, x: &Xf) -> Part { let mut q = p.clone(); for v in &mut q.v { 
 /// A box as a loft, every edge rounded: bevel is the radius of the top and bottom edges, corner of the upright ones (at
 /// least the bevel, so no edge is one flat 45-degree cut among round ones, which reads as a seam).
 fn slab(name: &str, m: Material, w: f64, d: f64, h: f64, corner: f64, bevel: f64) -> Part {
-    let b = bevel.clamp(0.0, 0.45 * h.min(w).min(d));
+    let art = shape::style::get();
+    let (b, steps) = art.slab_bevel(bevel, h.min(w).min(d));
     if b <= 1e-6 { return Part::loft(name, m, &[(cut_rect(w, d, corner), 0.0), (cut_rect(w, d, corner), h)]); }
     let c = corner.max(1.2 * b);
-    // the arris is a quarter round in four steps, not one 45-degree chamfer: a flat chamfer catches the light as a hard line
-    // and the part reads as a block
-    let q: Vec<(f64, f64)> = (0..=4).map(|k| { let a = std::f64::consts::FRAC_PI_2 * k as f64 / 4.0; (b * (1.0 - a.sin()), b * (1.0 - a.cos())) }).collect();
-    let ring = |i: f64| round_rect(w - 2.0 * i, d - 2.0 * i, c - i);
+    let q: Vec<(f64, f64)> = (0..=steps).map(|k| { let a = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64; (b * (1.0 - a.sin()), b * (1.0 - a.cos())) }).collect();
+    let ring = |i: f64| if matches!(art, shape::style::ArtStyle::Styled) { cut_rect(w - 2.0 * i, d - 2.0 * i, c - i) } else { round_rect(w - 2.0 * i, d - 2.0 * i, c - i) };
     let mut rings: Vec<(Vec<[f64; 2]>, f64)> = q.iter().map(|&(i, z)| (ring(i), z)).collect();
     rings.extend(q.iter().rev().map(|&(i, z)| (ring(i), h - z)));
     Part::loft(name, m, &rings)
@@ -106,8 +132,18 @@ fn engine() -> Engine {
         Ok(Material::new(leak(n), v3(&c)?, f(&metal)?, f(&rough)?).of(leak(of)))
     });
     e.register_fn("glow", |n: &str, c: Array, k: Dynamic| -> Result<Material, Box<EvalAltResult>> { Ok(Material::glow(leak(n), v3(&c)?, f(&k)?)) });
+    e.register_fn("glow", |n: &str, c: Array, k: Dynamic, of: &str| -> Result<Material, Box<EvalAltResult>> {
+        if !of.is_empty() { shape::materials::recipe(of).map_err(|e| format!("glow {n}: {e}"))?; }
+        Ok(Material::glow(leak(n), v3(&c)?, f(&k)?).of(leak(of)))
+    });
+    e.register_fn("mat_lit", |n: &str, c: Array, metal: Dynamic, rough: Dynamic, emissive: Array, strength: Dynamic, of: &str| -> Result<Material, Box<EvalAltResult>> {
+        if !of.is_empty() { shape::materials::recipe(of).map_err(|e| format!("mat_lit {n}: {e}"))?; }
+        Ok(Material::new(leak(n), v3(&c)?, f(&metal)?, f(&rough)?).lit(v3(&emissive)?, f(&strength)?).of(leak(of)))
+    });
     e.register_fn("fitting", || FITTING);
     e.register_fn("screw_steel", || SCREW);
+    e.register_fn("art_style", || shape::style::get().as_str().to_string());
+    e.register_fn("detail_level", || shape::quality::detail_level());
     // solids; every one is closed, with UVs at the engine's texel density
     e.register_fn("slab", |n: &str, m: Material, w: Dynamic, d: Dynamic, h: Dynamic, corner: Dynamic, bevel: Dynamic| -> Result<Part, Box<EvalAltResult>> {
         let (w, d, h) = (f(&w)?, f(&d)?, f(&h)?);
@@ -191,6 +227,601 @@ fn engine() -> Engine {
         if (0..p.len()).any(|i| len(sub(p[(i + 1) % p.len()], p[i])) < 1e-6) { return Err(format!("loop_tube {n}: two points in a row are the same (the first is not repeated at the end)").into()); }
         Ok(Part::loop_tube(n, m, &p, round_sides(r), r))
     });
+    // K1: extrude an arbitrary (concave OK) 2D polygon with zero or more inner holes along +Z
+    e.register_fn("extrude", |n: &str, m: Material, outer: Array, h: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        poly::extrude_poly(n, m, &pts2(&outer)?, &[], f(&h)?).map_err(|e| e.into())
+    });
+    e.register_fn("extrude", |n: &str, m: Material, outer: Array, holes: Array, h: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let mut hs = Vec::with_capacity(holes.len());
+        for q in holes {
+            let arr = q.into_array().map_err(|t| format!("extrude {n}: each hole is a list of [x, y], not {t}"))?;
+            hs.push(pts2(&arr)?);
+        }
+        poly::extrude_poly(n, m, &pts2(&outer)?, &hs, f(&h)?).map_err(|e| e.into())
+    });
+    e.register_fn("fillet_poly", |pts: Array, r: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let out = poly::fillet_poly(&pts2(&pts)?, f(&r)?, 4).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(out.into_iter().map(|q| Dynamic::from_array(vec![Dynamic::from_float(q[0]), Dynamic::from_float(q[1])])).collect())
+    });
+    e.register_fn("fillet_poly", |pts: Array, r: Dynamic, steps: i64| -> Result<Array, Box<EvalAltResult>> {
+        let out = poly::fillet_poly(&pts2(&pts)?, f(&r)?, steps.max(1) as usize).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(out.into_iter().map(|q| Dynamic::from_array(vec![Dynamic::from_float(q[0]), Dynamic::from_float(q[1])])).collect())
+    });
+    e.register_fn("extrude_beveled", |n: &str, m: Material, outer: Array, h: Dynamic, bevel: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        poly::extrude_beveled(n, m, &pts2(&outer)?, &[], f(&h)?, f(&bevel)?).map_err(|e| e.into())
+    });
+    e.register_fn("extrude_beveled", |n: &str, m: Material, outer: Array, holes: Array, h: Dynamic, bevel: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let mut hs = Vec::with_capacity(holes.len());
+        for q in holes {
+            let arr = q.into_array().map_err(|t| format!("extrude_beveled {n}: each hole is a list of [x, y], not {t}"))?;
+            hs.push(pts2(&arr)?);
+        }
+        poly::extrude_beveled(n, m, &pts2(&outer)?, &hs, f(&h)?, f(&bevel)?).map_err(|e| e.into())
+    });
+    // K2: sweep an arbitrary (concave OK) 2D cross-section along a 3D path (open or closed) with planar miter corners
+    e.register_fn("profile_sweep", |n: &str, m: Material, section: Array, path: Array, closed: bool| -> Result<Part, Box<EvalAltResult>> {
+        poly::profile_sweep(n, m, &pts2(&section)?, &pts3(&path)?, closed).map_err(|e| e.into())
+    });
+    // K3: loft arbitrary 2D sections along arbitrarily oriented 3D frames: each ring is [origin3, tangent3, outline2d]
+    let parse_loft_rings = |who: &str, rings: Array| -> Result<Vec<(Frame, Vec<[f64; 2]>)>, Box<EvalAltResult>> {
+        let mut out = Vec::with_capacity(rings.len());
+        for q in rings {
+            let a = q.into_array().map_err(|t| format!("{who}: each ring is [origin, z_dir, outline], not {t}"))?;
+            if a.len() != 3 { return Err(format!("{who}: each ring is [origin, z_dir, outline]").into()); }
+            let o = v3(&a[0].clone().into_array().map_err(|t| format!("{who}: origin is [x, y, z], not {t}"))?)?;
+            let z = v3(&a[1].clone().into_array().map_err(|t| format!("{who}: z_dir is [x, y, z], not {t}"))?)?;
+            let sec = pts2(&a[2].clone().into_array().map_err(|t| format!("{who}: outline is [[x, y], ...], not {t}"))?)?;
+            out.push((Frame::at(o, z), sec));
+        }
+        Ok(out)
+    };
+    e.register_fn("loft_frames", move |n: &str, m: Material, rings: Array, caps: bool| -> Result<Part, Box<EvalAltResult>> {
+        let out = parse_loft_rings(n, rings)?;
+        poly::loft_frames(n, m, &out, caps).map_err(|e| e.into())
+    });
+    e.register_fn("loft_frames_ex", move |n: &str, m: Material, rings: Array, caps: bool, end_bevel_mm: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let out = parse_loft_rings(n, rings)?;
+        poly::loft_frames_ex(n, m, &out, caps, f(&end_bevel_mm)?).map_err(|e| e.into())
+    });
+    e.register_fn("formed_sheet", |n: &str, m: Material, outline_2d: Array, wall_mm: Dynamic, flange_depth_mm: Dynamic, return_lip_mm: Dynamic, bend_r_mm: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        poly::formed_sheet(n, m, &pts2(&outline_2d)?, f(&wall_mm)?, f(&flange_depth_mm)?, f(&return_lip_mm)?, f(&bend_r_mm)?).map_err(|e| e.into())
+    });
+    e.register_fn("curved_shell", |n: &str, m: Material, arc_pts_2d: Array, height_mm: Dynamic, wall_mm: Dynamic, lip_mm: Dynamic, steps: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        poly::curved_shell(n, m, &pts2(&arc_pts_2d)?, f(&height_mm)?, f(&wall_mm)?, f(&lip_mm)?, f(&steps)?.max(1.0).round() as usize).map_err(|e| e.into())
+    });
+    e.register_fn("surface_frame", |p: &mut Part, near3: Array, up_hint3: Array| -> Result<Dynamic, Box<EvalAltResult>> {
+        match poly::surface_frame(p, v3(&near3)?, v3(&up_hint3)?) {
+            Some(fr) => {
+                let mut out = Map::new();
+                out.insert("o".into(), Dynamic::from_array(arr(fr.o)));
+                out.insert("x".into(), Dynamic::from_array(arr(fr.x)));
+                out.insert("y".into(), Dynamic::from_array(arr(fr.y)));
+                out.insert("z".into(), Dynamic::from_array(arr(fr.z)));
+                Ok(Dynamic::from_map(out))
+            }
+            None => Ok(Dynamic::UNIT),
+        }
+    });
+    e.register_fn("conformal_tread", |n: &str, m: Material, outer_r: Dynamic, width: Dynamic, rows: Dynamic, pitches: Dynamic, lug_depth: Dynamic, groove_taper: Dynamic, root_fillet: Dynamic, seed: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        poly::conformal_tread(
+            n,
+            m,
+            f(&outer_r)?,
+            f(&width)?,
+            f(&rows)?.max(1.0).round() as usize,
+            f(&pitches)?.max(4.0).round() as usize,
+            f(&lug_depth)?,
+            f(&groove_taper)?,
+            f(&root_fillet)?,
+            f(&seed)?.max(0.0).round() as u64,
+        ).map_err(|e| e.into())
+    });
+    // Hollow round tube exposing Part::sweep's built-in wall support
+    e.register_fn("hollow_tube", |n: &str, m: Material, p: Array, r: Dynamic, wall: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let (p, r, w) = (pts3(&p)?, f(&r)?, f(&wall)?);
+        if p.len() < 2 || r <= 0.0 || w <= 0.0 || w >= r { return Err(format!("hollow_tube {n}: 2+ points, radius > 0, and 0 < wall < radius").into()); }
+        if p.windows(2).any(|q| len(sub(q[1], q[0])) < 1e-6) { return Err(format!("hollow_tube {n}: two points in a row are the same").into()); }
+        Ok(Part::sweep(n, m, &frames(&p), round_sides(r), Some(w), |_, _| r))
+    });
+    e.register_fn("hollow_tube", |n: &str, m: Material, p: Array, r: Dynamic, wall: Dynamic, sides: i64| -> Result<Part, Box<EvalAltResult>> {
+        let (p, r, w) = (pts3(&p)?, f(&r)?, f(&wall)?);
+        if p.len() < 2 || r <= 0.0 || w <= 0.0 || w >= r { return Err(format!("hollow_tube {n}: 2+ points, radius > 0, and 0 < wall < radius").into()); }
+        if p.windows(2).any(|q| len(sub(q[1], q[0])) < 1e-6) { return Err(format!("hollow_tube {n}: two points in a row are the same").into()); }
+        Ok(Part::sweep(n, m, &frames(&p), sides.clamp(3, 192) as usize, Some(w), |_, _| r))
+    });
+    // K6: convex plane-clipped organic faceted solid (boulders, cliffs, foliage lobes, sacks)
+    e.register_fn("faceted_solid", |n: &str, m: Material, size_xyz: Array, planes: i64, seed: i64, flat_bottom: bool| -> Result<Part, Box<EvalAltResult>> {
+        organic::faceted_solid(n, m, v3(&size_xyz)?, planes.max(6) as usize, seed.max(0) as u64, flat_bottom).map_err(|e| e.into())
+    });
+    e.register_fn("faceted_solid_ex", |n: &str, m: Material, size_xyz: Array, planes: Dynamic, seed: Dynamic, flat_bottom: bool, concave_cuts: Dynamic, chip_mm: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        organic::faceted_solid_ex(
+            n,
+            m,
+            v3(&size_xyz)?,
+            f(&planes)?.max(6.0).round() as usize,
+            f(&seed)?.max(0.0).round() as u64,
+            flat_bottom,
+            f(&concave_cuts)?.max(0.0).round() as usize,
+            f(&chip_mm)?,
+        ).map_err(|e| e.into())
+    });
+    e.register_fn("fracture_cluster", |n: &str, m: Material, size_xyz: Array, count: Dynamic, seed: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let parts = organic::fracture_cluster(
+            n,
+            m,
+            v3(&size_xyz)?,
+            f(&count)?.max(1.0).round() as usize,
+            f(&seed)?.max(0.0).round() as u64,
+        ).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("crystal_cluster", |n: &str, m_crystal: Material, m_collar: Material, host: Part, count: Dynamic, max_len_mm: Dynamic, max_radius_mm: Dynamic, seed: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let parts = organic::crystal_cluster(
+            n,
+            m_crystal,
+            m_collar,
+            &host,
+            f(&count)?.max(1.0).round() as usize,
+            f(&max_len_mm)?,
+            f(&max_radius_mm)?,
+            f(&seed)?.max(0.0).round() as u64,
+        ).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
+    let ledge_site_to_dynamic = |site: Option<Site>| -> Dynamic {
+        match site {
+            Some(s) => {
+                let mut out = Map::new();
+                out.insert("name".into(), Dynamic::from(s.name));
+                out.insert("middle".into(), Dynamic::from_array(arr(s.at.t)));
+                out.insert("normal".into(), Dynamic::from_array(arr(s.at.z)));
+                out.insert("x".into(), Dynamic::from_array(arr(s.at.x)));
+                out.insert("y".into(), Dynamic::from_array(arr(s.at.y)));
+                out.insert("size".into(), Dynamic::from_array(vec![Dynamic::from_float(s.size[0]), Dynamic::from_float(s.size[1])]));
+                Dynamic::from_map(out)
+            }
+            None => Dynamic::UNIT,
+        }
+    };
+    e.register_fn("top_ledge_site", move |parts_arr: Array, min_area_mm2: Dynamic, max_tilt_deg: Dynamic| -> Result<Dynamic, Box<EvalAltResult>> {
+        let parts: Vec<Part> = parts_arr.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| "top_ledge_site: expected list of Part".to_string())).collect::<Result<_, _>>()?;
+        Ok(ledge_site_to_dynamic(organic::top_ledge_site(&parts, f(&min_area_mm2)?, f(&max_tilt_deg)?)))
+    });
+    e.register_fn("top_ledge_site", move |m: &mut Model, min_area_mm2: Dynamic, max_tilt_deg: Dynamic| -> Result<Dynamic, Box<EvalAltResult>> {
+        Ok(ledge_site_to_dynamic(organic::top_ledge_site(&m.parts, f(&min_area_mm2)?, f(&max_tilt_deg)?)))
+    });
+    e.register_fn("add_top_ledge_site", |m: &mut Model, name: &str, min_area_mm2: Dynamic, max_tilt_deg: Dynamic| -> Result<bool, Box<EvalAltResult>> {
+        if let Some(mut s) = organic::top_ledge_site(&m.parts, f(&min_area_mm2)?, f(&max_tilt_deg)?) {
+            s.name = name.into();
+            m.sites.push(s);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    });
+    // K7: tapered tubular branch sweep & multi-branch skeleton
+    e.register_fn("tapered_tube", |n: &str, m: Material, p: Array, radii: Array, sides: i64| -> Result<Part, Box<EvalAltResult>> {
+        let rs: Vec<f64> = radii.iter().map(f).collect::<Result<_, _>>()?;
+        organic::tapered_tube(n, m, &pts3(&p)?, &rs, sides.clamp(3, 64) as usize).map_err(|e| e.into())
+    });
+    e.register_fn("branch_skeleton", |n: &str, m: Material, branches: Array, sides: i64| -> Result<Array, Box<EvalAltResult>> {
+        let mut parsed = Vec::with_capacity(branches.len());
+        for b in branches {
+            let pair = b.into_array().map_err(|t| format!("branch_skeleton {n}: each branch is [pts3, radii], not {t}"))?;
+            if pair.len() != 2 { return Err(format!("branch_skeleton {n}: each branch is [pts3, radii]").into()); }
+            let p = pts3(&pair[0].clone().into_array().map_err(|t| format!("branch_skeleton {n}: pts3 must be an array, not {t}"))?)?;
+            let r_arr = pair[1].clone().into_array().map_err(|t| format!("branch_skeleton {n}: radii must be an array, not {t}"))?;
+            let r: Vec<f64> = r_arr.iter().map(f).collect::<Result<_, _>>()?;
+            parsed.push((p, r));
+        }
+        let parts = organic::branch_skeleton(n, m, &parsed, sides.clamp(3, 64) as usize).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
+    // K8: thickened catenary/pinned cloth sheets (tents, tarps, awnings, rain covers)
+    e.register_fn("drape_sheet", |n: &str, m: Material, grid_arr: Array, thickness: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let mut grid = Vec::with_capacity(grid_arr.len());
+        for row_d in grid_arr {
+            let row = row_d.into_array().map_err(|t| format!("drape_sheet {n}: each grid row is an array of [x, y, z], not {t}"))?;
+            grid.push(pts3(&row)?);
+        }
+        organic::drape_sheet(n, m, &grid, f(&thickness)?).map_err(|e| e.into())
+    });
+    e.register_fn("drape_canopy", |n: &str, m: Material, corners_arr: Array, nu: i64, nv: i64, sag: Dynamic, crease: Dynamic, thickness: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let cs = pts3(&corners_arr)?;
+        if cs.len() != 4 { return Err(format!("drape_canopy {n}: corners must have 4 [x, y, z] points, got {}", cs.len()).into()); }
+        organic::drape_canopy(n, m, [cs[0], cs[1], cs[2], cs[3]], nu.max(2) as usize, nv.max(2) as usize, f(&sag)?, f(&crease)?, f(&thickness)?).map_err(|e| e.into())
+    });
+    // XPBD cloth & soft-body simulation (crates/shape/src/cloth.rs)
+    let parse_pins = |arr: &Array, who: &str| -> Result<Vec<(usize, usize)>, Box<EvalAltResult>> {
+        let mut out = Vec::with_capacity(arr.len());
+        for q in arr {
+            let p = q.clone().into_array().map_err(|t| format!("{who}: pin must be [u, v], not {t}"))?;
+            if p.len() != 2 { return Err(format!("{who}: pin must be [u, v]").into()); }
+            out.push((f(&p[0])?.max(0.0).round() as usize, f(&p[1])?.max(0.0).round() as usize));
+        }
+        Ok(out)
+    };
+    let parse_capsules = |arr: &Array, who: &str| -> Result<Vec<cloth::ClothCapsule>, Box<EvalAltResult>> {
+        let mut out = Vec::with_capacity(arr.len());
+        for q in arr {
+            let c = q.clone().into_array().map_err(|t| format!("{who}: capsule must be [a3, b3, r], not {t}"))?;
+            if c.len() != 3 { return Err(format!("{who}: capsule must be [a3, b3, r]").into()); }
+            let a = v3(&c[0].clone().into_array().map_err(|t| format!("{who}: capsule a3 must be [x,y,z], not {t}"))?)?;
+            let b = v3(&c[1].clone().into_array().map_err(|t| format!("{who}: capsule b3 must be [x,y,z], not {t}"))?)?;
+            out.push(cloth::ClothCapsule { a, b, r: f(&c[2])? });
+        }
+        Ok(out)
+    };
+    let parse_boxes = |arr: &Array, who: &str| -> Result<Vec<cloth::ClothBox>, Box<EvalAltResult>> {
+        let mut out = Vec::with_capacity(arr.len());
+        for q in arr {
+            let b = q.clone().into_array().map_err(|t| format!("{who}: box must be [lo3, hi3], not {t}"))?;
+            if b.len() != 2 { return Err(format!("{who}: box must be [lo3, hi3]").into()); }
+            let lo = v3(&b[0].clone().into_array().map_err(|t| format!("{who}: box lo3 must be [x,y,z], not {t}"))?)?;
+            let hi = v3(&b[1].clone().into_array().map_err(|t| format!("{who}: box hi3 must be [x,y,z], not {t}"))?)?;
+            out.push(cloth::ClothBox { lo, hi });
+        }
+        Ok(out)
+    };
+    let parse_floor = |d: &Dynamic| -> Result<Option<f64>, Box<EvalAltResult>> {
+        if d.is_unit() { Ok(None) } else { Ok(Some(f(d)?)) }
+    };
+    let parse_grid = |grid_arr: &Array, who: &str| -> Result<Vec<Vec<V3>>, Box<EvalAltResult>> {
+        let mut grid = Vec::with_capacity(grid_arr.len());
+        for row_d in grid_arr {
+            let row = row_d.clone().into_array().map_err(|t| format!("{who}: grid row must be array of [x,y,z], not {t}"))?;
+            grid.push(pts3(&row)?);
+        }
+        Ok(grid)
+    };
+    let cloth_result_to_map = |res: cloth::ClothSolveResult| -> Map {
+        let mut out = Map::new();
+        out.insert("part".into(), Dynamic::from(res.part));
+        let grid_dyn: Array = res.grid.into_iter().map(|row| {
+            Dynamic::from_array(row.into_iter().map(|p| Dynamic::from_array(arr(p))).collect())
+        }).collect();
+        out.insert("grid".into(), Dynamic::from_array(grid_dyn));
+        let vec_arr = |vs: Vec<V3>| -> Dynamic {
+            Dynamic::from_array(vs.into_iter().map(|p| Dynamic::from_array(arr(p))).collect())
+        };
+        let mut ef = Map::new();
+        ef.insert("u_lo".into(), vec_arr(res.edge_frames.u_lo));
+        ef.insert("u_hi".into(), vec_arr(res.edge_frames.u_hi));
+        ef.insert("v_lo".into(), vec_arr(res.edge_frames.v_lo));
+        ef.insert("v_hi".into(), vec_arr(res.edge_frames.v_hi));
+        ef.insert("u_mid".into(), vec_arr(res.edge_frames.u_mid));
+        ef.insert("corners".into(), vec_arr(res.edge_frames.corners.to_vec()));
+        out.insert("edge_frames".into(), Dynamic::from_map(ef));
+        let mut af = Map::new();
+        for (k, fr) in res.attachment_frames {
+            let mut fm = Map::new();
+            fm.insert("o".into(), Dynamic::from_array(arr(fr.o)));
+            fm.insert("x".into(), Dynamic::from_array(arr(fr.x)));
+            fm.insert("y".into(), Dynamic::from_array(arr(fr.y)));
+            fm.insert("z".into(), Dynamic::from_array(arr(fr.z)));
+            af.insert(k.into(), Dynamic::from_map(fm));
+        }
+        out.insert("attachment_frames".into(), Dynamic::from_map(af));
+        out.insert("max_strain".into(), Dynamic::from_float(res.max_strain));
+        out.insert("residual_disp_mm".into(), Dynamic::from_float(res.residual_disp_mm));
+        out.insert("max_penetration_mm".into(), Dynamic::from_float(res.max_penetration_mm));
+        out.insert("center_sag_mm".into(), Dynamic::from_float(res.center_sag_mm));
+        out.insert("converged".into(), Dynamic::from_bool(res.converged));
+        out
+    };
+    let parse_bag_cfg = |opts: &Map, who: &str| -> Result<cloth::BagConfig, Box<EvalAltResult>> {
+        let upright = opts.get("upright").and_then(|d| d.as_bool().ok()).unwrap_or(false);
+        let length = match opts.get("length") { Some(d) => f(d)?, None => if upright { 480.0 } else { 520.0 } };
+        let width = match opts.get("width") { Some(d) => f(d)?, None => if upright { 420.0 } else { 340.0 } };
+        let height = match opts.get("height") { Some(d) => f(d)?, None => if upright { 660.0 } else { 165.0 } };
+        let nu = match opts.get("nu") { Some(d) => f(d)?.max(4.0).round() as usize, None => 14 };
+        let nv = match opts.get("nv") { Some(d) => f(d)?.max(4.0).round() as usize, None => 16 };
+        let seed = match opts.get("seed") { Some(d) => f(d)?.max(0.0).round() as u64, None => 1 };
+        let mut cfg = if upright {
+            cloth::BagConfig::upright(length, width, height, nu, nv, seed)
+        } else {
+            cloth::BagConfig::lying(length, width, height, nu, nv, seed)
+        };
+        if let Some(d) = opts.get("fill_fraction") { cfg.fill_fraction = f(d)?; }
+        if let Some(d) = opts.get("granular_stiffness") { cfg.granular_stiffness = f(d)?; }
+        if let Some(d) = opts.get("seam_stiffness") { cfg.seam_stiffness = f(d)?; }
+        if let Some(d) = opts.get("friction") { cfg.friction = f(d)?; }
+        if let Some(d) = opts.get("compression_history") { cfg.compression_history = f(d)?; }
+        if let Some(d) = opts.get("closure") {
+            let cs = d.to_string();
+            cfg.closure = match cs.as_str() {
+                "sewn" | "sewn_seam" | "SewnSeam" => cloth::BagClosure::SewnSeam,
+                "tied" | "tied_neck" | "TiedNeck" => cloth::BagClosure::TiedNeck,
+                _ => return Err(format!("{who}: unknown bag closure '{cs}'").into()),
+            };
+        }
+        Ok(cfg)
+    };
+    let bag_result_to_map = |res: cloth::BagSolveResult| -> Map {
+        let mut out = Map::new();
+        out.insert("part".into(), Dynamic::from(res.part));
+        let ring: Array = res.neck_ring.into_iter().map(|p| Dynamic::from_array(arr(p))).collect();
+        out.insert("neck_ring".into(), Dynamic::from_array(ring));
+        out.insert("neck_center".into(), Dynamic::from_array(arr(res.neck_center)));
+        out.insert("neck_radius_mm".into(), Dynamic::from_float(res.neck_radius_mm));
+        out.insert("settled_height_mm".into(), Dynamic::from_float(res.settled_height_mm));
+        out.insert("compression_history".into(), Dynamic::from_float(res.compression_history));
+        out
+    };
+    e.register_fn("sim_cloth_sheet", move |n: &str, m: Material, grid_arr: Array, pins_arr: Array, caps_arr: Array, boxes_arr: Array, floor_d: Dynamic, slack: Dynamic, gravity: Dynamic, wind_arr: Array, bend_stiff: Dynamic, iters: Dynamic, thickness: Dynamic, seed: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let grid = parse_grid(&grid_arr, n)?;
+        let pins = parse_pins(&pins_arr, n)?;
+        let caps = parse_capsules(&caps_arr, n)?;
+        let boxes = parse_boxes(&boxes_arr, n)?;
+        let floor_z = parse_floor(&floor_d)?;
+        cloth::sim_cloth_sheet(n, m, &grid, &pins, &caps, &boxes, floor_z, f(&slack)?, f(&gravity)?, v3(&wind_arr)?, f(&bend_stiff)?, f(&iters)?.max(1.0).round() as usize, f(&thickness)?, f(&seed)?.max(0.0).round() as u64).map_err(|e| e.into())
+    });
+    e.register_fn("sim_cloth_sheet_ex", move |n: &str, m: Material, grid_arr: Array, pins_arr: Array, caps_arr: Array, boxes_arr: Array, floor_d: Dynamic, opts: Map| -> Result<Map, Box<EvalAltResult>> {
+        let grid = parse_grid(&grid_arr, n)?;
+        let pins = parse_pins(&pins_arr, n)?;
+        let caps = parse_capsules(&caps_arr, n)?;
+        let boxes = parse_boxes(&boxes_arr, n)?;
+        let floor_z = parse_floor(&floor_d)?;
+        let mut cfg = cloth::ClothSolveConfig::default();
+        let mut bvh_parts: Option<Vec<Part>> = None;
+        for (k, val) in &opts {
+            match k.as_str() {
+                "slack" => cfg.slack = f(val)?,
+                "warp_stiff" => cfg.warp_stiff = f(val)?,
+                "weft_stiff" => cfg.weft_stiff = f(val)?,
+                "shear_stiff" => cfg.shear_stiff = f(val)?,
+                "bend_stiff" => cfg.bend_stiff = f(val)?,
+                "areal_density" => cfg.areal_density = f(val)?,
+                "gravity" => cfg.gravity = f(val)?,
+                "wind" => {
+                    let wa = val.clone().into_array().map_err(|t| format!("sim_cloth_sheet_ex {n}: wind must be [x,y,z], not {t}"))?;
+                    cfg.wind = v3(&wa)?;
+                }
+                "friction" => cfg.friction = f(val)?,
+                "iters" => cfg.iters = f(val)?.max(1.0).round() as usize,
+                "substeps" => cfg.substeps = f(val)?.max(1.0).round() as usize,
+                "thickness" => cfg.thickness = f(val)?,
+                "seed" => cfg.seed = f(val)?.max(0.0).round() as u64,
+                "adaptive_subdivide" => cfg.adaptive_subdivide = val.as_bool().map_err(|t| format!("sim_cloth_sheet_ex {n}: adaptive_subdivide must be bool, not {t}"))?,
+                "max_pin_cell_mm" => cfg.max_pin_cell_mm = f(val)?,
+                "self_collision" => cfg.self_collision = val.as_bool().map_err(|t| format!("sim_cloth_sheet_ex {n}: self_collision must be bool, not {t}"))?,
+                "perimeter_scale" => cfg.perimeter_scale = f(val)?,
+                "max_allowed_penetration_mm" => cfg.max_allowed_penetration_mm = f(val)?,
+                "max_allowed_strain" => cfg.max_allowed_strain = f(val)?,
+                "colliders" | "mesh_parts" => {
+                    if !val.is_unit() {
+                        let arr_p = val.clone().into_array().map_err(|t| format!("sim_cloth_sheet_ex {n}: {k} must be array of Part, not {t}"))?;
+                        let ps: Vec<Part> = arr_p.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| format!("sim_cloth_sheet_ex {n}: {k} takes Part items"))).collect::<Result<_, _>>()?;
+                        if !ps.is_empty() { bvh_parts = Some(ps); }
+                    }
+                }
+                other => return Err(format!("sim_cloth_sheet_ex {n}: unknown option '{other}'").into()),
+            }
+        }
+        let bvh = bvh_parts.as_deref().map(cloth::ClothMeshBvh::from_parts);
+        let res = cloth::sim_cloth_sheet_ex(n, m, &grid, &pins, &caps, &boxes, floor_z, bvh.as_ref(), &cfg).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(cloth_result_to_map(res))
+    });
+    e.register_fn("sim_cloth_canopy", move |n: &str, m: Material, corners_arr: Array, nu: Dynamic, nv: Dynamic, pin_mode: &str, caps_arr: Array, boxes_arr: Array, floor_d: Dynamic, slack: Dynamic, wind_arr: Array, iters: Dynamic, thickness: Dynamic, seed: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let cs = pts3(&corners_arr)?;
+        if cs.len() != 4 { return Err(format!("sim_cloth_canopy {n}: corners must have 4 [x,y,z] points, got {}", cs.len()).into()); }
+        let caps = parse_capsules(&caps_arr, n)?;
+        let boxes = parse_boxes(&boxes_arr, n)?;
+        let floor_z = parse_floor(&floor_d)?;
+        cloth::sim_cloth_canopy(n, m, [cs[0], cs[1], cs[2], cs[3]], f(&nu)?.max(2.0).round() as usize, f(&nv)?.max(2.0).round() as usize, pin_mode, &caps, &boxes, floor_z, f(&slack)?, v3(&wind_arr)?, f(&iters)?.max(1.0).round() as usize, f(&thickness)?, f(&seed)?.max(0.0).round() as u64).map_err(|e| e.into())
+    });
+    e.register_fn("sim_cloth_canopy_ex", move |n: &str, m: Material, corners_arr: Array, nu: Dynamic, nv: Dynamic, pin_mode: &str, caps_arr: Array, boxes_arr: Array, floor_d: Dynamic, opts: Map| -> Result<Map, Box<EvalAltResult>> {
+        let cs = pts3(&corners_arr)?;
+        if cs.len() != 4 { return Err(format!("sim_cloth_canopy_ex {n}: corners must have 4 [x,y,z] points, got {}", cs.len()).into()); }
+        let caps = parse_capsules(&caps_arr, n)?;
+        let boxes = parse_boxes(&boxes_arr, n)?;
+        let floor_z = parse_floor(&floor_d)?;
+        let mut cfg = cloth::CanopyConfig {
+            corners: [cs[0], cs[1], cs[2], cs[3]],
+            nu: f(&nu)?.max(3.0).round() as usize,
+            nv: f(&nv)?.max(3.0).round() as usize,
+            pin_mode: pin_mode.to_string(),
+            ridge_collider_idx: None,
+            target_sag_mm: None,
+            slack: 1.01,
+            wind: [0.0, 0.0, 0.0],
+            iters: 80,
+            thickness: 3.2,
+            seed: 1,
+            adaptive_subdivide: true,
+        };
+        for (k, val) in &opts {
+            match k.as_str() {
+                "ridge_collider_idx" => {
+                    cfg.ridge_collider_idx = if val.is_unit() { None } else { Some(f(val)?.max(0.0).round() as usize) };
+                }
+                "target_sag_mm" => {
+                    cfg.target_sag_mm = if val.is_unit() { None } else { Some(f(val)?) };
+                }
+                "slack" => cfg.slack = f(val)?,
+                "wind" => {
+                    let wa = val.clone().into_array().map_err(|t| format!("sim_cloth_canopy_ex {n}: wind must be [x,y,z], not {t}"))?;
+                    cfg.wind = v3(&wa)?;
+                }
+                "iters" => cfg.iters = f(val)?.max(1.0).round() as usize,
+                "thickness" => cfg.thickness = f(val)?,
+                "seed" => cfg.seed = f(val)?.max(0.0).round() as u64,
+                "adaptive_subdivide" => cfg.adaptive_subdivide = val.as_bool().map_err(|t| format!("sim_cloth_canopy_ex {n}: adaptive_subdivide must be bool, not {t}"))?,
+                // Accepted for option parity with sim_cloth_sheet_ex
+                "gravity" | "bend_stiff" | "warp_stiff" | "weft_stiff" | "shear_stiff" | "perimeter_scale" => { let _ = f(val)?; }
+                other => return Err(format!("sim_cloth_canopy_ex {n}: unknown option '{other}'").into()),
+            }
+        }
+        let res = cloth::sim_cloth_canopy_ex(n, m, &cfg, &caps, &boxes, floor_z).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(cloth_result_to_map(res))
+    });
+    e.register_fn("stitch_edge_to_curve", |edge_arr: Array, target_n: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let pts = pts3(&edge_arr)?;
+        let n = f(&target_n)?.max(0.0).round() as usize;
+        Ok(cloth::stitch_edge_to_curve(&pts, n).into_iter().map(|p| Dynamic::from_array(arr(p))).collect())
+    });
+    e.register_fn("sim_cloth_panels_coupled", move |panel_specs_arr: Array, seam_links_arr: Array, caps_arr: Array, boxes_arr: Array, floor_d: Dynamic, gravity: Dynamic, iters: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let mut specs = Vec::with_capacity(panel_specs_arr.len());
+        for pd in panel_specs_arr {
+            let pm = pd.try_cast::<Map>().ok_or_else(|| "sim_cloth_panels_coupled: each panel_spec must be a Map".to_string())?;
+            let pname = pm.get("name").ok_or("sim_cloth_panels_coupled: panel missing 'name'")?.to_string();
+            let mat = pm.get("material").or_else(|| pm.get("mat"))
+                .ok_or_else(|| format!("sim_cloth_panels_coupled {pname}: missing 'material'/'mat'"))?
+                .clone().try_cast::<Material>()
+                .ok_or_else(|| format!("sim_cloth_panels_coupled {pname}: 'material' must be Material"))?;
+            let g_arr = pm.get("grid_init").or_else(|| pm.get("grid"))
+                .ok_or_else(|| format!("sim_cloth_panels_coupled {pname}: missing 'grid_init'/'grid'"))?
+                .clone().into_array().map_err(|t| format!("sim_cloth_panels_coupled {pname}: grid must be Array, not {t}"))?;
+            let grid_init = parse_grid(&g_arr, &pname)?;
+            let pins = match pm.get("pins") {
+                Some(d) => parse_pins(&d.clone().into_array().map_err(|t| format!("sim_cloth_panels_coupled {pname}: pins must be Array, not {t}"))?, &pname)?,
+                None => vec![],
+            };
+            let slack = match pm.get("slack") { Some(d) => f(d)?, None => 1.01 };
+            let bend_stiff = match pm.get("bend_stiff") { Some(d) => f(d)?, None => 0.22 };
+            let wind = match pm.get("wind") {
+                Some(d) => v3(&d.clone().into_array().map_err(|t| format!("sim_cloth_panels_coupled {pname}: wind must be [x,y,z], not {t}"))?)?,
+                None => [0.0, 0.0, 0.0],
+            };
+            let thickness = match pm.get("thickness") { Some(d) => f(d)?, None => 3.0 };
+            let seed = match pm.get("seed") { Some(d) => f(d)?.max(0.0).round() as u64, None => 1 };
+            specs.push(cloth::ClothPanelSpec { name: pname, material: mat, grid_init, pins, slack, bend_stiff, wind, thickness, seed });
+        }
+        let mut seams = Vec::with_capacity(seam_links_arr.len());
+        for sd in seam_links_arr {
+            let sm = sd.try_cast::<Map>().ok_or_else(|| "sim_cloth_panels_coupled: each seam_link must be a Map".to_string())?;
+            let panel_a = f(sm.get("panel_a").ok_or("seam_link missing panel_a")?)?.max(0.0).round() as usize;
+            let panel_b = f(sm.get("panel_b").ok_or("seam_link missing panel_b")?)?.max(0.0).round() as usize;
+            let parse_uv = |k: &str| -> Result<(usize, usize), Box<EvalAltResult>> {
+                let a = sm.get(k).ok_or_else(|| format!("seam_link missing {k}"))?.clone().into_array().map_err(|t| format!("seam_link {k} must be [u, v], not {t}"))?;
+                if a.len() != 2 { return Err(format!("seam_link {k} must be [u, v]").into()); }
+                Ok((f(&a[0])?.max(0.0).round() as usize, f(&a[1])?.max(0.0).round() as usize))
+            };
+            let uv_a = parse_uv("uv_a")?;
+            let uv_b = parse_uv("uv_b")?;
+            let rest_offset_mm = match sm.get("rest_offset_mm") { Some(d) => f(d)?, None => 0.0 };
+            let stiffness = match sm.get("stiffness") { Some(d) => f(d)?, None => 0.99 };
+            seams.push(cloth::ClothSeamLink { panel_a, uv_a, panel_b, uv_b, rest_offset_mm, stiffness });
+        }
+        let caps = parse_capsules(&caps_arr, "sim_cloth_panels_coupled")?;
+        let boxes = parse_boxes(&boxes_arr, "sim_cloth_panels_coupled")?;
+        let floor_z = parse_floor(&floor_d)?;
+        let res = cloth::sim_cloth_panels_coupled(&specs, &seams, &caps, &boxes, floor_z, f(&gravity)?, f(&iters)?.max(1.0).round() as usize)
+            .map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(res.into_iter().map(|r| Dynamic::from_map(cloth_result_to_map(r))).collect())
+    });
+    e.register_fn("sim_cloth_bag", |n: &str, m: Material, length: Dynamic, width: Dynamic, height: Dynamic, nu: Dynamic, nv: Dynamic, seed: Dynamic, upright: bool| -> Result<Part, Box<EvalAltResult>> {
+        cloth::sim_cloth_bag(n, m, f(&length)?, f(&width)?, f(&height)?, f(&nu)?.max(4.0).round() as usize, f(&nv)?.max(4.0).round() as usize, f(&seed)?.max(0.0).round() as u64, upright).map_err(|e| e.into())
+    });
+    e.register_fn("sim_cloth_bag_ex", move |n: &str, m: Material, opts: Map| -> Result<Map, Box<EvalAltResult>> {
+        let cfg = parse_bag_cfg(&opts, n)?;
+        let res = cloth::sim_cloth_bag_ex(n, m, &cfg).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(bag_result_to_map(res))
+    });
+    e.register_fn("sim_cloth_wall", move |bag_specs_arr: Array, wall_opts: Map| -> Result<Map, Box<EvalAltResult>> {
+        let mut specs = Vec::with_capacity(bag_specs_arr.len());
+        for bd in bag_specs_arr {
+            let bm = bd.try_cast::<Map>().ok_or_else(|| "sim_cloth_wall: each bag_spec must be a Map".to_string())?;
+            let bname = bm.get("name").ok_or("sim_cloth_wall: bag_spec missing 'name'")?.to_string();
+            let mat = bm.get("material").or_else(|| bm.get("mat"))
+                .ok_or_else(|| format!("sim_cloth_wall {bname}: missing 'material'/'mat'"))?
+                .clone().try_cast::<Material>()
+                .ok_or_else(|| format!("sim_cloth_wall {bname}: 'material' must be Material"))?;
+            let course = match bm.get("course") { Some(d) => f(d)?.max(0.0).round() as usize, None => 0 };
+            let cxy_arr = bm.get("center_xy").ok_or_else(|| format!("sim_cloth_wall {bname}: missing 'center_xy'"))?
+                .clone().into_array().map_err(|t| format!("sim_cloth_wall {bname}: center_xy must be [x, y], not {t}"))?;
+            if cxy_arr.len() != 2 { return Err(format!("sim_cloth_wall {bname}: center_xy must be [x, y]").into()); }
+            let center_xy = [f(&cxy_arr[0])?, f(&cxy_arr[1])?];
+            let yaw_deg = match bm.get("yaw_deg") { Some(d) => f(d)?, None => 0.0 };
+            let base_z_hint = match bm.get("base_z_hint") { Some(d) => f(d)?, None => 0.0 };
+            let cfg_map = match bm.get("config") {
+                Some(d) => d.clone().try_cast::<Map>().ok_or_else(|| format!("sim_cloth_wall {bname}: config must be a Map"))?,
+                None => bm.clone(),
+            };
+            let config = parse_bag_cfg(&cfg_map, &bname)?;
+            specs.push(cloth::WallBagSpec { name: bname, material: mat, course, center_xy, yaw_deg, base_z_hint, config });
+        }
+        let mut wcfg = cloth::WallConfig::default();
+        if let Some(d) = wall_opts.get("floor_z").or_else(|| wall_opts.get("floor_d")) {
+            if !d.is_unit() { wcfg.floor_z = f(d)?; }
+        }
+        if let Some(d) = wall_opts.get("settle_iters") {
+            wcfg.settle_iters = f(d)?.max(4.0).round() as usize;
+        }
+        if let Some(cd) = wall_opts.get("cover") {
+            if !cd.is_unit() {
+                let cm = cd.clone().try_cast::<Map>().ok_or_else(|| "sim_cloth_wall: cover must be a Map or ()".to_string())?;
+                let cname = cm.get("name").ok_or("sim_cloth_wall cover: missing 'name'")?.to_string();
+                let cmat = cm.get("material").or_else(|| cm.get("mat"))
+                    .ok_or_else(|| format!("sim_cloth_wall cover {cname}: missing 'material'/'mat'"))?
+                    .clone().try_cast::<Material>()
+                    .ok_or_else(|| format!("sim_cloth_wall cover {cname}: 'material' must be Material"))?;
+                let g_arr = cm.get("grid_init").or_else(|| cm.get("grid"))
+                    .ok_or_else(|| format!("sim_cloth_wall cover {cname}: missing 'grid_init'/'grid'"))?
+                    .clone().into_array().map_err(|t| format!("sim_cloth_wall cover {cname}: grid must be Array, not {t}"))?;
+                let grid_init = parse_grid(&g_arr, &cname)?;
+                let rest_uv_mm = match cm.get("rest_uv_mm") {
+                    Some(d) if !d.is_unit() => {
+                        let ra = d.clone().into_array().map_err(|t| format!("sim_cloth_wall cover {cname}: rest_uv_mm must be 2D array, not {t}"))?;
+                        let mut uvg = Vec::with_capacity(ra.len());
+                        for rd in ra {
+                            let row = rd.into_array().map_err(|t| format!("sim_cloth_wall cover {cname}: rest_uv_mm row must be array, not {t}"))?;
+                            uvg.push(pts2(&row)?);
+                        }
+                        Some(uvg)
+                    }
+                    _ => None,
+                };
+                let pins = match cm.get("pins") {
+                    Some(d) => parse_pins(&d.clone().into_array().map_err(|t| format!("sim_cloth_wall cover {cname}: pins must be Array, not {t}"))?, &cname)?,
+                    None => vec![],
+                };
+                let wind = match cm.get("wind") {
+                    Some(d) => v3(&d.clone().into_array().map_err(|t| format!("sim_cloth_wall cover {cname}: wind must be [x,y,z], not {t}"))?)?,
+                    None => [0.0, 0.0, 0.0],
+                };
+                let slack = match cm.get("slack") { Some(d) => f(d)?, None => 1.03 };
+                let bend_stiff = match cm.get("bend_stiff") { Some(d) => f(d)?, None => 0.06 };
+                let iters = match cm.get("iters") { Some(d) => f(d)?.max(1.0).round() as usize, None => 80 };
+                let thickness = match cm.get("thickness") { Some(d) => f(d)?, None => 3.5 };
+                let seed = match cm.get("seed") { Some(d) => f(d)?.max(0.0).round() as u64, None => 1 };
+                wcfg.cover = Some(cloth::WallCoverSpec {
+                    name: cname, material: cmat, grid_init, rest_uv_mm, pins, wind, slack, bend_stiff, iters, thickness, seed,
+                });
+            }
+        }
+        let res = cloth::sim_cloth_wall(&specs, &wcfg).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        let mut out = Map::new();
+        let bags_dyn: Array = res.bags.into_iter().map(|b| Dynamic::from_map(bag_result_to_map(b))).collect();
+        out.insert("bags".into(), Dynamic::from_array(bags_dyn));
+        out.insert("cover".into(), match res.cover {
+            Some(c) => Dynamic::from_map(cloth_result_to_map(c)),
+            None => Dynamic::UNIT,
+        });
+        out.insert("max_bag_penetration_mm".into(), Dynamic::from_float(res.max_bag_penetration_mm));
+        out.insert("max_cover_gap_mm".into(), Dynamic::from_float(res.max_cover_gap_mm));
+        out.insert("cover_penetration_mm".into(), Dynamic::from_float(res.cover_penetration_mm));
+        let comps: Array = res.course_compressions.into_iter().map(Dynamic::from_float).collect();
+        out.insert("course_compressions".into(), Dynamic::from_array(comps));
+        Ok(out)
+    });
+    // Photorealistic botanical trees & volumetric 3D foliage (crates/shape/src/foliage.rs)
+    e.register_fn("fluted_branch", |n: &str, m: Material, p: Array, radii: Array, flare: Dynamic, flutes: Dynamic, twist: Dynamic, furrow: Dynamic, sides: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let rs: Vec<f64> = radii.iter().map(f).collect::<Result<_, _>>()?;
+        foliage::fluted_branch(n, m, &pts3(&p)?, &rs, f(&flare)?, f(&flutes)?.max(0.0).round() as usize, f(&twist)?, f(&furrow)?, f(&sides)?.max(4.0).round() as usize).map_err(|e| e.into())
+    });
+    e.register_fn("realistic_deciduous_tree", |n: &str, m_bark: Material, m_d: Material, m_m: Material, m_s: Material, height: Dynamic, canopy_r: Dynamic, detail: Dynamic, seed: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let parts = foliage::realistic_deciduous_tree(n, m_bark, m_d, m_m, m_s, f(&height)?, f(&canopy_r)?, f(&detail)?.round() as i32, f(&seed)?.max(0.0).round() as u64).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("realistic_conifer_tree", |n: &str, m_bark: Material, m_d: Material, m_m: Material, m_t: Material, height: Dynamic, canopy_r: Dynamic, detail: Dynamic, seed: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let parts = foliage::realistic_conifer_tree(n, m_bark, m_d, m_m, m_t, f(&height)?, f(&canopy_r)?, f(&detail)?.round() as i32, f(&seed)?.max(0.0).round() as u64).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("realistic_stump", |n: &str, m_bark: Material, m_heart: Material, height: Dynamic, radius: Dynamic, detail: Dynamic, seed: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let parts = foliage::realistic_stump(n, m_bark, m_heart, f(&height)?, f(&radius)?, f(&detail)?.round() as i32, f(&seed)?.max(0.0).round() as u64).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
     e.register_fn("join", |ps: Array| -> Result<Part, Box<EvalAltResult>> {
         let ps: Vec<Part> = ps.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| "join takes a list of parts".to_string())).collect::<Result<_, _>>()?;
         if ps.is_empty() { return Err("join: no parts".into()); }
@@ -220,6 +851,8 @@ fn engine() -> Engine {
     // moving parts
     e.register_fn("moved", |p: &mut Part, d: Array| -> Result<Part, Box<EvalAltResult>> { Ok(moved(p, &Xf::shift(v3(&d)?))) });
     e.register_fn("turned", |p: &mut Part, o: Array, axis: Array, deg: Dynamic| -> Result<Part, Box<EvalAltResult>> { Ok(moved(p, &Xf::about(v3(&o)?, v3(&axis)?, f(&deg)?))) });
+    e.register_fn("mirrored", |p: &mut Part, axis: Array| -> Result<Part, Box<EvalAltResult>> { Ok(poly::mirror_part(p, [0.0; 3], v3(&axis)?)) });
+    e.register_fn("mirrored", |p: &mut Part, o: Array, axis: Array| -> Result<Part, Box<EvalAltResult>> { Ok(poly::mirror_part(p, v3(&o)?, v3(&axis)?)) });
     e.register_fn("named", |p: &mut Part, n: &str| { let mut q = p.clone(); q.name = n.into(); q });
     e.register_get("name", |p: &mut Part| p.name.clone());
     e.register_fn("bounds", |p: &mut Part| { let (a, b) = p.bounds(); vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))] });
@@ -251,11 +884,30 @@ fn engine() -> Engine {
     });
     // what turns or slides against the rest, and how far, counted from where it is now: refused when it would cut into anything
     let motion = |turn: bool| move |m: &mut Model, ps: Array, o: Array, axis: Array, from: Dynamic, to: Dynamic| -> Result<(), Box<EvalAltResult>> {
-        let parts = ps.into_iter().map(|p| p.try_cast::<Part>().map(|p| p.name).ok_or_else(|| "a motion takes the list of parts that move".to_string())).collect::<Result<_, _>>()?;
+        let parts = ps.into_iter().map(|p| {
+            if let Some(s) = p.clone().try_cast::<String>() { Ok(s) }
+            else if let Some(part) = p.try_cast::<Part>() { Ok(part.name) }
+            else { Err("a motion takes a list of parts or part names that move".to_string()) }
+        }).collect::<Result<_, _>>()?;
         m.motions.push(csg::Motion { parts, turn, o: v3(&o)?, axis: v3(&axis)?, from: f(&from)?, to: f(&to)? }); Ok(())
     };
     e.register_fn("turns", motion(true));
     e.register_fn("slides", motion(false));
+    // Drain any child motion groups whose parts all start with "<prefix>." and return their part names so a parent can fold them into one unified pivot.
+    e.register_fn("take_motion_parts", |m: &mut Model, prefix: &str| -> Array {
+        let pfx = format!("{prefix}.");
+        let mut drained = Vec::new();
+        let mut keep = Vec::with_capacity(m.motions.len());
+        for mo in m.motions.drain(..) {
+            if !mo.parts.is_empty() && mo.parts.iter().all(|n| n.starts_with(&pfx)) {
+                for n in mo.parts { drained.push(Dynamic::from(n)); }
+            } else {
+                keep.push(mo);
+            }
+        }
+        m.motions = keep;
+        drained
+    });
     // other generators: gen("lever", #{..}) makes one, fit(#{kind, box, style, seed}) lets the program choose one for a box
     e.register_type_with_name::<Child>("Child");
     e.register_fn("gen", |name: &str, spec: Map| -> Result<Child, Box<EvalAltResult>> {
@@ -268,6 +920,8 @@ fn engine() -> Engine {
     });
     e.register_fn("moved", |c: &mut Child, d: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.apply(&Xf::shift(v3(&d)?))) });
     e.register_fn("turned", |c: &mut Child, o: Array, axis: Array, deg: Dynamic| -> Result<Child, Box<EvalAltResult>> { Ok(c.apply(&Xf::about(v3(&o)?, v3(&axis)?, f(&deg)?))) });
+    e.register_fn("mirrored", |c: &mut Child, axis: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.mirrored([0.0; 3], v3(&axis)?)) });
+    e.register_fn("mirrored", |c: &mut Child, o: Array, axis: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.mirrored(v3(&o)?, v3(&axis)?)) });
     // lays a thing made on the floor (z up) against a face: its z along `normal`, its origin at `middle`; on a wall its y points up
     e.register_fn("faced", |c: &mut Child, normal: Array, middle: Array| -> Result<Child, Box<EvalAltResult>> { Ok(c.apply(&Xf { t: v3(&middle)?, ..Xf::face(v3(&normal)?) })) });
     e.register_fn("bounds", |c: &mut Child| { let (a, b) = bounds(&c.parts); vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))] });
@@ -276,12 +930,239 @@ fn engine() -> Engine {
     e.register_get("gen", |c: &mut Child| c.gen.clone());
     e.register_fn("sites", |c: &mut Child| -> Array { c.sites.iter().map(|s| Dynamic::from(s.name.clone())).collect() });
     e.register_fn("ports", |c: &mut Child| -> Array { c.ports.iter().map(|s| Dynamic::from(s.name.clone())).collect() });
-    // the child's parts, sites and ports join the model as "<name>.<theirs>", so a parent's parent can still address them
-    e.register_fn("place", |m: &mut Model, n: &str, c: Child| {
+    let site_to_map = |s: &Site| -> Map {
+        let mut out = Map::new();
+        out.insert("name".into(), Dynamic::from(s.name.clone()));
+        out.insert("at".into(), Dynamic::from_array(arr(s.at.t)));
+        out.insert("x".into(), Dynamic::from_array(arr(s.at.x)));
+        out.insert("y".into(), Dynamic::from_array(arr(s.at.y)));
+        out.insert("z".into(), Dynamic::from_array(arr(s.at.z)));
+        out.insert("size".into(), Dynamic::from_array(vec![Dynamic::from_float(s.size[0]), Dynamic::from_float(s.size[1])]));
+        out
+    };
+    let port_to_map = |p: &Port| -> Map {
+        let mut out = Map::new();
+        out.insert("name".into(), Dynamic::from(p.name.clone()));
+        out.insert("pos".into(), Dynamic::from_array(arr(p.pos)));
+        out.insert("dir".into(), Dynamic::from_array(arr(p.dir)));
+        out.insert("kind".into(), Dynamic::from(p.kind.clone()));
+        out.insert("size".into(), Dynamic::from_float(p.size));
+        out.insert("gender".into(), Dynamic::from(p.gender.clone()));
+        out.insert("radius".into(), Dynamic::from_float(p.radius));
+        out
+    };
+    e.register_fn("site_info", move |m: &mut Model, name: &str| -> Result<Map, Box<EvalAltResult>> {
+        m.sites.iter().find(|s| s.name == name).map(site_to_map).ok_or_else(|| format!("model has no site {name}; sites: {:?}", m.sites.iter().map(|s| &s.name).collect::<Vec<_>>()).into())
+    });
+    e.register_fn("port_info", move |m: &mut Model, name: &str| -> Result<Map, Box<EvalAltResult>> {
+        m.ports.iter().find(|p| p.name == name).map(port_to_map).ok_or_else(|| format!("model has no port {name}; ports: {:?}", m.ports.iter().map(|p| &p.name).collect::<Vec<_>>()).into())
+    });
+    e.register_fn("site_info", move |c: &mut Child, name: &str| -> Result<Map, Box<EvalAltResult>> {
+        c.sites.iter().find(|s| s.name == name).map(site_to_map).ok_or_else(|| format!("child {} has no site {name}; sites: {:?}", c.gen, c.sites.iter().map(|s| &s.name).collect::<Vec<_>>()).into())
+    });
+    e.register_fn("port_info", move |c: &mut Child, name: &str| -> Result<Map, Box<EvalAltResult>> {
+        c.ports.iter().find(|p| p.name == name).map(port_to_map).ok_or_else(|| format!("child {} has no port {name}; ports: {:?}", c.gen, c.ports.iter().map(|p| &p.name).collect::<Vec<_>>()).into())
+    });
+    fn part_names_from(ps: Array) -> Result<Vec<String>, Box<EvalAltResult>> {
+        ps.into_iter().map(|p| {
+            if let Some(s) = p.clone().try_cast::<String>() { Ok(s) }
+            else if let Some(part) = p.try_cast::<Part>() { Ok(part.name) }
+            else { Err("expected part or part name".into()) }
+        }).collect()
+    }
+    e.register_fn("separable", |m: &mut Model, ps: Array| -> Result<(), Box<EvalAltResult>> {
+        for n in part_names_from(ps)? { if !m.separable.contains(&n) { m.separable.push(n); } }
+        Ok(())
+    });
+    e.register_fn("separable", |m: &mut Model, p: Part| {
+        if !m.separable.contains(&p.name) { m.separable.push(p.name); }
+    });
+    e.register_fn("separable", |m: &mut Model, s: &str| {
+        let name = s.to_string();
+        if !m.separable.contains(&name) { m.separable.push(name); }
+    });
+    e.register_fn("region", |m: &mut Model, ps: Array, reg: &str| -> Result<(), Box<EvalAltResult>> {
+        for n in part_names_from(ps)? { m.regions.insert(n, reg.to_string()); }
+        Ok(())
+    });
+    e.register_fn("region", |m: &mut Model, p: Part, reg: &str| {
+        m.regions.insert(p.name, reg.to_string());
+    });
+    e.register_fn("region", |m: &mut Model, s: &str, reg: &str| {
+        m.regions.insert(s.to_string(), reg.to_string());
+    });
+    // Read-only Rhai geometry inspection helpers
+    let bounds_arr = |ps: &[Part]| -> Array {
+        if ps.is_empty() { return vec![Dynamic::from_array(arr([0.0; 3])), Dynamic::from_array(arr([0.0; 3]))]; }
+        let (a, b) = bounds(ps);
+        vec![Dynamic::from_array(arr(a)), Dynamic::from_array(arr(b))]
+    };
+    let top_z_at = |ps: &[Part], x: f64, y: f64| -> Dynamic {
+        if ps.is_empty() { return Dynamic::UNIT; }
+        let (_, hi) = bounds(ps);
+        let z_top = hi[2] + 50.0;
+        let mut best: Option<f64> = None;
+        for p in ps {
+            if let Some((t, _)) = p.shoot([x, y, z_top], [0.0, 0.0, -1.0]) {
+                let z = z_top - t;
+                if best.is_none_or(|b| z > b) { best = Some(z); }
+            }
+        }
+        best.map(Dynamic::from_float).unwrap_or(Dynamic::UNIT)
+    };
+    let shoot_parts = |ps: &[Part], o: V3, d: V3| -> Dynamic {
+        let dir = unit(d);
+        let mut best: Option<(f64, V3)> = None;
+        for p in ps {
+            if let Some((t, n)) = p.shoot(o, dir) {
+                if best.is_none_or(|b| t < b.0) { best = Some((t, n)); }
+            }
+        }
+        match best {
+            Some((dist, normal)) => {
+                let mut map = Map::new();
+                map.insert("dist".into(), Dynamic::from_float(dist));
+                map.insert("pos".into(), Dynamic::from_array(arr(add(o, mul(dir, dist)))));
+                map.insert("normal".into(), Dynamic::from_array(arr(normal)));
+                Dynamic::from_map(map)
+            }
+            None => Dynamic::UNIT,
+        }
+    };
+    e.register_fn("bounds_of", move |m: &mut Model| bounds_arr(&m.parts));
+    e.register_fn("bounds_of", move |c: &mut Child| bounds_arr(&c.parts));
+    e.register_fn("bounds_of", move |p: &mut Part| bounds_arr(std::slice::from_ref(p)));
+    e.register_fn("top_surface_at", move |m: &mut Model, x: Dynamic, y: Dynamic| -> Result<Dynamic, Box<EvalAltResult>> { Ok(top_z_at(&m.parts, f(&x)?, f(&y)?)) });
+    e.register_fn("top_surface_at", move |c: &mut Child, x: Dynamic, y: Dynamic| -> Result<Dynamic, Box<EvalAltResult>> { Ok(top_z_at(&c.parts, f(&x)?, f(&y)?)) });
+    e.register_fn("top_surface_at", move |p: &mut Part, x: Dynamic, y: Dynamic| -> Result<Dynamic, Box<EvalAltResult>> { Ok(top_z_at(std::slice::from_ref(p), f(&x)?, f(&y)?)) });
+    e.register_fn("surface_hit", move |m: &mut Model, o: Array, d: Array| -> Result<Dynamic, Box<EvalAltResult>> { Ok(shoot_parts(&m.parts, v3(&o)?, v3(&d)?)) });
+    e.register_fn("surface_hit", move |c: &mut Child, o: Array, d: Array| -> Result<Dynamic, Box<EvalAltResult>> { Ok(shoot_parts(&c.parts, v3(&o)?, v3(&d)?)) });
+    e.register_fn("surface_hit", move |p: &mut Part, o: Array, d: Array| -> Result<Dynamic, Box<EvalAltResult>> { Ok(shoot_parts(std::slice::from_ref(p), v3(&o)?, v3(&d)?)) });
+
+    fn place_child(m: &mut Model, n: &str, c: Child) {
         for mut p in c.parts { p.name = format!("{n}.{}", p.name); m.parts.push(p); }
         for mut s in c.sites { s.name = format!("{n}.{}", s.name); m.sites.push(s); }
         for mut q in c.ports { q.name = format!("{n}.{}", q.name); m.ports.push(q); }
-    });
+        for mut mo in c.motions { mo.parts = mo.parts.into_iter().map(|pn| format!("{n}.{pn}")).collect(); m.motions.push(mo); }
+        for sp in c.separable { m.separable.push(format!("{n}.{sp}")); }
+        for (pn, reg) in c.regions { m.regions.insert(format!("{n}.{pn}"), reg); }
+    }
+    fn snap_child(m: &mut Model, n: &str, c: Child, child_port: &str, host_port: &str, roll_deg: f64) -> Result<(), Box<EvalAltResult>> {
+        let cp = c.ports.iter().find(|p| p.name == child_port).ok_or_else(|| format!("snap {n}: child {} has no port {child_port}; ports: {:?}", c.gen, c.ports.iter().map(|p| &p.name).collect::<Vec<_>>()))?.clone();
+        let hp = m.ports.iter().find(|p| p.name == host_port).ok_or_else(|| format!("snap {n}: host has no port {host_port}; ports: {:?}", m.ports.iter().map(|p| &p.name).collect::<Vec<_>>()))?.clone();
+        if !cp.kind.is_empty() && !hp.kind.is_empty() && cp.kind != hp.kind {
+            return Err(format!("snap {n}: port kind mismatch: child {child_port} is {} but host {host_port} is {}", cp.kind, hp.kind).into());
+        }
+        if (cp.gender == "male" && hp.gender == "male") || (cp.gender == "female" && hp.gender == "female") {
+            return Err(format!("snap {n}: port gender conflict: both {child_port} and {host_port} are {}", cp.gender).into());
+        }
+        if cp.size > 0.0 && hp.size > 0.0 {
+            let rel = (cp.size - hp.size).abs() / cp.size.max(hp.size);
+            if rel > 0.05 {
+                return Err(format!("snap {n}: port size mismatch: child {child_port} ({:.1} mm) vs host {host_port} ({:.1} mm) exceeds 5% tolerance", cp.size, hp.size).into());
+            }
+        }
+        if cp.radius > 0.0 && hp.radius > 0.0 && matches!(cp.kind.as_str(), "wheel_hub" | "pipe" | "pipe_port" | "conduit" | "shaft" | "pole_top" | "pole_base") {
+            let rrel = (cp.radius - hp.radius).abs() / cp.radius.max(hp.radius);
+            if rrel > 0.10 {
+                return Err(format!("snap {n}: port radius mismatch: child {child_port} ({:.1} mm) vs host {host_port} ({:.1} mm) exceeds 10% tolerance", cp.radius, hp.radius).into());
+            }
+        }
+        let target_dir = mul(hp.dir, -1.0);
+        let mut rot = Xf::align_dirs(cp.dir, target_dir);
+        if roll_deg.abs() > 1e-9 { rot = Xf::about([0.0; 3], hp.dir, roll_deg).after(&rot); }
+        let t = sub(hp.pos, rot.dir(cp.pos));
+        let xf = Xf { t, ..rot };
+        place_child(m, n, c.apply(&xf));
+        Ok(())
+    }
+    fn on_site_child(m: &mut Model, n: &str, c: Child, host_site: &str, opts: &Map) -> Result<(), Box<EvalAltResult>> {
+        let hs_idx = m.sites.iter().position(|s| s.name == host_site).ok_or_else(|| format!("on_site {n}: host has no site {host_site}; sites: {:?}", m.sites.iter().map(|s| &s.name).collect::<Vec<_>>()))?;
+        let hs = m.sites[hs_idx].clone();
+        for k in opts.keys() {
+            if !["pos", "offset", "roll", "sink", "child_site"].contains(&k.as_str()) {
+                return Err(format!("on_site {n}: unknown option {k}; takes pos, offset, roll, sink, child_site").into());
+            }
+        }
+        let pos = match opts.get("pos") {
+            None => [0.5, 0.5],
+            Some(d) => {
+                let a = d.clone().into_array().map_err(|t| format!("on_site {n}: pos is [u, v], not {t}"))?;
+                if a.len() != 2 { return Err(format!("on_site {n}: pos is [u, v]").into()); }
+                [f(&a[0])?, f(&a[1])?]
+            }
+        };
+        let offset = match opts.get("offset") {
+            None => [0.0, 0.0, 0.0],
+            Some(d) => v3(&d.clone().into_array().map_err(|t| format!("on_site {n}: offset is [dx, dy, dz], not {t}"))?)?,
+        };
+        let roll = match opts.get("roll") { None => 0.0, Some(d) => f(d)? };
+        let sink = match opts.get("sink") { None => 0.0, Some(d) => f(d)? };
+        let u = (pos[0] - 0.5) * hs.size[0] + offset[0];
+        let v = (pos[1] - 0.5) * hs.size[1] + offset[1];
+        let w = offset[2] - sink;
+        let target_t = add(hs.at.t, add(mul(hs.at.x, u), add(mul(hs.at.y, v), mul(hs.at.z, w))));
+        let mut h = Xf { t: target_t, ..hs.at };
+        if roll.abs() > 1e-9 { h = Xf::about(target_t, hs.at.z, roll).after(&h); }
+        let explicit_cs = opts.get("child_site").map(|d| d.to_string());
+        let xf = if let Some(ref cs_name) = explicit_cs {
+            let cs = c.sites.iter().find(|s| &s.name == cs_name).ok_or_else(|| format!("on_site {n}: child {} has no site {cs_name}; sites: {:?}", c.gen, c.sites.iter().map(|s| &s.name).collect::<Vec<_>>()))?;
+            let h_flip = Xf { x: mul(h.x, -1.0), y: h.y, z: mul(h.z, -1.0), t: h.t };
+            h_flip.after(&cs.at.inverse())
+        } else {
+            h
+        };
+        let placed = c.apply(&xf);
+        let to_local = hs.at.inverse();
+        let mating_site: Option<&Site> = if let Some(ref cs_name) = explicit_cs {
+            placed.sites.iter().find(|s| &s.name == cs_name)
+        } else {
+            placed.sites.iter().find(|s| {
+                let sz = unit(to_local.dir(s.at.z));
+                let st = to_local.p(s.at.t);
+                sz[2] < -0.95 && (st[2] + sink).abs() <= 25.0
+            })
+        };
+        let (mut lo_u, mut hi_u, mut lo_v, mut hi_v) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+        if let Some(cs) = mating_site {
+            for sx in [-0.5, 0.5] {
+                for sy in [-0.5, 0.5] {
+                    let q = to_local.p(cs.at.p([sx * cs.size[0], sy * cs.size[1], 0.0]));
+                    lo_u = lo_u.min(q[0]); hi_u = hi_u.max(q[0]);
+                    lo_v = lo_v.min(q[1]); hi_v = hi_v.max(q[1]);
+                }
+            }
+        } else {
+            for p in &placed.parts {
+                for &pt in &p.v {
+                    let q = to_local.p(pt);
+                    lo_u = lo_u.min(q[0]); hi_u = hi_u.max(q[0]);
+                    lo_v = lo_v.min(q[1]); hi_v = hi_v.max(q[1]);
+                }
+            }
+        }
+        if lo_u <= hi_u && lo_v <= hi_v {
+            let cx = (lo_u + hi_u) * 0.5;
+            let cy = (lo_v + hi_v) * 0.5;
+            let hx = (hi_u - lo_u) * 0.5;
+            let hy = (hi_v - lo_v) * 0.5;
+            if !hs.free(cx, cy, hx, hy) {
+                return Err(format!(
+                    "on_site {n} on {host_site}: footprint [{:.1}, {:.1}]..[{:.1}, {:.1}] ({:.0}x{:.0} mm) does not fit unobstructed site {:.0}x{:.0} mm (taken: {:?})",
+                    lo_u, lo_v, hi_u, hi_v, 2.0 * hx, 2.0 * hy, hs.size[0], hs.size[1], hs.taken
+                ).into());
+            }
+            m.sites[hs_idx].taken.push([lo_u, lo_v, hi_u, hi_v]);
+        }
+        place_child(m, n, placed);
+        Ok(())
+    }
+    // the child's parts, sites, ports and motions join the model as "<name>.<theirs>", so a parent's parent can still address them
+    e.register_fn("place", place_child);
+    e.register_fn("snap", |m: &mut Model, n: &str, c: Child, cp: &str, hp: &str| -> Result<(), Box<EvalAltResult>> { snap_child(m, n, c, cp, hp, 0.0) });
+    e.register_fn("snap", |m: &mut Model, n: &str, c: Child, cp: &str, hp: &str, roll: Dynamic| -> Result<(), Box<EvalAltResult>> { snap_child(m, n, c, cp, hp, f(&roll)?) });
+    e.register_fn("on_site", |m: &mut Model, n: &str, c: Child, hs: &str| -> Result<(), Box<EvalAltResult>> { on_site_child(m, n, c, hs, &Map::new()) });
+    e.register_fn("on_site", |m: &mut Model, n: &str, c: Child, hs: &str, opts: Map| -> Result<(), Box<EvalAltResult>> { on_site_child(m, n, c, hs, &opts) });
     // a number from 0 to 1 that depends only on the seed and k: the k-th throw of that seed
     e.register_fn("dice", |seed: Dynamic, k: Dynamic| -> Result<f64, Box<EvalAltResult>> {
         let mut z = ((f(&seed)? as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ (f(&k)? as u64).wrapping_mul(0xD1B54A32D192ED03)).wrapping_add(0x9E3779B97F4A7C15);
@@ -357,6 +1238,7 @@ pub fn make(name: &str, spec: &Value) -> Result<Made, Vec<String>> {
     DEPTH.with(|d| d.set(deep));
     let m = got.map_err(|x| refusal(x, name))?;
     if m.parts.is_empty() { return Err(vec![format!("generator fault in {name}.rhai, please report: it made nothing")]); }
+    csg::validate_motions(&m.parts, &m.motions).map_err(|e| vec![format!("generator fault in {name}.rhai, please report: {e}")])?;
     for x in &m.motions {
         if let Some((a, b, at, vol)) = csg::strikes(&m.parts, x).map_err(|e| vec![format!("generator fault in {name}.rhai, please report: {e}")])? {
             return Err(vec![format!("generator fault in {name}.rhai, please report: {a} cuts into {b} by {vol:.0} mm3 after {} {at:.0} {}", if x.turn { "turning" } else { "sliding" }, if x.turn { "degrees" } else { "mm" })]);
@@ -364,6 +1246,9 @@ pub fn make(name: &str, spec: &Value) -> Result<Made, Vec<String>> {
     }
     let typed: Vec<Value> = m.ports.iter().filter(|p| !p.kind.is_empty()).map(|p| json!({"name": p.name, "kind": p.kind, "size": p.size, "gender": p.gender, "pos": p.pos, "dir": p.dir})).collect();
     let mut made = finish(m.parts, m.ports, m.frames)?.with(m.sites);
+    made.motions = m.motions;
+    if !m.separable.is_empty() { made.report["_separable"] = json!(m.separable); }
+    if !m.regions.is_empty() { made.report["_regions"] = json!(m.regions); }
     if !typed.is_empty() { made.report["connectors"] = json!(typed); }
     for (k, v) in m.report { if let Ok(j) = rhai::serde::from_dynamic::<Value>(&v) { made.report[k.as_str()] = j; } }
     Ok(made)
@@ -470,11 +1355,362 @@ mod tests {
         assert!(lo[0] < -10.0 && hi[0] > 410.0 && hi[2] > 410.0, "{lo:?} {hi:?}");
         assert!(make("tube_frame", &json!({"nodes": {"a": [0, 0, 0]}, "tubes": [["a", "z"]], "radius": 10})).is_err());
     }
+    #[test]
+    fn phase2_rhai_kernels_and_arch_kit_produce_closed_solids() {
+        let mut e = engine();
+        let mut all = rhai::module_resolvers::ModuleResolversCollection::new();
+        for d in dirs() { all.push(rhai::module_resolvers::FileModuleResolver::new_with_path(d)); }
+        e.set_module_resolver(all);
+        let src = r#"
+            import "_arch" as arch;
+            let m = model();
+            let st = fitting();
+            let holes = [arch::rect2(-800.0, 1500.0, 1100.0, 1400.0), arch::arch2(900.0, 900.0, 1000.0, 1600.0, 8)];
+            m.add(arch::wall_with_holes("wall", st, 4000.0, 3200.0, 200.0, holes));
+            m.add(arch::trim_run_x("cornice", st, arch::cornice_section(160.0, 220.0), -2000.0, 2000.0, -100.0, 3000.0));
+            let col = profile_sweep("col_l", st, arch::ibeam_section(160.0, 180.0, 14.0, 10.0), [[-1900.0, -120.0, 0.0], [-1900.0, -120.0, 3200.0]], false);
+            m.add(col);
+            m.add(col.mirrored([1.0, 0.0, 0.0]).named("col_r"));
+            m.add(hollow_tube("downspout", st, [[1960.0, -140.0, 0.0], [1960.0, -140.0, 3100.0]], 50.0, 6.0, 12));
+            m.add(loft_frames("duct", st, [[[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], arch::rect2(0.0, 0.0, 200.0, 140.0)], [[0.0, 200.0, 400.0], [0.0, 1.0, 1.0], arch::rect2(0.0, 0.0, 160.0, 120.0)]], true));
+            m = arch::add_bay_ports(m, 4000.0, 3200.0, 200.0);
+            m
+        "#;
+        let m: Model = e.eval(src).expect("rhai phase2 kernels");
+        assert_eq!(m.parts.len(), 6);
+        assert_eq!(m.ports.len(), 3);
+        let made = finish(m.parts, m.ports, m.frames).expect("all phase2 parts closed and valid");
+        assert!(made.parts.iter().all(|p| p.faults().is_empty() && p.volume() > 0.0));
+    }
+    #[test]
+    fn rhai_snap_and_on_site_align_ports_sites_and_motions() {
+        let e = engine();
+        let src = r#"
+            let child = model();
+            child.add(block("leaf", fitting(), [-50.0, -50.0, 0.0], [50.0, 50.0, 20.0]));
+            child.port("in", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], #{ kind: "duct", size: 100.0, gender: "male" });
+            child.site("back", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [100.0, 100.0]);
+            child.turns([block("leaf", fitting(), [-50.0, -50.0, 0.0], [50.0, 50.0, 20.0])], [0.0, 0.0, 10.0], [0.0, 0.0, 1.0], 0.0, 90.0);
+            child
+        "#;
+        let cm: Model = e.eval(src).unwrap();
+        let child = Child { parts: cm.parts, sites: cm.sites, ports: cm.ports, motions: cm.motions, separable: cm.separable, regions: cm.regions, gen: "test_child".into() };
+        let mut scope = Scope::new();
+        scope.push("ch", child);
+        let ok_snap: Model = e.eval_with_scope(&mut scope, r#"
+            let host = model();
+            host.add(block("body", fitting(), [-100.0, -100.0, 0.0], [100.0, 100.0, 100.0]));
+            host.port("out", [100.0, 0.0, 50.0], [1.0, 0.0, 0.0], #{ kind: "duct", size: 100.0, gender: "female" });
+            host.snap("c", ch, "in", "out", 45.0);
+            let pi = host.port_info("c.in");
+            if vlen(vsub(pi.pos, [100.0, 0.0, 50.0])) > 1e-3 { throw `pos ${pi.pos}`; }
+            if vdot(pi.dir, [-1.0, 0.0, 0.0]) < 0.999 { throw `dir ${pi.dir}`; }
+            host
+        "#).expect("snap with roll");
+        assert_eq!(ok_snap.motions.len(), 1);
+        assert!(len(sub(ok_snap.motions[0].o, [110.0, 0.0, 50.0])) < 1e-3, "motion pivot {:?}", ok_snap.motions[0].o);
+        assert!(dot(ok_snap.motions[0].axis, [1.0, 0.0, 0.0]) > 0.999, "motion axis {:?}", ok_snap.motions[0].axis);
+        assert!(e.eval_with_scope::<Model>(&mut scope, r#"
+            let host = model();
+            host.port("out", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], #{ kind: "pipe", size: 100.0, gender: "female" });
+            host.snap("c", ch, "in", "out");
+            host
+        "#).is_err(), "kind mismatch must fail");
+        assert!(e.eval_with_scope::<Model>(&mut scope, r#"
+            let host = model();
+            host.port("out", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], #{ kind: "duct", size: 100.0, gender: "male" });
+            host.snap("c", ch, "in", "out");
+            host
+        "#).is_err(), "gender conflict must fail");
+        assert!(e.eval_with_scope::<Model>(&mut scope, r#"
+            let host = model();
+            host.port("out", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], #{ kind: "duct", size: 140.0, gender: "female" });
+            host.snap("c", ch, "in", "out");
+            host
+        "#).is_err(), "size mismatch > 5% must fail");
+        let ok_site: Model = e.eval_with_scope(&mut scope, r#"
+            let host = model();
+            host.add(block("wall", fitting(), [-200.0, -50.0, 0.0], [200.0, 50.0, 200.0]));
+            host.site("front", [0.0, -1.0, 0.0], [0.0, -50.0, 100.0], [400.0, 200.0]);
+            host.on_site("c", ch, "front", #{ pos: [0.25, 0.5], sink: 4.0, child_site: "back" });
+            // Second child placed beside first (u=0.75) succeeds, while overlapping (u=0.25) fails
+            host.on_site("c2", ch, "front", #{ pos: [0.75, 0.5], sink: 4.0, child_site: "back" });
+            let si = host.site_info("c.back");
+            if vlen(vsub(si.at, [-100.0, -46.0, 100.0])) > 1e-3 { throw `site at ${si.at}`; }
+            if vdot(si.z, [0.0, 1.0, 0.0]) < 0.999 { throw `site normal ${si.z}`; }
+            let b = bounds_of(host);
+            let tz = top_surface_at(host, 0.0, 0.0);
+            if tz == () || tz < 199.0 { throw `top_surface_at ${tz}`; }
+            host
+        "#).expect("on_site flush mount and occupancy");
+        assert_eq!(ok_site.sites[0].taken.len(), 2);
+        assert!(e.eval_with_scope::<Model>(&mut scope, r#"
+            let host = model();
+            host.site("front", [0.0, -1.0, 0.0], [0.0, -50.0, 100.0], [400.0, 200.0]);
+            host.on_site("c1", ch, "front", #{ pos: [0.5, 0.5], child_site: "back" });
+            host.on_site("c2", ch, "front", #{ pos: [0.5, 0.5], child_site: "back" });
+            host
+        "#).is_err(), "overlapping on_site placement must fail");
+        assert!(e.eval_with_scope::<Model>(&mut scope, r#"
+            let host = model();
+            host.site("tiny", [0.0, 0.0, 1.0], [0.0, 0.0, 0.0], [40.0, 40.0]);
+            host.on_site("c1", ch, "tiny");
+            host
+        "#).is_err(), "oversized child on small site must fail");
+        let (lo, hi) = ok_site.parts.iter().find(|p| p.name == "c.leaf").unwrap().bounds();
+        assert!((hi[1] - (-46.0)).abs() < 1e-3 && (lo[1] - (-66.0)).abs() < 1e-3, "leaf bounds {lo:?}..{hi:?}");
+        // Unified motion composition: absorb child motion parts into one parent pivot group
+        let unified: Model = e.eval_with_scope(&mut scope, r#"
+            let host = model();
+            let lid = block("lid", fitting(), [-50.0, -50.0, 20.0], [50.0, 50.0, 40.0]);
+            host.add(lid);
+            host.place("c", ch);
+            let mv = [lid];
+            mv.append(host.take_motion_parts("c"));
+            host.turns(mv, [0.0, 0.0, 10.0], [0.0, 0.0, 1.0], 0.0, 90.0);
+            host
+        "#).expect("take_motion_parts unified pivot");
+        assert_eq!(unified.motions.len(), 1, "expected 1 unified motion, got {}", unified.motions.len());
+        assert_eq!(unified.motions[0].parts, vec!["lid".to_string(), "c.leaf".to_string()]);
+    }
+    #[test]
+    fn rhai_fillet_extrude_beveled_and_hardware_kit_produce_closed_solids() {
+        let mut e = engine();
+        let mut all = rhai::module_resolvers::ModuleResolversCollection::new();
+        for d in dirs() { all.push(rhai::module_resolvers::FileModuleResolver::new_with_path(d)); }
+        e.set_module_resolver(all);
+        let src = r#"
+            import "_hardware" as hw;
+            import "_works" as n;
+            let m = model();
+            let dl = detail_level();
+            if dl < 0 || dl > 2 { throw `bad detail_level ${dl}`; }
+            let f = fillet_poly([[-60.0, -40.0], [60.0, -40.0], [60.0, 40.0], [-60.0, 40.0]], 10.0, 3);
+            m.add(extrude_beveled("bp", n::steel(), f, 16.0, 2.5));
+            m.add(hw::bevel_box("bb", n::steel(), [0.0, 0.0, 40.0], 80.0, 60.0, 24.0, 3.0));
+            m.add(hw::bolt_washer("bw", n::bright(), [0.0, 0.0, 52.0], [0.0, 0.0, 1.0], 14.0, 8.0));
+            m.add(hw::cable_gland("cg", n::brass(), n::bright(), [40.0, 0.0, 40.0], [1.0, 0.0, 0.0], 14.0, 36.0));
+            m.add(hw::mount_ear_xy("me", n::steel(), n::bright(), [60.0, 0.0, 0.0], 0.0, 36.0, 42.0, 10.0, true));
+            m.add(hw::gusset_yz("gs", n::steel(), [0.0, 30.0, 0.0], 40.0, 40.0, 8.0, 1.5));
+            m.add(hw::handle_grip("hg", n::iron(), n::rubber(), [-40.0, 0.0, 40.0], 40.0, 44.0, 8.0));
+            m.add(hw::airfoil_blade("af", n::steel(), 40.0, 180.0, 100.0, 56.0, 42.0, 10.0, 30.0, 12.0));
+            m
+        "#;
+        let m: Model = e.eval(src).expect("hardware kit eval");
+        let made = finish(m.parts, m.ports, m.frames).expect("all hardware parts valid");
+        assert!(made.parts.iter().all(|p| p.faults().is_empty() && p.volume() > 0.0));
+    }
+    #[test]
+    fn milestone2_poly_organic_cloth_rhai_bindings_work_end_to_end() {
+        let e = engine();
+        // 1. poly.rs kernels: formed_sheet, curved_shell, loft_frames_ex, surface_frame, conformal_tread
+        let poly_m: Model = e.eval(r#"
+            let m = model();
+            let st = mat("M_TestSheet", [0.4, 0.42, 0.45], 0.1, 0.35, "painted_sheet_steel");
+            let fs = formed_sheet("panel", st, [[-120.0, -80.0], [120.0, -80.0], [120.0, 80.0], [-120.0, 80.0]], 2.5, 24.0, 10.0, 3.0);
+            m.add(fs);
+            let sf = surface_frame(fs, [120.0, 0.0, 12.0], [0.0, 0.0, 1.0]);
+            if sf == () || vlen(sf.z) < 0.99 { throw `bad surface_frame ${sf}`; }
+            let cs = curved_shell("visor", st, [[-60.0, 0.0], [-40.0, 35.0], [0.0, 50.0], [40.0, 35.0], [60.0, 0.0]], 70.0, 2.8, 5.0, 8);
+            m.add(cs.moved([0.0, 200.0, 0.0]));
+            let lf = loft_frames_ex("taper_box", st, [
+                [[0.0, -220.0, 0.0], [0.0, 0.0, 1.0], [[-30.0, -20.0], [30.0, -20.0], [30.0, 20.0], [-30.0, 20.0]]],
+                [[0.0, -220.0, 80.0], [0.0, 0.0, 1.0], [[-20.0, -15.0], [20.0, -15.0], [20.0, 15.0], [-20.0, 15.0]]]
+            ], true, 2.0);
+            m.add(lf);
+            let rb = mat("M_TestRubber", [0.04, 0.04, 0.04], 0.0, 0.85, "tire_rubber");
+            let tr = conformal_tread("tread", rb, 370.0, 245.0, 4, 14, 14.0, 3.5, 2.5, 7);
+            m.add(tr.moved([600.0, 0.0, 370.0]));
+            m
+        "#).expect("poly.rs Rhai bindings");
+        assert_eq!(poly_m.parts.len(), 4);
+        assert!(poly_m.parts.iter().all(|p| p.faults().is_empty() && p.volume() > 0.0));
+
+        // 2. organic.rs kernels: faceted_solid_ex, fracture_cluster, crystal_cluster, top_ledge_site, add_top_ledge_site
+        let org_m: Model = e.eval(r#"
+            let m = model();
+            let mr = mat("M_Rock", [0.3, 0.3, 0.32], 0.0, 0.88, "granite");
+            let mc = mat("M_Crys", [0.4, 0.7, 0.9], 0.0, 0.12, "crystal");
+            let b = faceted_solid_ex("boulder", mr, [450.0, 380.0, 320.0], 14, 11, true, 2, 8.0);
+            m.add(b);
+            let cl = fracture_cluster("cl", mr, [900.0, 800.0, 600.0], 3, 11);
+            for p in cl { m.add(p.moved([1200.0, 0.0, 0.0])); }
+            let host = extrude("plinth", mr, [[-260.0, -260.0], [260.0, -260.0], [260.0, 260.0], [-260.0, 260.0]], 200.0).moved([0.0, 1200.0, 0.0]);
+            m.add(host);
+            let crys = crystal_cluster("qtz", mc, mr, host, 4, 420.0, 65.0, 11);
+            m.add(crys);
+            let s_arr = top_ledge_site([host], 10000.0, 15.0);
+            if s_arr == () || s_arr.size[0] * s_arr.size[1] < 10000.0 { throw `top_ledge_site failed ${s_arr}`; }
+            let s_mod = top_ledge_site(m, 10000.0, 15.0);
+            if s_mod == () { throw "top_ledge_site(model) failed"; }
+            if !m.add_top_ledge_site("top", 10000.0, 15.0) { throw "add_top_ledge_site failed"; }
+            m
+        "#).expect("organic.rs Rhai bindings");
+        assert!(!org_m.sites.is_empty() && org_m.sites[0].name == "top");
+        assert!(org_m.parts.iter().all(|p| p.faults().is_empty() && p.volume() > 0.0));
+
+        // 3. cloth.rs kernels: sim_cloth_sheet_ex, sim_cloth_canopy_ex, stitch_edge_to_curve, sim_cloth_panels_coupled, sim_cloth_bag_ex, sim_cloth_wall
+        let cloth_m: Model = e.eval(r#"
+            let m = model();
+            let mc = mat("M_Canvas", [0.48, 0.44, 0.30], 0.0, 0.94, "canvas_heavy");
+            let mb = mat("M_Burlap", [0.44, 0.39, 0.28], 0.0, 0.94, "burlap_jute");
+
+            let g = [];
+            for i in 0..7 {
+                let row = [];
+                for j in 0..7 { row.push([i * 100.0, j * 100.0, 500.0]); }
+                g.push(row);
+            }
+            let sh = sim_cloth_sheet_ex("sh", mc, g, [[0,0],[6,0],[6,6],[0,6]], [], [], 0.0, #{
+                slack: 1.03, wind: [80.0, 40.0, 0.0], bend_stiff: 0.22, iters: 45, thickness: 3.2, seed: 3
+            });
+            if !sh.converged { throw "sheet not converged"; }
+            m.add(sh.part);
+
+            let ridge = [[0.0, -1100.0, 1400.0], [0.0, 1100.0, 1400.0], 28.0];
+            let can = sim_cloth_canopy_ex(
+                "tent_roof", mc,
+                [[-1000.0, -1050.0, 30.0], [1000.0, -1050.0, 30.0], [1000.0, 1050.0, 30.0], [-1000.0, 1050.0, 30.0]],
+                13, 13, "ridge_drape", [ridge], [], 0.0,
+                #{ ridge_collider_idx: 0, slack: 1.015, wind: [120.0, 40.0, 0.0], iters: 50, thickness: 3.2, seed: 5 }
+            );
+            if !can.converged || can.attachment_frames.corner_00 == () { throw "canopy failed"; }
+            let stitched = stitch_edge_to_curve(can.edge_frames.v_hi, 7);
+            if stitched.len() != 7 { throw "stitch_edge_to_curve len mismatch"; }
+
+            // Coupled panels test
+            let rear_g = [];
+            for i in 0..5 {
+                let u = i.to_float() / 4.0;
+                let row = [];
+                for j in 0..7 {
+                    let top = stitched[j];
+                    row.push([top[0], top[1], 30.0 + u * (top[2] - 30.0)]);
+                }
+                rear_g.push(row);
+            }
+            let r_nv = can.grid[0].len();
+            let seams = [];
+            for j in 0..7 {
+                let ru = (j * (can.grid.len() - 1)) / 6;
+                seams.push(#{ panel_a: 0, uv_a: [ru, r_nv - 1], panel_b: 1, uv_b: [4, j], rest_offset_mm: 0.0, stiffness: 0.99 });
+            }
+            let coupled = sim_cloth_panels_coupled([
+                #{ name: "roof_c", mat: mc, grid: can.grid, pins: [[0,0],[0,r_nv-1],[can.grid.len()-1,0],[can.grid.len()-1,r_nv-1],[can.grid.len()/2,0],[can.grid.len()/2,r_nv-1]], slack: 1.005, bend_stiff: 0.22, wind: [100.0, 40.0, 0.0], thickness: 3.2, seed: 5 },
+                #{ name: "gable_c", mat: mc, grid: rear_g, pins: [[0,0],[0,3],[0,6]], slack: 1.01, bend_stiff: 0.22, wind: [0.0, 80.0, 0.0], thickness: 3.2, seed: 9 }
+            ], seams, [ridge], [], 0.0, 9810.0, 35);
+            for p_res in coupled { m.add(p_res.part); }
+
+            // Bag & coupled wall + separable/region test
+            let bag_ex = sim_cloth_bag_ex("sack_up", mb, #{ upright: true, length: 460.0, width: 400.0, height: 640.0, nu: 12, nv: 16, seed: 5, fill_fraction: 0.86, granular_stiffness: 0.72, seam_stiffness: 0.9, friction: 0.6 });
+            if bag_ex.neck_ring.len() != 16 || bag_ex.neck_radius_mm <= 10.0 { throw "bag_ex neck_ring failed"; }
+            m.add(bag_ex.part.moved([-1200.0, 0.0, 0.0]));
+
+            let wall = sim_cloth_wall([
+                #{ name: "bag_0", mat: mb, course: 0, center_xy: [0.0, 1500.0], yaw_deg: 0.0, base_z_hint: 0.0, length: 500.0, width: 320.0, height: 160.0, nu: 10, nv: 12, seed: 1 },
+                #{ name: "bag_1", mat: mb, course: 0, center_xy: [460.0, 1500.0], yaw_deg: 0.0, base_z_hint: 0.0, length: 500.0, width: 320.0, height: 160.0, nu: 10, nv: 12, seed: 2 },
+                #{ name: "bag_2", mat: mb, course: 1, center_xy: [230.0, 1500.0], yaw_deg: 0.0, base_z_hint: 112.0, length: 500.0, width: 320.0, height: 160.0, nu: 10, nv: 12, seed: 3 }
+            ], #{ floor_z: 0.0, settle_iters: 14, cover: () });
+            if wall.bags.len() != 3 || wall.cover != () { throw "wall bags count failed"; }
+            for b in wall.bags {
+                m.add(b.part);
+                m.separable(b.part);
+                m.region(b.part, b.part.name);
+            }
+            m
+        "#).expect("cloth.rs Rhai bindings");
+        assert!(cloth_m.separable.len() == 3 && cloth_m.regions.len() == 3);
+        let made = finish(cloth_m.parts, cloth_m.ports, cloth_m.frames).expect("all cloth parts valid");
+        assert!(made.parts.iter().all(|p| p.faults().is_empty() && p.volume() > 0.0));
+    }
+    #[test]
+    fn upgraded_works_hardware_and_rigging_kits_produce_closed_solids_across_lods() {
+        let mut e = engine();
+        let mut all = rhai::module_resolvers::ModuleResolversCollection::new();
+        for d in dirs() { all.push(rhai::module_resolvers::FileModuleResolver::new_with_path(d)); }
+        e.set_module_resolver(all);
+
+        let prev_tol = shape::quality::tol();
+        for (dl, tol) in [(0, Some(0.8)), (1, Some(0.2)), (2, Some(0.02))] {
+            shape::quality::set(tol);
+            assert_eq!(shape::quality::detail_level(), dl);
+            let src = r#"
+                import "_works" as n;
+                import "_hardware" as hw;
+                import "_rigging" as rig;
+
+                let m = model();
+                let m_paint = n::paint_of("M_P", [0.2, 0.4, 0.5], 0.02, 0.4, "painted_sheet_steel");
+                let m_lens = n::paint_of("M_L", [0.8, 0.9, 0.95], 0.0, 0.08, "optical_polycarbonate");
+                let m_ret = n::paint_of("M_R", [0.95, 0.65, 0.08], 0.0, 0.15, "retroreflector");
+                let m_wood = n::paint_of("M_W", [0.45, 0.28, 0.14], 0.0, 0.48, "sealed_hardwood");
+                let m_rope = n::paint_of("M_Rope", [0.55, 0.48, 0.34], 0.0, 0.92, "cord_hemp");
+
+                // _works: gauge with glass lens, weld_bead (map & polyline)
+                m.add(n::gauge("g", [0.0, 0.0, 100.0], [0.0, -1.0, 0.0], 45.0));
+                m.add(n::weld_bead("wb_ring", m_paint, #{ o: [0.0, 0.0, 200.0], axis: [0.0, 0.0, 1.0], r: 115.0 }, 6.0, 2.0));
+                m.add(n::weld_bead("wb_line", n::steel(), [[-100.0, 0.0, 0.0], [100.0, 0.0, 0.0]], 6.0, 2.0));
+
+                // _hardware: counterbored_screw + cut pocket
+                let plate = block("plate", n::steel(), [-60.0, -40.0, 0.0], [60.0, 40.0, 16.0]);
+                let cb = hw::counterbored_screw("cb", screw_steel(), [0.0, 0.0, 16.0], [0.0, 0.0, 1.0], 5.5, 5.0);
+                m.add(cut(plate, [cb.cutter]));
+                m.add(cb.parts);
+                let cb_hi = bounds_of(cb.parts[0])[1][2];
+                if cb_hi > 16.0 { throw `counterbored_screw protruded above surface: ${cb_hi}`; }
+
+                // _hardware: interlock_pair
+                let il = hw::interlock_pair("il", n::concrete(), [200.0, 0.0, 100.0], [1.0, 0.0, 0.0], 60.0, 35.0, 120.0, 3.0);
+                m.add(il.male_part);
+                let host_b = block("hb", n::concrete(), [200.0, -100.0, 0.0], [320.0, 100.0, 200.0]);
+                m.add(cut(host_b, [il.female_cutter]).moved([120.0, 0.0, 0.0]));
+
+                // _hardware: service_hatch, optical_lens_module, valve_assembly, ergonomic_handle, reflector_marker, rail_clamp_interface
+                m.add(hw::service_hatch("hatch", n::steel(), m_paint, n::bright(), [-300.0, 0.0, 200.0], [0.0, -1.0, 0.0], 260.0, 320.0, 16.0));
+                m.add(hw::optical_lens_module("sig", m_paint, n::rubber(), m_lens, [0.0, -250.0, 300.0], [0.0, -1.0, 0.0], 80.0, 45.0, [0.1, 0.95, 0.2], 4.0, 75.0, true));
+                let val = hw::valve_assembly("val", n::brass(), n::bright(), n::iron(), [500.0, 0.0, 200.0], [0.0, 0.0, 1.0], 115.0, true, m_paint);
+                m.add(val.parts);
+                if val.guard_inner_r < val.wheel_r + 8.0 { throw `valve guard clearance too tight`; }
+                m.add(hw::ergonomic_handle("hdl", m_wood, [700.0, 0.0, 0.0], [0.0, 0.0, 1.0], 320.0, 18.0, 13.0, 14.0, 10.0, 44.0, n::steel()));
+                m.add(hw::reflector_marker("ref", n::steel(), m_ret, n::bright(), [900.0, 0.0, 100.0], [0.0, -1.0, 0.0], 90.0, 45.0, 12.0));
+                m.add(hw::reflector_marker("ref_top", n::steel(), m_ret, n::bright(), [900.0, 150.0, 100.0], [0.0, 0.0, 1.0], 90.0, 45.0, 12.0));
+                m.add(hw::service_hatch("hatch_top", n::steel(), m_paint, n::bright(), [-300.0, 350.0, 200.0], [0.0, 0.0, -1.0], 260.0, 320.0, 16.0));
+                m.add(hw::rail_clamp_interface("rc", n::steel(), screw_steel(), [1100.0, 0.0, 50.0], 60.0, 6, true));
+
+                // _hardware: vehicle shared sub-assemblies
+                m.add(hw::axle_unit("ax", n::iron(), [0.0, 600.0, 370.0], 720.0, 34.0, true));
+                let wc = hw::wheel_carrier("wc", n::iron(), [720.0, 600.0, 370.0], 1.0, 42.0, 140.0);
+                m.add(wc.parts);
+                m.add(hw::suspension_corner("sl", n::iron(), n::steel(), [520.0, 600.0, 540.0], [520.0, 600.0, 370.0], 45.0, 22.0, true));
+                m.add(hw::suspension_corner("sc", n::iron(), n::steel(), [-520.0, 600.0, 540.0], [-520.0, 600.0, 370.0], 45.0, 22.0, false));
+                m.add(hw::vehicle_optics("vo", m_paint, n::rubber(), m_lens, [300.0, 900.0, 600.0], [0.0, 1.0, 0.0], 120.0, 80.0, [1.0, 0.95, 0.8], 3.0));
+
+                // _rigging: grommet_eyelet, pole_collar, guy_rig (ground_stake + rope_span)
+                let grom = rig::grommet_eyelet("gr", n::brass(), [-400.0, -400.0, 40.0], [0.0, 0.0, 1.0], 8.0, 18.0, 4.0);
+                let tarp_tab = block("tt", m_rope, [-440.0, -440.0, 38.0], [-360.0, -360.0, 42.0]);
+                m.add(cut(tarp_tab, [grom.cutter]));
+                m.add(grom.eyelet);
+                let col = rig::pole_collar("pc", n::steel(), [-600.0, -400.0, 1200.0], [0.0, 0.0, 1.0], 31.0, 5.0, [-1.0, -1.0, 0.0]);
+                m.add(col.parts);
+                m.add(rig::guy_rig("grig", m_rope, n::steel(), col.eye_pos, [-1200.0, -1000.0, 0.0], 6.0, 14.0));
+                m
+            "#;
+            let m: Model = e.eval(src).unwrap_or_else(|err| panic!("dl={dl}: {err}"));
+            assert!(m.parts.iter().any(|p| p.name == "g_glass"), "dl={dl}: gauge missing _glass lens");
+            let made = finish(m.parts, m.ports, m.frames).unwrap_or_else(|err| panic!("dl={dl} finish: {err:?}"));
+            assert!(made.parts.iter().all(|p| p.faults().is_empty() && p.volume() > 0.0));
+        }
+        shape::quality::set(prev_tol);
+    }
 }
 
 /// Sides of a round rod, tube or ball of radius r: enough that a facet strays under 0.05 mm from the true circle, so a
 /// close-up shows a round silhouette (a 24 mm chair tube at 16 sides read as a polygon in the review close-ups).
 fn round_sides(r: f64) -> usize {
     let a = (1.0 - 0.05 / r.max(0.1)).clamp(-1.0, 1.0).acos();
-    ((std::f64::consts::PI / a.max(1e-3)).ceil() as usize).clamp(24, 64)
+    let base = ((std::f64::consts::PI / a.max(1e-3)).ceil() as usize).clamp(24, 64);
+    match shape::style::get().sides_cap(r) {
+        Some(cap) => base.min(cap).max(6),
+        None => base,
+    }
 }

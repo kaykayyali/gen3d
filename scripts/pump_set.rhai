@@ -5,7 +5,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a centrifugal pump set of about 1910: snail casing, pedestal bearing, coupling and open-frame motor on a cast baseplate",
+    #{ role: "archetype", makes: "a centrifugal pump set of about 1910: snail casing, pedestal bearing, coupling and open-frame motor on a cast baseplate",
        fits: #{ kind: "machine", min: [1000, 550, 800], max: [1800, 1000, 1500], clear: 800, styles: ["industrial", "old works"], ports: ["in", "out", "power"] },
        units: "mm",
        fields: #{ box: "[width, depth, height] (1200, 700, 1200)", plinth: "height of the concrete under the baseplate (100)", paint: "(oxblood)", trim: "cocks, gland, plates (brass)" },

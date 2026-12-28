@@ -6,7 +6,7 @@ import "_lib" as lib;
 
 fn help() {
     #{
-        makes: "a frame of round tubes joined at named nodes, bent where two meet, welded where more meet; the tubes are one solid, and a branch that butts into a tube running through gets a weld bead (part frame_weld_<node>_<branch>, painted like the frame)",
+        role: "sub_assembly", makes: "a frame of round tubes joined at named nodes, bent where two meet, welded where more meet; the tubes are one solid, and a branch that butts into a tube running through gets a weld bead (part frame_weld_<node>_<branch>, painted like the frame)",
         units: "mm, in the item's own space, z up; place it with pos like any item",
         fields: #{
             nodes: "{name: [x, y, z]} the points the tubes join (needed)",

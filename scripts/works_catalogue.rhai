@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "all old-works part generators stood in rows",
+    #{ role: "scene", makes: "all old-works part generators stood in rows",
        units: "mm",
        fields: #{  },
        example: #{} }

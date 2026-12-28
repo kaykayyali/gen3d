@@ -4,7 +4,7 @@
 // laps 40 onto the wall round the opening and stands 12 proud of it; its lining runs through the wall.
 import "_works" as n;
 fn help() {
-    #{ makes: "a riveted steel casemate door in its frame for a wall opening, with latch dogs, strap hinges and a lock box",
+    #{ role: "archetype", makes: "a riveted steel casemate door in its frame for a wall opening, with latch dogs, strap hinges and a lock box",
        fits: #{ kind: "door", min: [700, 100, 1900], max: [1300, 1000, 2400], clear: 1300, trim: 45, styles: ["industrial", "old works"], ports: [], swings: true },
        moves: "the leaf turns on its hinges",
        units: "mm",

@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "an old slate switchboard on wall stays: meters, knife switches, fuses",
+    #{ role: "archetype", makes: "an old slate switchboard on wall stays: meters, knife switches, fuses",
        fits: #{ kind: "panel", min: [500, 100, 600], max: [1400, 300, 1300], clear: 600, styles: ["industrial", "old works"], ports: ["cable", "feed"] },
        units: "mm",
        fields: #{ box: "[width, depth, height]: handles stand about 30 further out than a depth of 120 (650, 120, 900)", meters: "(3)", switches: "in a row; there are two rows (4)", open: "list of switch numbers that stand open, counted along the rows ([2, 8])", top: "list of [x, y]: glands on top", feed: "[x, y]: gland underneath" },

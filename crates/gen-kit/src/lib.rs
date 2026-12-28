@@ -88,11 +88,14 @@ pub fn make(name: &str, s: &Spec) -> Result<Made, Vec<String>> {
     let mut dice = Dice(s.seed.wrapping_mul(7919).wrapping_add(17));
     for _ in 0..4 { dice.next(); }
     (e.draw)(&mut k, &mut Ask { w, h, m, high, count: s.count, style, rows: &s.rows, dice });
+    if !k.sites.iter().any(|s| s.name == "back" || s.name == "base") {
+        k.sites.push(Site::new("back", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [w, h]));
+    }
     Ok(finish(k.parts, vec![], vec![])?.with(k.sites))
 }
 pub fn help() -> Value {
     let one = |e: &Entry| format!("{}{}{}", e.makes, e.count.map_or(String::new(), |c| format!(". count: {}", c.0)), if e.styles.is_empty() { String::new() } else { format!(". style: {}", e.styles.join(", ")) });
-    json!({"name": "library", "makes": "FINISHED SUB-ASSEMBLIES, each a generator of its own: use its name as gen. They bring their own detail, so place these first and add bare plates and turned pieces only for what is missing",
+    json!({"name": "library", "role": "kit", "makes": "FINISHED SUB-ASSEMBLIES, each a generator of its own: use its name as gen. They bring their own detail, so place these first and add bare plates and turned pieces only for what is missing",
         "units": "mm; each lies on z = 0, centred, and fills exactly its size; on a wall its y points up, on a floor its lower edge is towards the front",
         "spec of every one": "size: [width, height] (needed); high: how far it stands out, leave it out for good proportions; count; style; seed: another number gives other needle positions and the like",
         "gens": ALL.iter().map(|e| (e.name.to_string(), json!(one(e)))).collect::<serde_json::Map<_, _>>(),

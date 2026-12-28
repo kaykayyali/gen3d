@@ -35,6 +35,7 @@ raw = open(glb, "rb").read(); doc = json.loads(raw[20:20 + struct.unpack("<I", r
 marks += doc["asset"].get("extras", {}).get("joins", [])   # where the engine welded or merged: no two parts touch there any more
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene
 bpy.ops.import_scene.gltf(filepath=glb)
+for o in [o for o in list(sc.objects) if o.name.endswith("-colonly")]: bpy.data.objects.remove(o, do_unlink=True)
 obs = [o for o in sc.objects if o.type == "MESH"]
 if want == "auto":
     # what mirrors or lets light through: bake.py names it in the file, for the maps hide it; an unbaked file shows it itself
@@ -86,14 +87,58 @@ def shot(name, d, box, floor=True):
     sc.render.filepath = f"{out}/{name}.png"; bpy.ops.render.render(write_still=True)
 
 
-def buried(d, box):
-    """Whether the eye of this shot sits inside a closed part: the first thing it sees on its way to the middle of the
-    box is the inside of a wall."""
+def _inside_any(eye):
+    """Whether world point `eye` lies inside any closed mesh in `obs`."""
+    deps = bpy.context.evaluated_depsgraph_get()
+    for o in obs:
+        inv = o.matrix_world.inverted()
+        p_loc = inv @ eye
+        bb = [Vector(c) for c in o.bound_box]
+        lo_o = Vector(min(v[i] for v in bb) for i in range(3))
+        hi_o = Vector(max(v[i] for v in bb) for i in range(3))
+        if any(p_loc[i] < lo_o[i] - 1e-4 or p_loc[i] > hi_o[i] + 1e-4 for i in range(3)):
+            continue
+        m3_inv = inv.to_3x3()
+        for wdir in (Vector((0, 0, 1)), Vector((1, 0, 0))):
+            d_loc = (m3_inv @ wdir).normalized()
+            cur, hits, first_back = p_loc, 0, False
+            for step in range(32):
+                ok, loc, n, _ = o.ray_cast(cur, d_loc, depsgraph=deps)
+                if not ok:
+                    break
+                if step == 0 and n.dot(d_loc) > 0:
+                    first_back = True
+                hits += 1
+                cur = loc + d_loc * 1e-4
+            if first_back or (hits % 2 == 1):
+                return True
+    return False
+
+
+def _sight_clear(d, box):
+    """(not_buried, clear_fraction): eye is outside all meshes and sightline to `c` is unobstructed."""
     c, r = (box[0] + box[1]) / 2, (box[1] - box[0]).length / 2
     eye = c + Vector(d).normalized() * r * 1.1 / math.sin(math.atan(12 / 50)) * 0.8
-    way = (c - eye).normalized()
-    hit, _, n, _, o, _ = sc.ray_cast(bpy.context.evaluated_depsgraph_get(), eye, way, distance=(c - eye).length)
-    return bool(hit) and o in obs and (o.matrix_world.to_3x3() @ n).dot(way) > 0
+    if _inside_any(eye):
+        return False, 0.0
+    delta = c - eye
+    dist = delta.length
+    if dist < 1e-6:
+        return True, 1.0
+    way = delta / dist
+    hit, loc, n, _, o, _ = bpy.context.scene.ray_cast(bpy.context.evaluated_depsgraph_get(), eye, way, distance=dist)
+    if not hit or o not in obs:
+        return True, 1.0
+    if (o.matrix_world.to_3x3() @ n).dot(way) > 0:
+        return False, 0.0
+    frac = (loc - eye).length / dist
+    return frac >= 0.78, frac
+
+
+def buried(d, box):
+    """Whether the eye of this shot sits inside a closed part or is blocked before reaching the target."""
+    ok, _ = _sight_clear(d, box)
+    return not ok
 
 
 for n, d in (("front", (-.55, -1.2, .55)), ("back", (.55, 1.2, .5)), ("left", (-1.2, .35, .45)), ("right", (1.2, -.35, .45)), ("top", (.1, -.45, 1.3))):
@@ -158,8 +203,29 @@ for k, c in enumerate(picked):
     # the second side looks from behind the join; in a closed part (a cabinet, a valve body) that eye would sit inside
     # the metal and see black, so it then goes round to the side, and last comes from above
     side = Vector((-out_dir.y, out_dir.x, 0))
-    behind = [-out_dir + Vector((.3, .3, -.2)), side + Vector((0, 0, -.2)), -side + Vector((0, 0, -.2)), out_dir + Vector((.3, .3, .9))]
-    for tag, d in (("a", out_dir + Vector((-.3, -.3, .5))), ("b", next((v for v in behind if not buried(v, (c - half, c + half))), behind[0]))):
+    front_cands = [
+        out_dir + Vector((-.3, -.3, .5)),
+        out_dir + Vector((.3, .3, .6)),
+        side + out_dir * .5 + Vector((0, 0, .55)),
+        -side + out_dir * .5 + Vector((0, 0, .55)),
+        Vector((0, 0, 1)) + out_dir * .25,
+    ]
+    behind = [
+        -out_dir + Vector((.3, .3, .25)),
+        side + Vector((0, 0, .2)),
+        -side + Vector((0, 0, .2)),
+        out_dir + Vector((.3, .3, .9)),
+        side + out_dir * .5 + Vector((0, 0, .45)),
+        -side + out_dir * .5 + Vector((0, 0, .45)),
+        out_dir + Vector((-.3, .3, .45)),
+        Vector((0, 0, 1)) + out_dir * .25,
+    ]
+    def pick_view(cands):
+        for v in cands:
+            if not buried(v, (c - half, c + half)):
+                return v
+        return max(cands, key=lambda v: _sight_clear(v, (c - half, c + half))[1])
+    for tag, d in (("a", pick_view(front_cands)), ("b", pick_view(behind))):
         shot(f"join_{k}_{tag}", d, (c - half, c + half), floor=tag == "a")
 
 

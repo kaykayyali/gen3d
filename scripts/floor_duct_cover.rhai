@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "cover plates over a floor cable duct",
+    #{ role: "archetype", makes: "cover plates over a floor cable duct",
        units: "mm",
        fields: #{ length: "(needed)", width: "(160)", plate: "length of one plate (450)" },
        example: #{ length: 1340, width: 160 } }

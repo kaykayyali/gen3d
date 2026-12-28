@@ -65,7 +65,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     Ok(finish(vec![part], vec![], vec![])?.with(sites))
 }
 pub fn help() -> Value {
-    json!({"name": "turned", "makes": "anything round about an axis: rotor, gear, dial, motor, ring, post, dome, orb", "units": "mm; the axis is z", "fields": {
+    json!({"name": "turned", "role": "primitive", "makes": "anything round about an axis: rotor, gear, dial, motor, ring, post, dome, orb", "units": "mm; the axis is z", "fields": {
         "outline": "[[radius, height], ...] from bottom to top (needed); repeat the first point at the end for a ring with a hole", "teeth": "number of teeth or knurls", "depth": "tooth depth",
         "teeth_from": "only points with a larger radius get teeth", "sides": "3 to 512, default 48; 6 makes a hexagon"},
         "example": {"outline": [[0, 0], [30, 0], [30, 12], [10, 12], [10, 20], [0, 20]], "teeth": 24, "depth": 3, "teeth_from": 20}})

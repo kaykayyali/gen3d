@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a small fuel tank on a column with cap and cock",
+    #{ role: "archetype", makes: "a small fuel tank on a column with cap and cock",
        units: "mm",
        fields: #{ radius: "(112)", length: "(380)", height: "of the middle of the tank (1210)", paint: "of the tank (bone)", trim: "of column and saddle (oxblood)" },
        example: #{ radius: 112, length: 380, height: 1210 } }

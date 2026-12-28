@@ -17,3 +17,4 @@ gen-kit = { path = "../gen-kit" }
 gen-script = { path = "../gen-script" }
 serde.workspace = true
 serde_json.workspace = true
+yaml_serde = "0.10"

@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a concrete foundation block for a machine, with pits",
+    #{ role: "archetype", makes: "a concrete foundation block for a machine, with pits",
        units: "mm",
        fields: #{ size: "[length, width, height] (needed)", pits: "list of [x, y, length, width, depth] cut down from the top", bevel: "chamfer of the top edges (18)" },
        example: #{ size: [2360, 1000, 350], pits: [[-560, 0, 260, 420, 240]] } }

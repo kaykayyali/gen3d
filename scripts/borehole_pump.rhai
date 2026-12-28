@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "an old borehole plunger pump with air vessel, belt-driven from a motor",
+    #{ role: "archetype", makes: "an old borehole plunger pump with air vessel, belt-driven from a motor",
        fits: #{ kind: "machine", min: [700, 500, 1500], max: [1000, 800, 2000], clear: 700, styles: ["industrial", "old works"], ports: ["in", "out", "power", "fire"] },
        units: "mm",
        fields: #{ box: "[width, depth, height] (800, 610, 1800)", suction: "[x, y] where the suction comes out of the floor ([200, -45])", delivery: "[x, y] where the delivery ends at the top ([0, -245])", dn: "size of both, 50 to 100 (100)", fire: "[x, y, z, size] a second outlet with a flange, teed off the delivery, for a fire main (none)" },

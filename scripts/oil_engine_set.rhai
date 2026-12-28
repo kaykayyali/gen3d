@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "an old oil-engine generating set on a sprung bed and a concrete block",
+    #{ role: "archetype", makes: "an old oil-engine generating set on a sprung bed and a concrete block",
        fits: #{ kind: "machine", min: [2300, 1200, 1900], max: [3200, 1600, 2400], clear: 900, styles: ["industrial", "old works"], ports: ["in", "out", "power", "flue"] },
        units: "mm",
        fields: #{ box: "[length along the shaft, depth, height: the silencer ends there] (2400, 1300, 2150)", cylinders: "2 or 3 (2)", flywheel: "radius (640)", flue: "[x, y] of the silencer and its flue ([0, 490])" },

@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a pump valve chest with bolted valve covers",
+    #{ role: "archetype", makes: "a pump valve chest with bolted valve covers",
        units: "mm",
        fields: #{ size: "[width, depth, height] (210, 190, 380)", covers: "(2)", paint: "(steel)", trim: "of the covers (oxblood)" },
        example: #{ size: [210, 190, 380], covers: 2 } }

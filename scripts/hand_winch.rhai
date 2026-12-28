@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "a hand crab winch: cheeks, drum with rope, gear, pawl, two cranks",
+    #{ role: "archetype", makes: "a hand crab winch: cheeks, drum with rope, gear, pawl, two cranks",
        units: "mm",
        fields: #{ width: "between the cheeks (420)", drum: "radius of the drum (90)", height: "of the drum shaft (330)", wraps: "turns of rope on the drum (9)", paint: "of the cheeks (oxblood)" },
        example: #{ width: 420, drum: 90 } }

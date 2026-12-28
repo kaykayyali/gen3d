@@ -2,7 +2,7 @@
 import "_works" as n;
 import "_conn" as c;
 fn help() {
-    #{ makes: "an engine cylinder with head, injector and valve gear",
+    #{ role: "archetype", makes: "an engine cylinder with head, injector and valve gear",
        units: "mm",
        fields: #{ radius: "of the jacket (150)", height: "of the jacket (430)", head: "height of the head (115)", rods: "how far below the foot the push rods end (20)", rod_y: "where they end, y (-190)", exhaust: "y where the exhaust stub ends (330)", water: "[y of the inlet stub, y of the outlet stub] (250, 200)", paint: "of the jacket (steel)", trim: "of the head (oxblood)" },
        example: #{ radius: 150, height: 430 } }
