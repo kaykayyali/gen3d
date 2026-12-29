@@ -237,6 +237,62 @@ swept! {
             }
         }
     };
+    bracket_arm "bracket_arm" |d| {
+        let prof = d.of(&["upsweep_arc", "gooseneck", "angled_knee", "straight"]);
+        let sec = match prof {
+            "upsweep_arc" => d.of(&["round", "octagonal", "box_chamfered", "i_beam"]),
+            "gooseneck" => d.of(&["round", "octagonal", "box_chamfered"]),
+            _ => d.of(&["round", "octagonal", "box_chamfered", "i_beam", "timber_beam"]),
+        };
+        let mat = if sec == "timber_beam" {
+            "timber"
+        } else {
+            d.of(&["galv_steel", "cast_iron", "anodized_alu"])
+        };
+        let root_k = match prof {
+            "gooseneck" => d.of(&["spigot", "bolted_flange", "round_flange"]),
+            _ => d.of(&["bolted_flange", "slip_socket", "round_flange", "spigot"]),
+        };
+        let brace = match root_k {
+            "spigot" | "round_flange" => d.of(&["none", "knee_gusset"]),
+            _ => {
+                if prof == "angled_knee" {
+                    d.of(&["knee_gusset", "none", "under_strut"])
+                } else if prof == "gooseneck" {
+                    d.of(&["none", "knee_gusset"])
+                } else {
+                    d.of(&["under_strut", "over_tie", "knee_gusset", "none"])
+                }
+            }
+        };
+        let rs = if prof == "gooseneck" { d.f(44.0, 72.0) } else { d.f(52.0, 110.0) };
+        let ts = d.f(32.0, rs);
+        let reach = if prof == "gooseneck" { d.f(480.0, 1100.0) } else { d.f(650.0, 2200.0) };
+        let rise = match prof {
+            "gooseneck" => d.f(240.0, 520.0),
+            "straight" => d.f(-80.0, 200.0),
+            _ => d.f(140.0, 620.0),
+        };
+        let tip_k = match prof {
+            "gooseneck" => "drop_pendant",
+            "angled_knee" => d.of(&["flange", "tenon", "drop_pendant"]),
+            _ => d.of(&["tenon", "drop_pendant", "flange", "clevis_lug"]),
+        };
+        let fw = d.f((rs + 76.0).max(150.0), 260.0);
+        let fh = if brace == "under_strut" || brace == "over_tie" {
+            d.f(rs + 160.0, 380.0)
+        } else {
+            d.f((rs + 90.0).max(160.0), 320.0)
+        };
+        let arms = if root_k == "slip_socket" { d.of(&[1, 2]) } else { 1 };
+        json!({
+            "profile_kind": prof, "section": sec, "reach": reach, "rise": rise,
+            "root_size": rs, "tip_size": ts, "arms": arms,
+            "root_kind": root_k, "root_flange_w": fw, "root_flange_h": fh,
+            "brace_kind": brace, "tip_kind": tip_k, "fastener_m": d.of(&[8, 10, 12]),
+            "material_kind": mat
+        })
+    };
     // Phase B2 cargo, mobility & frame sub-assemblies (D-14, D-15, D-10, D-11)
     caster_wheel "caster_wheel" |d| json!({"wheel_d": d.f(70.0, 280.0), "wheel_w": d.f(26.0, 74.0), "swivel_deg": d.f(0.0, 360.0), "brake": d.of(&[true, false]), "mount": d.of(&["plate", "stem"]), "wheel": d.of(&["spoked", "solid"])});
     pallet_skid "pallet_skid" |d| json!({"size": [d.f(650.0, 2200.0), d.f(650.0, 1500.0)], "height": d.f(115.0, 195.0), "material": d.of(&["timber", "steel"]), "runner": d.of(&["block", "stringer"])});

@@ -8,11 +8,11 @@
 # --exact-uv bakes with the original, slower UV packing, for a picture-perfect model; without it the bake warns.
 # --size N passes map size (1024/2048/4096) to bake.py; --worn X overrides wear (0..1); --cpu-bake sets TC_CPU_BAKE=1; --no-cache bypasses stage cache.
 # --full-check also proves the mesh before the bake, slowly: for a new or changed generator, not for every model it makes.
-# --room: the light of the soft pictures. pale (the default) is even, for shapes and paint; dark is a dark room with bright lamps, for
-# bare metal and glass; auto takes dark when over a tenth of the surface is one of these. The square-on faces are lit the same in every room.
+# --room: the light of the soft pictures. auto (the default) takes dark when over a tenth of the surface is bare metal or glass, else pale;
+# pale is even, for shapes and paint; dark is a dark room with bright lamps, for bare metal and glass. The square-on faces are lit the same in every room.
 # blender.sh says where it renders: on a graphics card, of this machine unless LOOK_HOST names another.
 set -e
-HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; FULL=""; NOCACHE=""; SIZE=""; WORN=""; CPU_BAKE=""; ROOM=pale; ARGS=()
+HERE=$(cd "$(dirname "$0")" && pwd); BAKE=""; PREVIEW=""; EXACT=""; FULL=""; NOCACHE=""; SIZE=""; WORN=""; CPU_BAKE=""; ROOM=auto; ARGS=()
 while [ $# -gt 0 ]; do case "$1" in --bake) BAKE="$2"; shift 2;; --size) SIZE="--size $2"; shift 2;; --worn) WORN="--worn $2"; shift 2;; --cpu-bake) CPU_BAKE=1; shift;; --exact-uv) EXACT=--exact-uv; shift;; --full-check) FULL=--full-check; shift;; --no-cache) NOCACHE=--no-cache; shift;; --preview) PREVIEW=1; shift;; --room) ROOM="$2"; shift 2;; *) ARGS+=("$1"); shift;; esac; done
 set -- "${ARGS[@]}"
 case "$ROOM" in pale|dark|auto|studio|night) ;; *) echo "--room is pale, dark, auto, studio or night" >&2; exit 2;; esac

@@ -302,6 +302,31 @@ fn engine() -> Engine {
             f(&steps)?.max(0.0).round() as usize,
         ).map_err(|e| e.into())
     });
+    e.register_fn("validate_pipe_bend", |waypoints: Array, radii: Array, section_depth_mm: Dynamic, min_clr_ratio: Dynamic| -> Result<(), Box<EvalAltResult>> {
+        let rs: Vec<f64> = radii.iter().map(f).collect::<Result<_, _>>()?;
+        poly::validate_pipe_bend(&pts3(&waypoints)?, &rs, f(&section_depth_mm)?, f(&min_clr_ratio)?).map_err(|e| e.into())
+    });
+    e.register_fn("validate_pipe_bend", |waypoints: Array, radius: Dynamic, section_depth_mm: Dynamic, min_clr_ratio: Dynamic| -> Result<(), Box<EvalAltResult>> {
+        let wp = pts3(&waypoints)?;
+        let r = f(&radius)?;
+        let rs = vec![r; wp.len().saturating_sub(2)];
+        poly::validate_pipe_bend(&wp, &rs, f(&section_depth_mm)?, f(&min_clr_ratio)?).map_err(|e| e.into())
+    });
+    e.register_fn("fillet_path_3d", |waypoints: Array, radii: Array, arc_tol_mm: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let rs: Vec<f64> = radii.iter().map(f).collect::<Result<_, _>>()?;
+        let out = poly::fillet_path_3d(&pts3(&waypoints)?, &rs, f(&arc_tol_mm)?).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(out.into_iter().map(|p| Dynamic::from_array(arr(p))).collect())
+    });
+    e.register_fn("fillet_path_3d", |waypoints: Array, radius: Dynamic, arc_tol_mm: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let wp = pts3(&waypoints)?;
+        let r = f(&radius)?;
+        let rs = vec![r; wp.len().saturating_sub(2)];
+        let out = poly::fillet_path_3d(&wp, &rs, f(&arc_tol_mm)?).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(out.into_iter().map(|p| Dynamic::from_array(arr(p))).collect())
+    });
+    e.register_fn("tapered_sweep", |n: &str, m: Material, sec_start: Array, sec_end: Array, path: Array, up_hint: Array| -> Result<Part, Box<EvalAltResult>> {
+        poly::tapered_sweep(n, m, &pts2(&sec_start)?, &pts2(&sec_end)?, &pts3(&path)?, v3(&up_hint)?).map_err(|e| e.into())
+    });
     e.register_fn("surface_frame", |p: &mut Part, near3: Array, up_hint3: Array| -> Result<Dynamic, Box<EvalAltResult>> {
         match poly::surface_frame(p, v3(&near3)?, v3(&up_hint3)?) {
             Some(fr) => {

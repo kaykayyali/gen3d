@@ -1247,6 +1247,298 @@ pub fn tapered_arc_band(
     Ok(out)
 }
 
+/// Shared waypoint + radius + tangent-consumption validation for [`validate_pipe_bend`] and [`fillet_path_3d`].
+/// Returns `(turn_angle_rad, tangent_len_mm, d_in, d_out)` for each interior corner.
+fn check_pipe_tangents(waypoints: &[V3], radii: &[f64]) -> Result<Vec<(f64, f64, V3, V3)>, String> {
+    if waypoints.len() < 2 {
+        return Err(format!(
+            "pipe path needs at least 2 waypoints (got {})",
+            waypoints.len()
+        ));
+    }
+    for (i, w) in waypoints.iter().enumerate() {
+        if !w.iter().all(|c| c.is_finite()) {
+            return Err(format!("waypoint {i} contains non-finite value {w:?}"));
+        }
+    }
+    let expected_r = waypoints.len().saturating_sub(2);
+    if radii.len() != expected_r {
+        return Err(format!(
+            "radii length ({}) must equal interior corner count ({expected_r} for {} waypoints)",
+            radii.len(),
+            waypoints.len()
+        ));
+    }
+    let mut seg_lens = Vec::with_capacity(waypoints.len() - 1);
+    for i in 0..waypoints.len() - 1 {
+        let l = len(sub(waypoints[i + 1], waypoints[i]));
+        if l < 1e-3 {
+            return Err(format!(
+                "segment {i} is too short ({l:.4} mm < 0.001 mm minimum)"
+            ));
+        }
+        seg_lens.push(l);
+    }
+    let mut corners = Vec::with_capacity(expected_r);
+    for k in 0..expected_r {
+        let i = k + 1;
+        let r = radii[k];
+        if !r.is_finite() || r < 0.0 {
+            return Err(format!(
+                "corner {i}: bend radius must be finite and >= 0 mm (got {r})"
+            ));
+        }
+        let d_in = unit(sub(waypoints[i], waypoints[i - 1]));
+        let d_out = unit(sub(waypoints[i + 1], waypoints[i]));
+        let turn = dot(d_in, d_out).clamp(-1.0, 1.0).acos();
+        let t_k = if turn > 1e-3 {
+            let half = turn * 0.5;
+            if half.cos().abs() < 1e-6 {
+                return Err(format!(
+                    "corner {i}: 180 deg reversal cannot be filleted with a single circular arc"
+                ));
+            }
+            let t = r * half.tan();
+            if !t.is_finite() {
+                return Err(format!("corner {i}: tangent length is non-finite for radius {r:.2} mm"));
+            }
+            t
+        } else {
+            0.0
+        };
+        corners.push((turn, t_k, d_in, d_out));
+    }
+    for s in 0..seg_lens.len() {
+        let t_prev = if s == 0 { 0.0 } else { corners[s - 1].1 };
+        let t_next = if s + 1 == seg_lens.len() { 0.0 } else { corners[s].1 };
+        if t_prev + t_next > seg_lens[s] + 1e-6 {
+            return Err(format!(
+                "pipe bend tangent overlap on segment {s}: t_prev ({t_prev:.2} mm) + t_next ({t_next:.2} mm) = {:.2} mm > segment length {:.2} mm",
+                t_prev + t_next,
+                seg_lens[s]
+            ));
+        }
+    }
+    Ok(corners)
+}
+
+/// Validate a 3D bent pipe/boom centerline against minimum bend radius (`min_clr_ratio * section_depth_mm`)
+/// and adjacent tangent consumption (`t_prev + t_next <= seg_len`). `min_clr_ratio = 0.0` permits sharp miters.
+pub fn validate_pipe_bend(
+    waypoints: &[V3],
+    radii: &[f64],
+    section_depth_mm: f64,
+    min_clr_ratio: f64,
+) -> Result<(), String> {
+    if !section_depth_mm.is_finite() || section_depth_mm < 0.0 {
+        return Err(format!(
+            "validate_pipe_bend: section_depth_mm must be finite and >= 0 (got {section_depth_mm})"
+        ));
+    }
+    if !min_clr_ratio.is_finite() || min_clr_ratio < 0.0 {
+        return Err(format!(
+            "validate_pipe_bend: min_clr_ratio must be finite and >= 0 (got {min_clr_ratio})"
+        ));
+    }
+    let corners = check_pipe_tangents(waypoints, radii)?;
+    let min_r = min_clr_ratio * section_depth_mm;
+    for (k, &(turn, _, _, _)) in corners.iter().enumerate() {
+        if turn > 1e-3 && radii[k] < min_r - 1e-6 {
+            return Err(format!(
+                "pipe bend violation at corner {}: bend radius {:.2} mm < minimum {:.2} mm ({min_clr_ratio:.2} * section_depth {section_depth_mm:.1} mm)",
+                k + 1,
+                radii[k],
+                min_r
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Replace each interior corner of a 3D polyline with an exact tangent circular arc whose
+/// chord-sagitta error stays `<= arc_tol_mm.max(0.25)`. Refuses overlapping tangents (never clamps `radii`).
+pub fn fillet_path_3d(
+    waypoints: &[V3],
+    radii: &[f64],
+    arc_tol_mm: f64,
+) -> Result<Vec<V3>, String> {
+    if !arc_tol_mm.is_finite() || arc_tol_mm <= 0.0 {
+        return Err(format!("fillet_path_3d: arc_tol_mm must be finite and > 0 (got {arc_tol_mm})"));
+    }
+    let corners = check_pipe_tangents(waypoints, radii)?;
+    let tol = arc_tol_mm.max(0.25);
+    let push_uniq = |out: &mut Vec<V3>, pt: V3| {
+        if out.last().is_none_or(|&prev| len(sub(pt, prev)) > 1e-4) {
+            out.push(pt);
+        }
+    };
+    let mut out = Vec::with_capacity(waypoints.len() * 8);
+    out.push(waypoints[0]);
+    for (k, &(turn, t_k, d_in, d_out)) in corners.iter().enumerate() {
+        let p = waypoints[k + 1];
+        let r = radii[k];
+        if turn <= 1e-3 || r <= 1e-4 {
+            push_uniq(&mut out, p);
+            continue;
+        }
+        let u_raw = sub(d_out, mul(d_in, dot(d_out, d_in)));
+        let u_plane = unit(u_raw);
+        let p_start = sub(p, mul(d_in, t_k));
+        let center = crate::add(p_start, mul(u_plane, r));
+        let e0 = mul(u_plane, -1.0);
+        let cos_max = (1.0 - tol / r).clamp(-1.0, 1.0);
+        let dphi_max = (2.0 * cos_max.acos()).max(1e-4);
+        let min_steps = (turn / dphi_max).ceil() as usize;
+        let steps = crate::quality::steps(min_steps.clamp(2, 64), r, turn).clamp(2, 96);
+        for s in 0..=steps {
+            let phi = turn * (s as f64 / steps as f64);
+            let (sp, cp) = phi.sin_cos();
+            let q = crate::add(center, crate::add(mul(e0, r * cp), mul(d_in, r * sp)));
+            push_uniq(&mut out, q);
+        }
+    }
+    push_uniq(&mut out, *waypoints.last().unwrap());
+    Ok(out)
+}
+
+/// Sweep a linearly tapered 2D cross-section (`sec_start` -> `sec_end` by arc length) along a 3D path
+/// using rotation-minimizing parallel-transport frames seeded from `up_hint` (never calls `side()` mid-path,
+/// so vertical `180°` goosenecks through `[0, 0, ±1]` stay twist-free). Delegates to [`loft_frames`].
+pub fn tapered_sweep(
+    name: &str,
+    material: Material,
+    sec_start: &[P2],
+    sec_end: &[P2],
+    path: &[V3],
+    up_hint: V3,
+) -> Result<Part, String> {
+    if path.len() < 2 {
+        return Err(format!("tapered_sweep '{name}': path needs at least 2 points (got {})", path.len()));
+    }
+    for (i, w) in path.iter().enumerate() {
+        if !w.iter().all(|c| c.is_finite()) {
+            return Err(format!("tapered_sweep '{name}': path point {i} is non-finite {w:?}"));
+        }
+    }
+    if !up_hint.iter().all(|c| c.is_finite()) || len(up_hint) < 1e-6 {
+        return Err(format!("tapered_sweep '{name}': up_hint must be finite and non-zero (got {up_hint:?})"));
+    }
+    if sec_start.len() < 3 || sec_start.len() != sec_end.len() {
+        return Err(format!(
+            "tapered_sweep '{name}': sec_start ({}) and sec_end ({}) must have matching vertex counts >= 3",
+            sec_start.len(),
+            sec_end.len()
+        ));
+    }
+    for i in 0..path.len() - 1 {
+        if len(sub(path[i + 1], path[i])) < 1e-6 {
+            return Err(format!("tapered_sweep '{name}': duplicate consecutive path points at index {i}"));
+        }
+    }
+    let mut s0 = sec_start.to_vec();
+    let mut s1 = sec_end.to_vec();
+    if area2(&s0).abs() < 1e-6 || area2(&s1).abs() < 1e-6 {
+        return Err(format!("tapered_sweep '{name}': start or end cross-section has zero area"));
+    }
+    if area2(&s0) < 0.0 { s0.reverse(); }
+    if area2(&s1) < 0.0 { s1.reverse(); }
+    if self_intersects(&s0) || self_intersects(&s1) {
+        return Err(format!("tapered_sweep '{name}': cross-section crosses itself"));
+    }
+
+    let m = path.len();
+    let n = s0.len();
+    let mut s_arc = vec![0.0; m];
+    for i in 1..m {
+        s_arc[i] = s_arc[i - 1] + len(sub(path[i], path[i - 1]));
+    }
+    let s_total = s_arc[m - 1].max(1e-6);
+
+    let mut tans = Vec::with_capacity(m);
+    for i in 0..m {
+        let t = if i == 0 {
+            unit(sub(path[1], path[0]))
+        } else if i + 1 == m {
+            unit(sub(path[m - 1], path[m - 2]))
+        } else {
+            let d_in = unit(sub(path[i], path[i - 1]));
+            let d_out = unit(sub(path[i + 1], path[i]));
+            let sum = crate::add(d_in, d_out);
+            if len(sum) < 1e-6 { d_in } else { unit(sum) }
+        };
+        tans.push(t);
+    }
+
+    // Seed orthonormal right-handed frame at path[0] from up_hint
+    let z0 = tans[0];
+    let uh = unit(up_hint);
+    let y0 = if dot(uh, z0).abs() > 0.99 {
+        crate::side(z0)
+    } else {
+        unit(sub(uh, mul(z0, dot(uh, z0))))
+    };
+    let x0 = unit(crate::cross(y0, z0));
+    let mut frs = Vec::with_capacity(m);
+    frs.push(Frame { o: path[0], x: x0, y: y0, z: z0 });
+
+    // Parallel-transport (double reflection) forward — never flips mid-path
+    for i in 1..m {
+        let prev = frs[i - 1];
+        let v1 = sub(path[i], path[i - 1]);
+        let c1 = dot(v1, v1).max(1e-18);
+        let rx = sub(prev.x, mul(v1, 2.0 / c1 * dot(v1, prev.x)));
+        let rt = sub(prev.z, mul(v1, 2.0 / c1 * dot(v1, prev.z)));
+        let v2 = sub(tans[i], rt);
+        let c2 = dot(v2, v2);
+        let x_raw = if c2 < 1e-18 { rx } else { sub(rx, mul(v2, 2.0 / c2 * dot(v2, rx))) };
+        let x = unit(sub(x_raw, mul(tans[i], dot(x_raw, tans[i]))));
+        let y = unit(crate::cross(tans[i], x));
+        frs.push(Frame { o: path[i], x, y, z: tans[i] });
+    }
+
+    // Build linearly interpolated + planar-mitered rings
+    let mut rings: Vec<(Frame, Vec<P2>)> = Vec::with_capacity(m);
+    for i in 0..m {
+        let u = s_arc[i] / s_total;
+        let sec: Vec<P2> = (0..n)
+            .map(|k| [s0[k][0] + (s1[k][0] - s0[k][0]) * u, s0[k][1] + (s1[k][1] - s0[k][1]) * u])
+            .collect();
+        if i == 0 || i + 1 == m {
+            rings.push((frs[i], sec));
+            continue;
+        }
+        let d_in = unit(sub(path[i], path[i - 1]));
+        let d_out = unit(sub(path[i + 1], path[i]));
+        let cos_bend = dot(d_in, d_out).clamp(-1.0, 1.0);
+        let half_cos = ((1.0 + cos_bend) * 0.5).max(0.0).sqrt();
+        if half_cos > 0.9999 {
+            rings.push((frs[i], sec));
+            continue;
+        }
+        let stretch = (1.0 / half_cos.max(0.4)).min(2.5);
+        let bend_3d = sub(d_out, d_in);
+        let bx = dot(bend_3d, frs[i].x);
+        let by = dot(bend_3d, frs[i].y);
+        let bl = bx.hypot(by);
+        if bl < 1e-9 {
+            rings.push((frs[i], sec));
+            continue;
+        }
+        let (ux, uy) = (bx / bl, by / bl);
+        let mitered: Vec<P2> = sec
+            .iter()
+            .map(|&[x, y]| {
+                let proj = x * ux + y * uy;
+                let add_p = proj * (stretch - 1.0);
+                [x + add_p * ux, y + add_p * uy]
+            })
+            .collect();
+        rings.push((frs[i], mitered));
+    }
+
+    loft_frames(name, material, &rings, true)
+}
+
 /// K11: Connected multi-row conformal tire tread wrapped onto a toroidal/cylindrical tire carcass (`+X` axle at `[0,0,0]`).
 /// Produces interleaved central and shoulder lug patterns with tapered grooves, root fillets, and outer radius `<= outer_r`.
 pub fn conformal_tread(
@@ -1673,5 +1965,73 @@ mod tests {
         assert!(tapered_arc_band("b", FITTING, 80.0, 80.0, 100.0, 8.0, 0.0, 5.0, 12).is_err());
         assert!(tapered_arc_band("b", FITTING, 80.0, 80.0, 100.0, 8.0, 0.0, 365.0, 12).is_err());
         assert!(tapered_arc_band("b", FITTING, 80.0, 80.0, 100.0, 8.0, 0.0, 180.0, 3).is_err());
+    }
+
+    #[test]
+    fn validate_pipe_bend_and_fillet_path_3d_red_and_green() {
+        // Green: 90 deg bend with valid radius and plenty of tangent length
+        let wp = [[0.0, 0.0, 0.0], [0.0, 0.0, 400.0], [0.0, 300.0, 400.0]];
+        assert!(validate_pipe_bend(&wp, &[120.0], 60.0, 1.5).is_ok());
+        // Green: sharp miter allowed when min_clr_ratio == 0.0
+        assert!(validate_pipe_bend(&wp, &[0.0], 60.0, 0.0).is_ok());
+        // Green: 2-waypoint straight line with empty radii
+        assert!(validate_pipe_bend(&[[0.0, 0.0, 0.0], [0.0, 0.0, 200.0]], &[], 60.0, 1.5).is_ok());
+
+        // Red: bend radius below minimum ratio (60 < 1.5 * 60 = 90)
+        let err_r = validate_pipe_bend(&wp, &[60.0], 60.0, 1.5).unwrap_err();
+        assert!(err_r.contains("60.00") && err_r.contains("90.00") && err_r.contains("corner 1"), "bad r err: {err_r}");
+
+        // Red: overlapping tangents on short middle segment
+        let wp_short = [[0.0, 0.0, 0.0], [0.0, 0.0, 200.0], [0.0, 150.0, 200.0], [0.0, 150.0, 400.0]];
+        let err_t = validate_pipe_bend(&wp_short, &[100.0, 100.0], 40.0, 1.5).unwrap_err();
+        assert!(err_t.contains("segment 1") && err_t.contains("200.00") && err_t.contains("150.00"), "bad t err: {err_t}");
+        assert!(fillet_path_3d(&wp_short, &[100.0, 100.0], 1.0).is_err());
+
+        // Green: fillet_path_3d emits exact tangent circular arc of radius 120 mm
+        let arc = fillet_path_3d(&wp, &[120.0], 1.0).unwrap();
+        assert!(arc.len() >= 6, "expected filleted arc vertices, got {}", arc.len());
+        let center = [0.0, 120.0, 280.0];
+        for p in &arc[1..arc.len() - 1] {
+            let d = len(sub(*p, center));
+            assert!((d - 120.0).abs() < 1e-4, "arc point {p:?} off radius 120 by {}", (d - 120.0).abs());
+        }
+        // Straight endpoints preserved
+        assert!(len(sub(arc[0], wp[0])) < 1e-6 && len(sub(*arc.last().unwrap(), wp[2])) < 1e-6);
+    }
+
+    #[test]
+    fn tapered_sweep_gooseneck_through_vertical_is_closed_and_twist_free() {
+        // 180 deg vertical gooseneck: starts along +Z, passes through +Y (and test another passing through [0,0,1]!)
+        let wp = [
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 250.0],
+            [0.0, 320.0, 250.0],
+            [0.0, 320.0, 0.0],
+        ];
+        let path = fillet_path_3d(&wp, &[140.0, 140.0], 1.0).unwrap();
+        let rect_s = [[-22.0, -34.0], [22.0, -34.0], [22.0, 34.0], [-22.0, 34.0]];
+        let rect_e = [[-15.0, -22.0], [15.0, -22.0], [15.0, 22.0], [-15.0, 22.0]];
+        let goose = tapered_sweep("goose", FITTING, &rect_s, &rect_e, &path, [0.0, 1.0, 0.0]).unwrap();
+        assert!(goose.faults().is_empty(), "gooseneck faults: {:?}", goose.faults());
+        assert!(goose.volume() > 0.0);
+
+        // Also test a path starting vertical along +Z and arcing straight back along -Z (crosses tangent=[0,0,1])
+        let wp_v = [
+            [0.0, 0.0, 0.0],
+            [0.0, 200.0, 0.0],
+            [0.0, 200.0, 280.0],
+            [0.0, -100.0, 280.0],
+        ];
+        let path_v = fillet_path_3d(&wp_v, &[120.0, 120.0], 1.0).unwrap();
+        let goose_v = tapered_sweep("goose_v", FITTING, &rect_s, &rect_e, &path_v, [0.0, 0.0, 1.0]).unwrap();
+        assert!(goose_v.faults().is_empty(), "vertical gooseneck faults: {:?}", goose_v.faults());
+        assert!(goose_v.volume() > 0.0);
+        // Check zero twist: vertices at end cap should have |x| == 15.0 (never rotated into |x| == 22..34!)
+        let end_xs: Vec<f64> = goose_v.v.iter().rev().take(4).map(|v| v[0].abs()).collect();
+        assert!(end_xs.iter().all(|&x| (x - 15.0).abs() < 0.05), "unexpected end-cap twist: {end_xs:?}");
+
+        // Red: mismatched section lengths & zero up_hint
+        assert!(tapered_sweep("bad", FITTING, &rect_s, &rect_e[..3], &path, [0.0, 1.0, 0.0]).is_err());
+        assert!(tapered_sweep("bad", FITTING, &rect_s, &rect_e, &path, [0.0, 0.0, 0.0]).is_err());
     }
 }
