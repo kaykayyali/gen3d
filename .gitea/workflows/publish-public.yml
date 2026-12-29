@@ -1,5 +1,5 @@
 # Publishes a clean, history-scrubbed snapshot of main to the public GitHub repository.
-# Requires repository secret GITHUB_PUBLIC_TOKEN (fine-grained PAT on github.com/kaykayyali/gen3d
+# Requires repository secret GH_PUBLIC_TOKEN (fine-grained PAT on github.com/kaykayyali/gen3d
 # with Contents: Read and write + Workflows: Read and write).
 name: publish-public
 on:
@@ -74,24 +74,24 @@ jobs:
         if: ${{ inputs.dry_run != true }}
         shell: bash
         env:
-          GITHUB_PUBLIC_TOKEN: ${{ secrets.GITHUB_PUBLIC_TOKEN }}
+          GH_PUBLIC_TOKEN: ${{ secrets.GH_PUBLIC_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           SHORT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [ -z "${GITHUB_PUBLIC_TOKEN:-}" ]; then
+          if [ -z "${GH_PUBLIC_TOKEN:-}" ]; then
             if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-              echo "ERROR: GITHUB_PUBLIC_TOKEN secret is not set." >&2
+              echo "ERROR: GH_PUBLIC_TOKEN secret is not set." >&2
               exit 1
             fi
-            echo "GITHUB_PUBLIC_TOKEN secret is not set; skipping GitHub publish."
+            echo "GH_PUBLIC_TOKEN secret is not set; skipping GitHub publish."
             exit 0
           fi
 
           PUB=/tmp/gen3d-public
           GH=/tmp/gh-repo
           rm -rf "$GH"
-          REPO_URL="https://x-access-token:${GITHUB_PUBLIC_TOKEN}@github.com/kaykayyali/gen3d.git"
+          REPO_URL="https://x-access-token:${GH_PUBLIC_TOKEN}@github.com/kaykayyali/gen3d.git"
 
           LS_OUT="$(git ls-remote --heads "$REPO_URL" main)"
           if [ -n "$LS_OUT" ]; then
