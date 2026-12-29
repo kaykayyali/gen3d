@@ -19,6 +19,7 @@ fn help() {
            handhole: "access opening: none, recessed_oval, or recessed_rect (recessed_oval; none for timber)",
            top_kind: "top termination: tenon, flange, socket, or cap (tenon)",
            mount_rings: "optional array of fractional (0..1) or absolute mm heights for clamp collar bands ([])",
+           ring_band: "true to draw solid clamp collar band and ears at mount_rings; false emits bare-shaft datum ports for external clamp_collar (true)",
            radial_sites: "true to emit face_<i>_back/_left/_right sites in addition to face_<i>_front (false)",
            paint: "optional paint override name from _works palette",
            trim: "optional fastener/hardware trim paint override (bright)"
@@ -173,7 +174,7 @@ fn make(s) {
     n::fields(s, [
         "height", "base_r", "top_r", "section", "profile",
         "base_kind", "material_kind", "handhole", "top_kind",
-        "mount_rings", "radial_sites", "paint", "trim"
+        "mount_rings", "ring_band", "radial_sites", "paint", "trim"
     ]);
 
     let height = n::opt(s, "height", 6000.0);
@@ -186,6 +187,12 @@ fn make(s) {
     let handhole = n::opt(s, "handhole", def_hh);
     let top_kind = n::opt(s, "top_kind", "tenon");
     let radial_sites = if s.contains("radial_sites") && s.radial_sites != () { s.radial_sites } else { false };
+    let ring_band = if s.contains("ring_band") && s.ring_band != () {
+        if s.ring_band.type_of() != "bool" {
+            throw `structural_post: ring_band must be a boolean (got ${s.ring_band})`;
+        }
+        s.ring_band
+    } else { true };
 
     // ---- 1. Strict parameter validation & actionable refusals
     if height < 600.0 || height > 12000.0 {
@@ -686,25 +693,31 @@ fn make(s) {
     for i in 0..ring_zs.len() {
         let rz = ring_zs[i];
         let rr = radius_at(rz, profile, base_r, top_r, shaft_z0, shaft_z1, step_z);
-        let band_t = n::hi(8.0, n::lo(16.0, rr * 0.14));
-        let band_h = 46.0;
-        let sides = if section == "octagonal" { 8 } else if section == "hex" { 6 } else if dl >= 2 { 24 } else { 16 };
-        if section == "h_beam" {
-            m.add(extrude_beveled(`ring_band_${i}`, m_hw, chamfer_rect(rr + band_t, rr + band_t, rr * 0.12), band_h, 2.5).moved([0.0, 0.0, rz - band_h * 0.5]));
+        if ring_band {
+            let band_t = n::hi(8.0, n::lo(16.0, rr * 0.14));
+            let band_h = 46.0;
+            let sides = if section == "octagonal" { 8 } else if section == "hex" { 6 } else if dl >= 2 { 24 } else { 16 };
+            if section == "h_beam" {
+                m.add(extrude_beveled(`ring_band_${i}`, m_hw, chamfer_rect(rr + band_t, rr + band_t, rr * 0.12), band_h, 2.5).moved([0.0, 0.0, rz - band_h * 0.5]));
+            } else {
+                m.add(lathe(`ring_band_${i}`, m_hw, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [
+                    [0.0, rz - band_h * 0.5],
+                    [rr + band_t, rz - band_h * 0.5],
+                    [rr + band_t, rz + band_h * 0.5],
+                    [0.0, rz + band_h * 0.5]
+                ], sides));
+            }
+            // Twin clamping ears + bolts via mirror_pair
+            let ear = block(`ring_ear_${i}`, m_hw, [rr + band_t - 4.0, -14.0, rz - 18.0], [rr + band_t + 18.0, 14.0, rz + 18.0]);
+            m.add(mirror_pair(ear, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+            let rb = hex_bolt_washer(`ring_bolt_${i}`, m_fast, [rr + band_t + 18.0, 0.0, rz], [1.0, 0.0, 0.0], 10.0, dl);
+            m.add(mirror_pair(rb, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+            let outer_r = rr + band_t;
+            m.port(`ring_${i}`, [0.0, 0.0, rz], [0.0, 0.0, 1.0], #{ kind: "mount_ring", size: outer_r * 2.0, gender: "male", radius: outer_r });
         } else {
-            m.add(lathe(`ring_band_${i}`, m_hw, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [
-                [0.0, rz - band_h * 0.5],
-                [rr + band_t, rz - band_h * 0.5],
-                [rr + band_t, rz + band_h * 0.5],
-                [0.0, rz + band_h * 0.5]
-            ], sides));
+            // Bare-shaft datum port for external clamp_collar (no pre-built solid band or ears)
+            m.port(`ring_${i}`, [0.0, 0.0, rz], [0.0, 0.0, 1.0], #{ kind: "mount_ring", size: rr * 2.0, gender: "male", radius: rr });
         }
-        // Twin clamping ears + bolts via mirror_pair
-        let ear = block(`ring_ear_${i}`, m_hw, [rr + band_t - 4.0, -14.0, rz - 18.0], [rr + band_t + 18.0, 14.0, rz + 18.0]);
-        m.add(mirror_pair(ear, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-        let rb = hex_bolt_washer(`ring_bolt_${i}`, m_fast, [rr + band_t + 18.0, 0.0, rz], [1.0, 0.0, 0.0], 10.0, dl);
-        m.add(mirror_pair(rb, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-        m.port(`ring_${i}`, [0.0, 0.0, rz], [0.0, 0.0, 1.0], #{ kind: "mount_ring", size: rr * 2.0, gender: "female", radius: rr + band_t });
     }
 
     // ---- 8. Top termination & typed `top` Port
@@ -789,8 +802,10 @@ fn make(s) {
     if hh_lo >= 0.0 {
         blocked.push([hh_lo - 40.0, hh_hi + 40.0]);
     }
-    for rz in ring_zs {
-        blocked.push([rz - 35.0, rz + 35.0]);
+    if ring_band {
+        for rz in ring_zs {
+            blocked.push([rz - 35.0, rz + 35.0]);
+        }
     }
     // Sort blocked intervals by start Z (insertion sort; portable across Rhai versions)
     for i in 1..blocked.len() {
@@ -850,7 +865,8 @@ fn make(s) {
         material_kind: mat_kind,
         handhole: handhole,
         top_kind: top_kind,
-        mount_rings: ring_zs
+        mount_rings: ring_zs,
+        ring_band: ring_band
     });
     m
 }

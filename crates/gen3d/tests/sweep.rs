@@ -199,6 +199,44 @@ swept! {
     path_deck "path_deck" |d| json!({"mode": d.of(&["road_2lane", "rail_track", "conveyor_bed"]), "length": d.f(1500.0, 6000.0), "turn_deg": d.of(&[-60.0, -30.0, 0.0, 30.0, 60.0]), "curbs": d.of(&[true, false]), "markings": d.of(&[true, false])});
     pole_mast "pole_mast" |d| json!({"height": d.f(2600.0, 10000.0), "base_r": d.f(85.0, 200.0), "material": d.of(&["galv", "steel", "timber"]), "base": d.of(&["octagon", "round", "flanged"]), "arm": d.of(&["none", "cantilever", "double", "cross_arm"]), "access_hatch": d.of(&[true, false])});
     structural_post "structural_post" |d| { let mat = d.of(&["galv_steel", "painted_steel", "cast_iron", "concrete", "timber"]); let sec = if mat == "timber" { d.of(&["round", "octagonal", "hex", "square_chamfered"]) } else if mat == "concrete" { d.of(&["round", "octagonal", "hex", "square_chamfered", "fluted"]) } else { d.of(&["round", "octagonal", "hex", "square_chamfered", "fluted", "h_beam"]) }; let prof = if sec == "h_beam" { d.of(&["straight", "stepped"]) } else { d.of(&["tapered", "stepped", "straight"]) }; let base_k = if mat == "timber" { d.of(&["timber_shoe", "concrete_collar", "flanged_plate"]) } else if mat == "concrete" || mat == "cast_iron" { d.of(&["flanged_plate", "pedestal_plinth", "concrete_collar"]) } else { d.of(&["flanged_plate", "pedestal_plinth", "concrete_collar", "timber_shoe"]) }; let hh = if mat == "timber" { "none" } else { d.of(&["none", "recessed_oval", "recessed_rect"]) }; let br = d.f(75.0, 220.0); let h = d.f(1800.0, 9000.0); json!({"height": h, "base_r": br, "section": sec, "profile": prof, "base_kind": base_k, "material_kind": mat, "handhole": hh, "top_kind": d.of(&["tenon", "flange", "socket", "cap"])}) };
+    fastened_plate "fastened_plate" |d| {
+        let form = d.of(&["flat_plate", "clamp_collar", "gusset_bracket"]);
+        let mat = d.of(&["galv_steel", "painted_steel", "cast_iron", "anodized_alu"]);
+        match form {
+            "clamp_collar" => {
+                let cm = d.of(&["split_two_bolt", "u_bolt_saddle"]);
+                let sec = if cm == "u_bolt_saddle" { d.of(&["round", "octagonal", "hex"]) } else { d.of(&["round", "octagonal", "hex", "square_chamfered"]) };
+                let db = d.f(80.0, 280.0);
+                let dt = (db - d.f(0.0, 12.0)).max(60.0);
+                let h = d.f(70.0, 180.0);
+                let pw = d.f((db * 0.65).max(90.0), (db * 1.15).min(360.0));
+                let ph = d.f((h * 1.1).max(110.0), (h * 1.8).min(360.0));
+                json!({"form": form, "clamp_mode": cm, "shaft_section": sec, "shaft_d_bot": db, "shaft_d_top": dt, "height": h, "thickness": d.f(8.0, 20.0), "pad_w": pw, "pad_h": ph, "fastener_m": d.of(&[8, 10, 12, 16]), "gasket": cm == "split_two_bolt" && d.of(&[true, false]), "material_kind": mat})
+            }
+            "gusset_bracket" => {
+                let w = d.f(180.0, 420.0);
+                let h = d.f(180.0, 420.0);
+                let rk = d.of(&["shelf", "round_socket", "rect_socket"]);
+                let rd = d.f(36.0, 90.0);
+                let sd = d.f((rd + 40.0).max(110.0), 280.0);
+                let fk = d.of(&["hex_bolt_washer", "socket_cap", "rivet_domed", "anchor_stud"]);
+                let fm = d.of(&[8, 10, 12]);
+                let cb = fk == "socket_cap" && d.of(&[true, false]);
+                let t = if cb { d.f(fm as f64 + 4.0, 32.0) } else { d.f(10.0, 28.0) };
+                json!({"form": form, "shape": d.of(&["rect_chamfered", "rect_rounded", "octagonal", "round"]), "width": w, "height": h, "thickness": t, "fastener_kind": fk, "fastener_m": fm, "pattern": d.of(&["corners", "perimeter"]), "cols": d.of(&[2, 3, 4]), "rows": d.of(&[2, 3, 4]), "counterbore": cb, "gasket": d.of(&[true, false]), "receiver_kind": rk, "receiver_d": rd, "shelf_d": sd, "shelf_t": d.f(8.0, 18.0), "gussets": d.of(&[2, 4]), "material_kind": mat})
+            }
+            _ => {
+                let w = d.f(140.0, 400.0);
+                let h = d.f(140.0, 400.0);
+                let fk = d.of(&["hex_bolt_washer", "socket_cap", "rivet_domed", "anchor_stud"]);
+                let fm = d.of(&[6, 8, 10, 12, 16]);
+                let cb = fk == "socket_cap" && d.of(&[true, false]);
+                let t = if cb { d.f(fm as f64 + 4.0, 36.0) } else { d.f(8.0, 30.0) };
+                let pat = d.of(&["corners", "perimeter", "grid", "circle"]);
+                json!({"form": form, "shape": d.of(&["rect_chamfered", "rect_rounded", "octagonal", "round"]), "width": w, "height": h, "thickness": t, "fastener_kind": fk, "fastener_m": fm, "pattern": pat, "cols": d.of(&[2, 3, 4]), "rows": d.of(&[2, 3, 4]), "bolt_count": d.of(&[4, 6, 8]), "counterbore": cb, "gasket": d.of(&[true, false]), "boss_h": d.of(&[0.0, 10.0, 18.0]), "gussets": d.of(&[0, 2]), "material_kind": mat})
+            }
+        }
+    };
     // Phase B2 cargo, mobility & frame sub-assemblies (D-14, D-15, D-10, D-11)
     caster_wheel "caster_wheel" |d| json!({"wheel_d": d.f(70.0, 280.0), "wheel_w": d.f(26.0, 74.0), "swivel_deg": d.f(0.0, 360.0), "brake": d.of(&[true, false]), "mount": d.of(&["plate", "stem"]), "wheel": d.of(&["spoked", "solid"])});
     pallet_skid "pallet_skid" |d| json!({"size": [d.f(650.0, 2200.0), d.f(650.0, 1500.0)], "height": d.f(115.0, 195.0), "material": d.of(&["timber", "steel"]), "runner": d.of(&["block", "stringer"])});

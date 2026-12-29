@@ -356,6 +356,157 @@ pub fn validate_fastener_pattern(
     Ok(())
 }
 
+/// Validate counterbore floor thickness (`plate_t >= socket_k + 2.5 mm`) and ensure every fastener's
+/// washer/head envelope plus `2.0 mm` tool clearance stays clear of obstacle AABBs `(lo, hi)`.
+pub fn validate_fastener_clearance(
+    points: &[V3],
+    normal: V3,
+    size_m: f64,
+    kind: &str,
+    plate_t: f64,
+    counterbore: bool,
+    obstacles: &[(V3, V3)],
+) -> Result<(), String> {
+    let spec = iso_bolt_spec(size_m)?;
+    let n = check_normal(normal, "validate_fastener_clearance")?;
+    let (env_r, head_top) = match kind {
+        "hex_bolt_washer" => (spec.washer_od * 0.5, spec.washer_t + spec.head_h),
+        "anchor_stud" => (spec.washer_od * 0.5, spec.washer_t + spec.nut_h + spec.m * 0.5),
+        "socket_cap" => (spec.socket_d * 0.5, if counterbore { 1.0 } else { spec.socket_k }),
+        "rivet_domed" => (spec.rivet_d * 0.5, spec.rivet_h),
+        other => {
+            return Err(format!(
+                "validate_fastener_clearance: unknown fastener kind '{other}'; expected hex_bolt_washer, anchor_stud, socket_cap, or rivet_domed"
+            ));
+        }
+    };
+    if counterbore && kind == "socket_cap" {
+        let min_t = spec.socket_k + 2.5;
+        if !plate_t.is_finite() || plate_t < min_t - 1e-6 {
+            return Err(format!(
+                "counterbore floor violation (M{} socket_cap): plate_t {plate_t:.2} mm < required {min_t:.2} mm (socket_k {:.1} + 2.5 mm margin)",
+                spec.m as i32, spec.socket_k
+            ));
+        }
+    }
+    let tool_margin = 2.0;
+    let req_r = env_r + tool_margin;
+    let fr = crate::Xf::face(n);
+    let n_lo = if counterbore && kind == "socket_cap" { -spec.socket_k } else { -0.5 };
+    let n_hi = head_top.max(1.0);
+
+    for (fi, &p) in points.iter().enumerate() {
+        for (oi, &(lo, hi)) in obstacles.iter().enumerate() {
+            let (mut u_lo, mut u_hi) = (f64::MAX, f64::MIN);
+            let (mut v_lo, mut v_hi) = (f64::MAX, f64::MIN);
+            let (mut z_lo, mut z_hi) = (f64::MAX, f64::MIN);
+            for sx in [lo[0], hi[0]] {
+                for sy in [lo[1], hi[1]] {
+                    for sz in [lo[2], hi[2]] {
+                        let d = sub([sx, sy, sz], p);
+                        let u = crate::dot(d, fr.x);
+                        let v = crate::dot(d, fr.y);
+                        let z = crate::dot(d, fr.z);
+                        u_lo = u_lo.min(u);
+                        u_hi = u_hi.max(u);
+                        v_lo = v_lo.min(v);
+                        v_hi = v_hi.max(v);
+                        z_lo = z_lo.min(z);
+                        z_hi = z_hi.max(z);
+                    }
+                }
+            }
+            if z_hi < n_lo || z_lo > n_hi {
+                continue;
+            }
+            let du = if 0.0 < u_lo { u_lo } else if 0.0 > u_hi { -u_hi } else { 0.0 };
+            let dv = if 0.0 < v_lo { v_lo } else if 0.0 > v_hi { -v_hi } else { 0.0 };
+            let dist_c = du.hypot(dv);
+            if dist_c < req_r - 1e-6 {
+                let gap = dist_c - env_r;
+                return Err(format!(
+                    "fastener clearance violation (M{} {kind}): fastener {fi} at ({:.1}, {:.1}, {:.1}) vs obstacle {oi} has gap {gap:.2} mm (center dist {dist_c:.2} mm) < required {tool_margin:.2} mm tool margin (envelope radius {env_r:.2} + {tool_margin:.2} = {req_r:.2} mm)",
+                    spec.m as i32, p[0], p[1], p[2]
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn point_in_poly_2d(pt: [f64; 2], poly: &[[f64; 2]]) -> bool {
+    let mut inside = false;
+    let n = poly.len();
+    for i in 0..n {
+        let a = poly[i];
+        let b = poly[(i + 1) % n];
+        if ((a[1] > pt[1]) != (b[1] > pt[1]))
+            && (pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0])
+        {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+fn dist_to_segment_2d(pt: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let abx = b[0] - a[0];
+    let aby = b[1] - a[1];
+    let l2 = abx * abx + aby * aby;
+    let t = if l2 < 1e-12 {
+        0.0
+    } else {
+        (((pt[0] - a[0]) * abx + (pt[1] - a[1]) * aby) / l2).clamp(0.0, 1.0)
+    };
+    let qx = a[0] + abx * t;
+    let qy = a[1] + aby * t;
+    (pt[0] - qx).hypot(pt[1] - qy)
+}
+
+/// Polygon-aware fastener pattern validator: checks pair pitch (`>= 2.5 * M`), verifies each
+/// fastener `[x, y]` lies strictly inside `outline_2d`, and enforces minimum distance to every
+/// polygon edge (`>= 1.5 * M`) — catching bolts overhanging chamfered corners or octagons.
+pub fn validate_fastener_pattern_poly(
+    points: &[V3],
+    size_m: f64,
+    outline_2d: &[[f64; 2]],
+) -> Result<(), String> {
+    let spec = iso_bolt_spec(size_m)?;
+    if outline_2d.len() < 3 {
+        return Err(format!(
+            "validate_fastener_pattern_poly: outline_2d needs >= 3 points (got {})",
+            outline_2d.len()
+        ));
+    }
+    validate_fastener_pattern(points, size_m, None, None)?;
+    let n = outline_2d.len();
+    for (i, p) in points.iter().enumerate() {
+        let pt = [p[0], p[1]];
+        if !point_in_poly_2d(pt, outline_2d) {
+            return Err(format!(
+                "fastener pattern violation (M{}): fastener {i} at ({:.1}, {:.1}) lies outside polygon outline",
+                spec.m as i32, pt[0], pt[1]
+            ));
+        }
+        let mut min_d = f64::MAX;
+        let mut best_e = 0usize;
+        for ei in 0..n {
+            let d = dist_to_segment_2d(pt, outline_2d[ei], outline_2d[(ei + 1) % n]);
+            if d < min_d {
+                min_d = d;
+                best_e = ei;
+            }
+        }
+        if min_d < spec.min_edge - 1e-6 {
+            return Err(format!(
+                "fastener pattern violation (M{}): fastener {i} at ({:.1}, {:.1}) has edge distance {min_d:.2} mm to edge {best_e} < min_edge {:.2} mm (1.5 * M)",
+                spec.m as i32, pt[0], pt[1], spec.min_edge
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,5 +561,41 @@ mod tests {
         // Red: unsupported metric size
         assert!(iso_bolt_spec(14.0).is_err());
         assert!(validate_fastener_pattern(&ok_pts, 14.0, None, None).is_err());
+    }
+
+    #[test]
+    fn validate_fastener_clearance_and_poly_red_and_green() {
+        // Green: M12 counterbored socket_cap on 22 mm plate (>= 12 + 2.5 = 14.5 mm), gusset clear
+        let pts = [[70.0, 90.0, 22.0], [-70.0, 90.0, 22.0]];
+        let clear_gus = [([-6.0, -80.0, 22.0], [6.0, 80.0, 90.0])];
+        assert!(validate_fastener_clearance(&pts, [0.0, 0.0, 1.0], 12.0, "socket_cap", 22.0, true, &clear_gus).is_ok());
+
+        // Red: thin counterbore plate (10 mm < 12 + 2.5 = 14.5 mm)
+        let e_cb = validate_fastener_clearance(&pts, [0.0, 0.0, 1.0], 12.0, "socket_cap", 10.0, true, &[]).unwrap_err();
+        assert!(e_cb.contains("10.00") && e_cb.contains("14.50") && e_cb.contains("M12"), "bad cbore err: {e_cb}");
+
+        // Green: surface-mounted socket_cap on 10 mm plate allowed (counterbore=false)
+        assert!(validate_fastener_clearance(&pts, [0.0, 0.0, 1.0], 12.0, "socket_cap", 10.0, false, &[]).is_ok());
+
+        // Red: gusset overlaps M12 hex washer envelope (env_r=12 + 2=14 mm required)
+        let bad_gus = [([58.0, 80.0, 22.0], [66.0, 100.0, 90.0])];
+        let e_obs = validate_fastener_clearance(&pts, [0.0, 0.0, 1.0], 12.0, "hex_bolt_washer", 22.0, false, &bad_gus).unwrap_err();
+        assert!(e_obs.contains("fastener 0") && e_obs.contains("obstacle 0") && e_obs.contains("14.00"), "bad obs err: {e_obs}");
+
+        // Chamfered 200x200 rect (45 deg corner cut of 45 mm)
+        let cham = [
+            [55.0, -100.0], [100.0, -55.0], [100.0, 55.0], [55.0, 100.0],
+            [-55.0, 100.0], [-100.0, 55.0], [-100.0, -55.0], [-55.0, -100.0],
+        ];
+        // Green: M12 bolt tucked safely inside chamfer (dist to diagonal > 18 mm)
+        assert!(validate_fastener_pattern_poly(&[[55.0, 55.0, 0.0]], 12.0, &cham).is_ok());
+
+        // Red: M12 bolt inside bounding rect [-100..100]^2 but overhanging 45 deg chamfer!
+        let e_poly = validate_fastener_pattern_poly(&[[78.0, 78.0, 0.0]], 12.0, &cham).unwrap_err();
+        assert!(e_poly.contains("outside") || e_poly.contains("edge distance"), "bad poly err: {e_poly}");
+
+        // Red: M12 bolt inside chamfer polygon but too close to diagonal edge (< 18 mm)
+        let e_edge = validate_fastener_pattern_poly(&[[68.0, 68.0, 0.0]], 12.0, &cham).unwrap_err();
+        assert!(e_edge.contains("18.00") && e_edge.contains("M12"), "bad poly edge err: {e_edge}");
     }
 }
