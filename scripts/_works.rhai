@@ -1,5 +1,5 @@
 // Old machine works (about 1900 to 1940): shared paints and small parts for the machine-part generators. `import "_works" as n;`  Units mm.
-// Oxblood, bone enamel, brass, dark steel (wall-concept/DESIGN.md, wing-concept/DESIGN.md). Quality owns the final paint: names are the contract.
+// Oxblood, bone enamel, brass, dark steel (industrial works palette contract). Quality owns the final paint: names are the contract.
 fn oxblood() { mat("M_NIND_Oxblood", [0.21, 0.03, 0.028], 0.1, 0.5, "enamel") }
 fn bone() { mat("M_NIND_BoneEnamel", [0.57, 0.49, 0.35], 0.0, 0.35, "enamel") }
 fn brass() { mat("M_NIND_Brass", [0.62, 0.45, 0.16], 1.0, 0.35, "brass") }

@@ -24,7 +24,7 @@ their own pictures: `docs/briefs/bunker-fittings.md`.
 
 ## Why build it
 
-The plant room interior (painting `wing-concept/plant-s2.jpg`), seen from 1 to 3 m in first person. gen3d had
+The plant room interior, seen from 1 to 3 m in first person. gen3d had
 a pump, a tank and a cabinet of today, no engine, no fan, no switchboard, nothing of the 1930s.
 
 ## What the real thing is for

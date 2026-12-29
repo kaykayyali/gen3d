@@ -607,7 +607,7 @@ def main():
     t0 = time.time()
     scene = json.loads(Path(A.scene).read_text(encoding="utf-8")) if A.scene != "-" else {}
     ji, _ = glb.read(A.glb)
-    work = Path(A.keep) if A.keep else Path(tempfile.mkdtemp(prefix="h3d-bake-"))
+    work = Path(A.keep) if A.keep else Path(tempfile.mkdtemp(prefix="gen3d-bake-"))
     work.mkdir(parents=True, exist_ok=True)
     uv = work / "uv.glb"
     r = subprocess.run([sys.executable, str(SKILL / "uv_pack.py"), A.glb, str(uv), "--own", *(["--exact"] if A.exact_uv else [])], capture_output=True, text=True)

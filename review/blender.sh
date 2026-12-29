@@ -3,9 +3,9 @@
 # (render_device.py) and leaves its pictures in out_dir.
 # LOOK_HOST: an ssh host to render on, which the project that uses gen3d chooses; unset, this machine's own Blender
 # (BLENDER, else the newest installed). No machine is named in this repo.
-# LOOK_IMAGE: the container there; h3d-parts-gpu unless set (Dockerfile: Blender with the AMD runtime).
+# LOOK_IMAGE: the container there; gen3d-parts-gpu unless set (Dockerfile: Blender with the AMD runtime).
 set -e
-HERE=$(cd "$(dirname "$0")" && pwd); H=${LOOK_HOST:-here}; I=${LOOK_IMAGE:-h3d-parts-gpu}
+HERE=$(cd "$(dirname "$0")" && pwd); H=${LOOK_HOST:-here}; I=${LOOK_IMAGE:-gen3d-parts-gpu}
 S=$1; M=$2; O=$3; N=$4; J=$5; W=$6; keep="grep -E RENDER|Error:|Traceback"; mkdir -p "$O"
 if [ "$H" = here ]; then
   B=${BLENDER:-$(command -v blender || ls -d "/c/Program Files/Blender Foundation/"*/blender.exe 2>/dev/null | sort -V | tail -1)}
