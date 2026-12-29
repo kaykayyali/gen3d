@@ -103,7 +103,7 @@ jobs:
             git -C "$GH" remote add origin "$REPO_URL"
           fi
 
-          find "$GH" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          find "$GH" -mindepth 1 -maxdepth 1 ! -name '.git' ! -name 'LICENSE' -exec rm -rf {} +
           cp -a "$PUB/." "$GH/"
 
           cd "$GH"

@@ -27,7 +27,10 @@ want = next((x[5:] for x in a if x.startswith("room=")), "pale"); a = [x for x i
 # what it mirrors, and in an evenly pale room brass looks dull and flat. auto: dark when
 # over a tenth of the surface is bare metal or glass.
 ROOMS = {"pale": {"floor": (.36, .37, .39), "sky": ((.18, .19, .21), (.95, .97, 1)), "look": "None", "stop": 0},
-         "dark": {"floor": (.2, .205, .215), "sky": ((.035, .036, .04), (.62, .63, .65)), "look": "AgX - Medium High Contrast", "stop": 0.4}}
+         "dark": {"floor": (.2, .205, .215), "sky": ((.035, .036, .04), (.62, .63, .65)), "look": "AgX - Medium High Contrast", "stop": 0.4},
+         "studio": {"floor": (.32, .33, .36), "sky": ((.20, .21, .24), (1.15, 1.18, 1.22)), "look": "AgX - Medium High Contrast", "stop": 0.15},
+         # Night HDRI keeps a deep midnight-blue floor/sky (#0e1324 -> #1a2540) bright enough to avoid >30% near-black clipping.
+         "night": {"floor": (.045, .055, .085), "sky": ((.028, .036, .072), (.072, .105, .195)), "look": "AgX - Medium High Contrast", "stop": 0.35}}
 glb, out, focus = a[0], a[1], [x for x in (a[2].split(",") if len(a) > 2 else []) if x]
 given = json.load(open(a[3])) if len(a) > 3 and a[3] else []
 marks, own = [m for m in given if isinstance(m, list)], [m for m in given if isinstance(m, dict)]
@@ -56,6 +59,105 @@ for m in {s.material for o in obs for s in o.material_slots if s.material}:
         t = m.node_tree; o = node(t, "OUTPUT_MATERIAL"); ray, clear, mix = (t.nodes.new("ShaderNode" + k) for k in ("LightPath", "BsdfTransparent", "MixShader"))
         t.links.new(ray.outputs["Is Shadow Ray"], mix.inputs[0]); t.links.new(b.outputs[0], mix.inputs[1]); t.links.new(clear.outputs[0], mix.inputs[2]); t.links.new(mix.outputs[0], o.inputs["Surface"])
 
+# Wire tiling micro-detail normal + roughness maps (kaykayyali/gen3d#20) stored in glTF `extras.micro_detail`.
+_doc_mats = {mt.get("name"): mt for mt in doc.get("materials", [])}
+_md_mats = {n: mt["extras"]["micro_detail"] for n, mt in _doc_mats.items() if (mt.get("extras") or {}).get("micro_detail")}
+if _md_mats:
+    import atexit, shutil, tempfile
+    _md_dir = tempfile.mkdtemp(prefix="gen3d-md-")
+    atexit.register(lambda: shutil.rmtree(_md_dir, ignore_errors=True))
+    _bin_off = 20 + struct.unpack("<I", raw[12:16])[0] + 8
+    _img_cache = {}
+    def _load_glb_tex(tex_idx):
+        if tex_idx in _img_cache:
+            return _img_cache[tex_idx]
+        img_idx = doc["textures"][tex_idx]["source"]
+        im_meta = doc["images"][img_idx]
+        bv = doc["bufferViews"][im_meta["bufferView"]]
+        start = _bin_off + bv.get("byteOffset", 0)
+        p = os.path.join(_md_dir, f"tex_{tex_idx}.png")
+        with open(p, "wb") as fh:
+            fh.write(raw[start:start + bv["byteLength"]])
+        bim = bpy.data.images.load(p, check_existing=True)
+        bim.colorspace_settings.name = "Non-Color"
+        bim.pack()
+        _img_cache[tex_idx] = bim
+        return bim
+    for o in obs:
+        uv_layers = list(o.data.uv_layers)
+        if len(uv_layers) < 2:
+            continue
+        uv1_name = uv_layers[1].name
+        for slot in o.material_slots:
+            mat = slot.material
+            if not mat or mat.get("_gen3d_md_wired"):
+                continue
+            spec = _md_mats.get(mat.name) or _md_mats.get(mat.name.split(".")[0])
+            if not spec:
+                continue
+            t = mat.node_tree
+            b = node(t, "BSDF_PRINCIPLED")
+            rep = float(spec.get("repeat", 1.0))
+            uvm = t.nodes.new("ShaderNodeUVMap"); uvm.uv_map = uv1_name
+            mapping = t.nodes.new("ShaderNodeMapping")
+            mapping.inputs["Scale"].default_value = (rep, rep, 1.0)
+            t.links.new(uvm.outputs["UV"], mapping.inputs["Vector"])
+            # Micro normal map (blended with existing macro normal when linked).
+            ntex_info = spec.get("normalTexture")
+            if ntex_info and "index" in ntex_info:
+                nim = t.nodes.new("ShaderNodeTexImage")
+                nim.image = _load_glb_tex(int(ntex_info["index"]))
+                nim.extension = "REPEAT"
+                t.links.new(mapping.outputs["Vector"], nim.inputs["Vector"])
+                nmap = t.nodes.new("ShaderNodeNormalMap")
+                nmap.uv_map = uv1_name
+                nmap.inputs["Strength"].default_value = float(spec.get("strength", 0.5))
+                t.links.new(nim.outputs["Color"], nmap.inputs["Color"])
+                n_in = b.inputs["Normal"]
+                if n_in.is_linked:
+                    prev_sock = n_in.links[0].from_socket
+                    for ln in list(n_in.links):
+                        t.links.remove(ln)
+                    vadd = t.nodes.new("ShaderNodeVectorMath"); vadd.operation = "ADD"
+                    vnorm = t.nodes.new("ShaderNodeVectorMath"); vnorm.operation = "NORMALIZE"
+                    t.links.new(prev_sock, vadd.inputs[0])
+                    t.links.new(nmap.outputs["Normal"], vadd.inputs[1])
+                    t.links.new(vadd.outputs["Vector"], vnorm.inputs[0])
+                    t.links.new(vnorm.outputs["Vector"], n_in)
+                else:
+                    t.links.new(nmap.outputs["Normal"], n_in)
+            # Micro roughness delta centered at 0.5 (= 0.0).
+            rtex_info = spec.get("roughnessTexture")
+            if rtex_info and "index" in rtex_info:
+                rim = t.nodes.new("ShaderNodeTexImage")
+                rim.image = _load_glb_tex(int(rtex_info["index"]))
+                rim.extension = "REPEAT"
+                t.links.new(mapping.outputs["Vector"], rim.inputs["Vector"])
+                sub_n = t.nodes.new("ShaderNodeMath"); sub_n.operation = "SUBTRACT"
+                sub_n.inputs[1].default_value = 0.5
+                t.links.new(rim.outputs["Color"], sub_n.inputs[0])
+                mul_n = t.nodes.new("ShaderNodeMath"); mul_n.operation = "MULTIPLY"
+                mul_n.inputs[1].default_value = 2.0 * float(spec.get("rough_delta", 0.08))
+                t.links.new(sub_n.outputs["Value"], mul_n.inputs[0])
+                r_in = b.inputs["Roughness"]
+                add_n = t.nodes.new("ShaderNodeMath"); add_n.operation = "ADD"
+                if r_in.is_linked:
+                    prev_r = r_in.links[0].from_socket
+                    for ln in list(r_in.links):
+                        t.links.remove(ln)
+                    t.links.new(prev_r, add_n.inputs[0])
+                else:
+                    add_n.inputs[0].default_value = r_in.default_value
+                t.links.new(mul_n.outputs["Value"], add_n.inputs[1])
+                clamp_n = t.nodes.new("ShaderNodeClamp")
+                fin_cls = ((_doc_mats.get(mat.name) or _doc_mats.get(mat.name.split(".")[0]) or {}).get("extras", {}).get("finish", {}).get("class") or "").lower()
+                clamp_n.inputs["Min"].default_value = 0.88 if fin_cls == "textile" else 0.04
+                clamp_n.inputs["Max"].default_value = 1.0
+                t.links.new(add_n.outputs["Value"], clamp_n.inputs["Value"])
+                t.links.new(clamp_n.outputs["Result"], r_in)
+            mat["_gen3d_md_wired"] = True
+    print("RENDER micro_detail mats:", sorted(_md_mats.keys()))
+
 
 def hull(os):
     p = [o.matrix_world @ Vector(c) for o in os for c in o.bound_box]
@@ -69,9 +171,32 @@ m = bpy.data.materials.new("floor"); m.use_nodes = True; b = node(m.node_tree, "
 w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; t = w.node_tree
 g = node(t, "BACKGROUND"); ramp = t.nodes.new("ShaderNodeValToRGB"); geo = t.nodes.new("ShaderNodeTexCoord"); sep = t.nodes.new("ShaderNodeSeparateXYZ")
 t.links.new(geo.outputs["Generated"], sep.inputs[0]); t.links.new(sep.outputs["Z"], ramp.inputs[0]); t.links.new(ramp.outputs[0], g.inputs[0])
-ramp.color_ramp.elements[0].color = (*R["sky"][0], 1); ramp.color_ramp.elements[1].color = (*R["sky"][1], 1); ramp.color_ramp.elements[0].position = .45; g.inputs[1].default_value = 0.8
-for d, e, s in (((-1, -1.3, 1.4), 900, 1.4), ((1.4, -0.4, 0.8), 350, 1.8), ((0.6, 1.4, 1.2), 600, 1.0), ((0, 0, 1), 400, 2.5)):
-    l = bpy.data.lights.new("a", "AREA"); l.energy = e * 0.03 * size ** 2; l.size = s * size; o = bpy.data.objects.new("a", l)
+ramp.color_ramp.elements[0].color = (*R["sky"][0], 1); ramp.color_ramp.elements[1].color = (*R["sky"][1], 1); ramp.color_ramp.elements[0].position = .45; g.inputs[1].default_value = 0.85 if want == "night" else 0.8
+if want == "night":
+    # 3-color 3-point night lighting rig matching crates/shape/src/render.rs:
+    # Warm Amber Key, Cool Cyan Fill, Magenta/Violet Rim + subtle overhead moonlight fill.
+    lights_spec = (
+        ((-0.65, -0.80, 0.68), 1850, 1.0, (1.0, 0.67, 0.33)),
+        ((0.92, -0.32, 0.28), 950, 1.5, (0.22, 0.71, 1.0)),
+        ((0.25, 0.92, 0.62), 1500, 0.9, (0.85, 0.27, 0.94)),
+        ((-0.20, 0.10, 1.40), 220, 2.8, (0.45, 0.62, 0.95)),
+    )
+elif want == "studio":
+    lights_spec = (
+        ((-0.60, -0.70, 0.70), 1250, 1.4, (1.0, 0.98, 0.95)),
+        ((0.85, -0.25, 0.35), 550, 1.9, (0.88, 0.94, 1.0)),
+        ((0.30, 0.85, 0.65), 760, 1.1, (0.98, 0.99, 1.0)),
+        ((0.0, 0.0, 1.0), 620, 2.6, (1.0, 1.0, 1.0)),
+    )
+else:
+    lights_spec = (
+        ((-1, -1.3, 1.4), 900, 1.4, (1.0, 1.0, 1.0)),
+        ((1.4, -0.4, 0.8), 350, 1.8, (1.0, 1.0, 1.0)),
+        ((0.6, 1.4, 1.2), 600, 1.0, (1.0, 1.0, 1.0)),
+        ((0, 0, 1), 400, 2.5, (1.0, 1.0, 1.0)),
+    )
+for d, e, s, col in lights_spec:
+    l = bpy.data.lights.new("a", "AREA"); l.energy = e * 0.03 * size ** 2; l.size = s * size; l.color = col; o = bpy.data.objects.new("a", l)
     o.location = mid + Vector(d).normalized() * size * 1.6; o.rotation_euler = (mid - o.location).to_track_quat("-Z", "Y").to_euler(); sc.collection.objects.link(o)
 cd = bpy.data.cameras.new("c"); cam = bpy.data.objects.new("c", cd); sc.collection.objects.link(cam); sc.camera = cam; cd.lens = 50; cd.clip_start = size * 0.002; cd.clip_end = size * 60
 sc.render.engine = "CYCLES"; sc.cycles.device = device(); sc.cycles.samples = 24; sc.cycles.use_denoising = True; sc.cycles.denoising_prefilter = "FAST"; sc.cycles.max_bounces = 6

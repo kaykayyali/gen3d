@@ -4,7 +4,12 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
+pub mod bvh;
 pub mod touch;
+pub mod verify;
+pub mod render;
+#[cfg(feature = "gpu")]
+pub mod render_gpu;
 pub mod csg;
 pub mod materials;
 pub mod quality;
@@ -524,6 +529,8 @@ impl Part {
         let g = |h: f64| Frame { o: f.p(0.0, 0.0, h), ..f };
         Part::sweep(name, material, &[g(h0), g(h1)], n, None, |_, _| r)
     }
+
+    pub fn bvh(&self) -> bvh::MeshBvh { bvh::MeshBvh::from_part(self) }
 
     pub fn bounds(&self) -> (V3, V3) {
         let (mut a, mut b) = ([f64::MAX; 3], [f64::MIN; 3]);
@@ -1060,7 +1067,15 @@ pub fn glb_export_regions(parts: &[Part], ports: &[Port], joins: &[V3], opts: &E
         asset_extras["atlas_size"] = json!(pa.size);
     }
     if opts.godot {
-        asset_extras["godot_channels"] = json!({"TEXCOORD_2": ["convex_edge", "cavity_ao"], "TEXCOORD_3": ["height", "wear_weight"]});
+        let mut ch = json!({"TEXCOORD_2": ["convex_edge", "cavity_ao"], "TEXCOORD_3": ["height", "wear_weight"]});
+        let has_detail = b.mats.iter().any(|m| {
+            let f = &m["extras"]["finish"];
+            !f["bump"].is_null() || !f["detail_scale_mm"].is_null()
+        });
+        if has_detail {
+            ch["micro_detail_channel"] = json!("TEXCOORD_1");
+        }
+        asset_extras["godot_channels"] = ch;
     }
     let mut doc = json!({
         "asset": {"version": "2.0", "generator": "gen3d", "extras": asset_extras},
@@ -1123,7 +1138,7 @@ fn wear() -> [Vec<u8>; 2] {
 }
 /// An RGB PNG, stored without compression.
 fn png(n: usize, rgb: &[u8]) -> Vec<u8> { png_rgb(n, n, rgb) }
-pub(crate) fn png_rgb(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
+pub fn png_rgb(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     fn crc(d: &[u8]) -> u32 { let mut c = 0xFFFF_FFFFu32; for &b in d { c ^= b as u32; for _ in 0..8 { c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }; } } !c }
     let mut raw = Vec::with_capacity(h * (3 * w + 1));
     for y in 0..h { raw.push(0); raw.extend(&rgb[y * 3 * w..(y + 1) * 3 * w]); }
