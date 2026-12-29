@@ -72,7 +72,7 @@
     {
      "date": "2026-12-29",
      "work": "Material-split consolidation on 4 heroes + 12/12 live BAKED 2048 benchmark (agent/whiteboi/20-21-consolidate-materials)",
-     "notes": "Collapsed artificial per-panel material splits (tarp_canopy 64->7 sets, sign_fixture 21->14, vehicle_chassis 28->18, control_console 44->24). 12/12 passed ok=true no_uv=0 too_coarse={} and visually verified BAKED 2048 (tarp_canopy TIMEOUT 1501.6s -> 172.0s bake / 204.0s wall; sign_fixture 259.7 -> 154.3s; vehicle_chassis 735.1 -> 303.3s; control_console 1160.4 -> 739.8s). Cumulative 12-hero median 129.1s (2.15 min/asset), mean 170.6s (2.84 min/asset; 10 heroes <=14 sets avg 100.5s = 1.67 min/asset). Mean stays 20.6s above 150s target due to super-linear .tcraft I/O on 18-24 set heroes (control_console 739.8s, vehicle_chassis 303.3s) -> keeping verdict revised / Refs #21.",
+     "notes": "Collapsed artificial per-panel material splits (tarp_canopy 64->7 sets, sign_fixture 21->14, vehicle_chassis 28->18, control_console 44->24). 12/12 passed ok=true no_uv=0 too_coarse={} and visually verified BAKED 2048 (tarp_canopy TIMEOUT 1501.6s -> 172.0s bake / 204.0s wall; sign_fixture 259.7 -> 154.3s; vehicle_chassis 735.1 -> 303.3s; control_console 1160.4 -> 739.8s). Cumulative 12-hero median 96.3s (1.61 min/asset), mean 170.6s (2.84 min/asset; 10 heroes <=14 sets avg 100.5s = 1.67 min/asset). Mean stays 20.6s above 150s target due to super-linear .tcraft I/O on 18-24 set heroes (control_console 739.8s, vehicle_chassis 303.3s) -> keeping verdict revised / Refs #21.",
      "tagged_by": "maintainer"
     }
    ],
