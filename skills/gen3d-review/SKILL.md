@@ -13,17 +13,21 @@ Run fast CPU proofs and previews before spending time on 2048px PBR bakes, follo
 
 ## Steps
 
-1. **CPU proof and fast preview** (up to 3 concurrent previews):
+1. **Red/green validator proofs** (for any new physical rule or validator):
+   - Prove the validator fails **red** on violating inputs (e.g., overlapping bolt pitch, overhanging plate edge, mismatched port kind, gapped attachment) with an actionable error message before accepting **green**.
+
+2. **CPU proof and fast preview** (Step 2 gate; up to 3 concurrent previews):
    ```sh
    gen3d check <generator> <spec.json|-> --proof --strict
    gen3d render <model.glb> --out <dir> --env studio|night [--renderer auto|cpu|gpu]
    ```
    Or preview in Blender via `review/studio.sh --preview [--room pale|dark|auto|studio|night] <model.glb> <out_dir>`.
+   - For universal source parts, render a **4-genre `PREVIEW (unbaked)` contact sheet** showing real neighbor `Site`/`Port` snaps before baking.
    - Use `dark`, `studio`, or `night` lighting when inspecting bare metal and glass (`pale` is default).
    - Write to a stable `<out_dir>`: `gen3d render` and `review/studio.sh` rotate only the previous run into `prev/` (or `.prev.png`).
    - Run `review/blender.sh` for GPU Blender renders (set `LOOK_HOST` only when offloading to a remote host).
 
-2. **Hero PBR bake** (serialize to 1 GPU bake slot via `gen3d_tc_gpu.lock`):
+3. **Hero PBR bake** (Step 3 gate; serialize to 1 GPU bake slot via `gen3d_tc_gpu.lock`):
    ```sh
    review/studio.sh --bake <scene.json|-> --size 2048 [--worn X] [--cpu-bake] [--exact-uv] [--no-cache] <model.glb> <out_dir>
    ```
@@ -33,7 +37,7 @@ Run fast CPU proofs and previews before spending time on 2048px PBR bakes, follo
    - Set `GEN3D_WEAR_WORKERS=1` on Windows to avoid scipy thread-safety crashes.
    - Check `review/test_metal.py` when validating bare metal or glass pass-through.
 
-3. **Audit `bake.json` and open every sheet**:
+4. **Audit `bake.json` and open every sheet**:
    - Confirm `bake.json` parses with `ok: true`, `triangles_without_uv: 0`, `too_coarse: {}` (with tiling `TEXCOORD_1` micro-detail enabled), and `mesh_gate` starting with `"pass"`.
    - Inspect `unresolved_undersampling`, `hardware_uv_reuse`, `micro_detail`, and `cache` status.
    - Open `sheet.png`, `sheet_close.png`, `sheet_joins.png`, `sheet_faces.png`, and `sheet_uv.png` (plus `uv_checker.png`, `normals.png`, `materials.png`, `uv_map.png`, `defects.png` from `gen3d render`) and report what you actually see.
