@@ -215,24 +215,22 @@ fn make(s) {
     } else if st == "traffic_signal" {
         let custom_paint = s.contains("paint") && s.paint != ();
         let m_bp = if s.contains("trim") && s.trim != () { n::paint(s.trim) } else { m_bp_def };
-        let m_mount = if custom_paint { n::paint(s.paint) } else { mat("M_Signal_Mount", [0.075, 0.08, 0.085], 0.02, 0.44, "painted_sheet_steel") };
+        let m_mount = if custom_paint { n::paint(s.paint) } else { m_dark };
+        let m_visor = if custom_paint {
+            n::paint(s.paint)
+        } else {
+            mat("M_Signal_Visor", [0.045, 0.048, 0.052], 0.02, 0.56, "powder_coat")
+        };
         let hd = n::lo(n::hi(w * 0.72, 220.0), 340.0);
 
-        // Slim 3-panel formed-sheet backplate (4.5 mm wall with 16 mm perimeter return flange & hem, restrained powder-coat wear)
-        // Split into 3 stacked UV sets (upper/mid/lower) with 2 mm stamped horizontal seam grooves for high texel density
+        // Slim 3-panel formed-sheet backplate sharing one semantic powder-coat material
         let bp_w = w + 76.0;
         let bp_h = h + 76.0;
         let bp_bay_h = bp_h / 3.0;
         let bp_sec_h = bp_bay_h - 2.0;
         let bp_rect = [[-bp_w * 0.5, -bp_sec_h * 0.5], [bp_w * 0.5, -bp_sec_h * 0.5], [bp_w * 0.5, bp_sec_h * 0.5], [-bp_w * 0.5, bp_sec_h * 0.5]];
         let bp_outline = fillet_poly(bp_rect, 8.0, if dl >= 2 { 3 } else { 2 });
-        let custom_trim = s.contains("trim") && s.trim != ();
         for bi in 0..3 {
-            let m_bp = if custom_trim {
-                n::paint(s.trim)
-            } else {
-                mat(`M_Signal_Backplate_${bi}`, [0.84, 0.61, 0.08], 0.02, 0.38, "powder_coat")
-            };
             let bp_z = mid_z + (1.0 - bi.to_float()) * bp_bay_h;
             let bp_sheet = formed_sheet(`backplate_${bi}`, m_bp, bp_outline, 4.5, 16.0, 8.0, 4.0)
                 .turned([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 90.0)
@@ -268,17 +266,7 @@ fn make(s) {
 
         for i in 0..3 {
             let lz = mid_z + (1.0 - i.to_float()) * pitch;
-            // Per-compartment UV material splits preserve high texel density across housing & visor surfaces
-            let m_comp = if custom_paint {
-                n::paint(s.paint)
-            } else {
-                mat(`M_Signal_Housing_${i}`, [0.07, 0.075, 0.08], 0.02, 0.42, "painted_sheet_steel")
-            };
-            let m_visor = if custom_paint {
-                n::paint(s.paint)
-            } else {
-                mat(`M_Signal_Visor_${i}`, [0.045, 0.048, 0.052], 0.02, 0.56, "powder_coat")
-            };
+            let m_comp = m_mount;
             m.add(hw::bevel_box(`comp_box_${i}`, m_comp, [0.0, 0.0, lz], w, hd, comp_h, 12.0));
             if dl >= 1 {
                 // Side door hinges on -X and quarter-turn latches on +X

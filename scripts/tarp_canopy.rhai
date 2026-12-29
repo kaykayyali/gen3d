@@ -65,8 +65,8 @@ fn slice_pts(pts, i0, i1) {
     out
 }
 
-// Anchored guy rope split cleanly at brass tensioner sleeves when > 900 mm so rope UV density stays >= 2.0 texels/mm.
-fn rigged_guy(nm, rope_base_nm, stake_m, splice_m, attach_p, stake_p, rope_r, sag_mm, p_sides, dl) {
+// Anchored guy rope sharing semantic `rope_m` across all guys/segments (brass tensioner runner kept at dl >= 2 when > 900 mm).
+fn rigged_guy(nm, rope_m, stake_m, splice_m, attach_p, stake_p, rope_r, sag_mm, p_sides, dl) {
     let out = [];
     let d_ax = [attach_p[0] - stake_p[0], attach_p[1] - stake_p[1], attach_p[2] - stake_p[2]];
     let stk = rig::ground_stake(`${nm}_stake`, stake_m, stake_p, d_ax, 220.0, 7.0);
@@ -81,8 +81,7 @@ fn rigged_guy(nm, rope_base_nm, stake_m, splice_m, attach_p, stake_p, rope_r, sa
         1
     };
     if n_segs == 1 {
-        let rm = mat(rope_base_nm, [0.56, 0.48, 0.34], 0.0, 0.92, "cord_hemp");
-        for p in rig::rope_span(`${nm}_rope`, rm, attach_p, end_p, sag_mm, rope_r, dl >= 1) { out.push(p); }
+        for p in rig::rope_span(`${nm}_rope`, rope_m, attach_p, end_p, sag_mm, rope_r, dl >= 1) { out.push(p); }
     } else {
         let u_dir = n::unit(span_v);
         let pts = [];
@@ -95,9 +94,8 @@ fn rigged_guy(nm, rope_base_nm, stake_m, splice_m, attach_p, stake_p, rope_r, sa
         for k in 0..n_segs {
             let p0 = if k == 0 { pts[k] } else { vadd(pts[k], vmul(u_dir, 12.0)) };
             let p1 = if k == n_segs - 1 { pts[k + 1] } else { vsub(pts[k + 1], vmul(u_dir, 12.0)) };
-            let rm = mat(`${rope_base_nm}_S${k}`, [0.56, 0.48, 0.34], 0.0, 0.92, "cord_hemp");
             let seg_sag = sag_mm / (n_segs.to_float() * n_segs.to_float());
-            for p in rig::rope_span(`${nm}_rope_s${k}`, rm, p0, p1, seg_sag, rope_r, false) { out.push(p); }
+            for p in rig::rope_span(`${nm}_rope_s${k}`, rope_m, p0, p1, seg_sag, rope_r, false) { out.push(p); }
             if k < n_segs - 1 {
                 let jp = pts[k + 1];
                 out.push(rod(`${nm}_runner_${k}`, splice_m, vsub(jp, vmul(u_dir, 18.0)), vadd(jp, vmul(u_dir, 18.0)), rope_r * 1.6, p_sides));
@@ -146,11 +144,13 @@ fn make(s) {
     };
     let m_roof = m_canvas.call("M_Tent_Roof", [0.48, 0.44, 0.30]);
     let m_flap = m_canvas.call("M_Tent_Flaps", [0.46, 0.42, 0.28]);
+    let m_trim_canvas = m_canvas.call("M_Tent_Trim", [0.43, 0.39, 0.26]);
     let m_pole = if s.contains("trim") && s.trim != () { n::paint(s.trim) } else { n::wood() };
-    let m_rope_fl = mat("M_Tent_Rope_FL", [0.56, 0.48, 0.34], 0.0, 0.92, "cord_hemp");
-    let m_rope_fr = mat("M_Tent_Rope_FR", [0.56, 0.48, 0.34], 0.0, 0.92, "cord_hemp");
-    let m_rope_bl = mat("M_Tent_Rope_BL", [0.56, 0.48, 0.34], 0.0, 0.92, "cord_hemp");
-    let m_rope_br = mat("M_Tent_Rope_BR", [0.56, 0.48, 0.34], 0.0, 0.92, "cord_hemp");
+    let m_rope = mat("M_Tent_Rope", [0.56, 0.48, 0.34], 0.0, 0.92, "cord_hemp");
+    let m_rope_fl = m_rope;
+    let m_rope_fr = m_rope;
+    let m_rope_bl = m_rope;
+    let m_rope_br = m_rope;
     let m_stake = n::steel();
     let m_brass = n::brass();
     let p_sides = if dl >= 2 { 16 } else if dl == 1 { 12 } else { 8 };
@@ -335,34 +335,10 @@ fn make(s) {
         let roof_part = s_roof.part;
         let sg = s_roof.grid;
 
-        // Split rear_gable, flap_l, flap_r into stitched panel materials for >= 1.333 texels/mm canvas density
-        if dl >= 2 {
-            let g_ib = [[0, 3, "0"], [3, g_nu - 1, "1"]];
-            let g_jb = [[0, 7, "L0"], [7, mid_u, "L1"], [mid_u, 21, "R1"], [21, g_nv - 1, "R0"]];
-            for gi in g_ib {
-                for gj in g_jb {
-                    let m_g = m_canvas.call(`M_Tent_Gable_${gj[2]}_${gi[2]}`, [0.46, 0.42, 0.28]);
-                    m.add(drape_sheet(`rear_gable_${gj[2]}_${gi[2]}`, m_g, slice_grid(s_gable.grid, gi[0], gi[1], gj[0], gj[1]), t_cloth));
-                }
-            }
-            let f_ib = [[0, 2, "0"], [2, f_nu - 1, "1"]];
-            let fl_jb = [[0, 7, "0"], [7, fl_nv - 1, "1"]];
-            let fr_jb = [[0, 7, "0"], [7, fr_nv - 1, "1"]];
-            for fi in f_ib {
-                for fj in fl_jb {
-                    let m_fl_mat = m_canvas.call(`M_Tent_Flap_L_${fj[2]}_${fi[2]}`, [0.46, 0.42, 0.28]);
-                    m.add(drape_sheet(`flap_l_${fj[2]}_${fi[2]}`, m_fl_mat, slice_grid(s_fl.grid, fi[0], fi[1], fj[0], fj[1]), t_cloth));
-                }
-                for fj in fr_jb {
-                    let m_fr_mat = m_canvas.call(`M_Tent_Flap_R_${fj[2]}_${fi[2]}`, [0.46, 0.42, 0.28]);
-                    m.add(drape_sheet(`flap_r_${fj[2]}_${fi[2]}`, m_fr_mat, slice_grid(s_fr.grid, fi[0], fi[1], fj[0], fj[1]), t_cloth));
-                }
-            }
-        } else {
-            m.add(s_gable.part);
-            m.add(s_fl.part);
-            m.add(s_fr.part);
-        }
+        // Emit single semantic rear_gable, flap_l, flap_r parts (tiling micro-detail handles TEXCOORD_1 density)
+        m.add(s_gable.part);
+        m.add(s_fl.part);
+        m.add(s_fr.part);
 
         // Actual solved attachment anchor points on the cloth (inset 24 mm inside panel edges for clean cut grommets)
         let inset_pt = |u_i, v_j, du_in, dv_in| {
@@ -408,58 +384,30 @@ fn make(s) {
                 panel_cutters.push([tag, grom.cutter]);
                 m.add(grom.eyelet);
                 if dl >= 2 && sf != () && (tag == "fl" || tag == "fr" || tag == "bl" || tag == "br") {
-                    m.add(corner_patch(`patch_${tag}`, m_flap, sf, t_cloth, 22.0));
+                    m.add(corner_patch(`patch_${tag}`, m_trim_canvas, sf, t_cloth, 22.0));
                 }
             }
         }
 
-        // Split tent_roof into stitched multi-panel materials at hero (4 u-bands x 5 v-strips = 20 panels) so canvas hits >= 1.333 texels/mm
-        if dl >= 2 {
-            let u_bounds = [[0, 7, "L0"], [7, mid_u, "L1"], [mid_u, r_nu - 8, "R1"], [r_nu - 8, r_nu - 1, "R0"]];
-            let v_bounds = [[0, 5, "F0"], [5, 10, "F1"], [10, 15, "M"], [15, 20, "B1"], [20, r_nv - 1, "B0"]];
-            for ub in u_bounds {
-                for vb in v_bounds {
-                    let pname = `tent_roof_${ub[2]}_${vb[2]}`;
-                    let pmat = m_canvas.call(`M_Tent_Roof_${ub[2]}_${vb[2]}`, [0.48, 0.44, 0.30]);
-                    let p_sub = drape_sheet(pname, pmat, slice_grid(sg, ub[0], ub[1], vb[0], vb[1]), t_cloth);
-                    let cuts_here = [];
-                    for pc in panel_cutters {
-                        let gp = grom_positions[pc[0]];
-                        let bnd = bounds_of(p_sub);
-                        if gp[0] >= bnd[0][0] - 20.0 && gp[0] <= bnd[1][0] + 20.0 && gp[1] >= bnd[0][1] - 20.0 && gp[1] <= bnd[1][1] + 20.0 {
-                            cuts_here.push(pc[1]);
-                        }
-                    }
-                    if cuts_here.len() > 0 {
-                        m.add(cut(p_sub, cuts_here));
-                    } else {
-                        m.add(p_sub);
-                    }
-                }
-            }
+        // Keep tent_roof as one semantic canvas material with cut grommets (tiling micro-detail handles density)
+        if dl >= 1 && panel_cutters.len() > 0 {
+            let cs = [];
+            for pc in panel_cutters { cs.push(pc[1]); }
+            m.add(cut(roof_part, cs));
         } else {
-            if dl >= 1 && panel_cutters.len() > 0 {
-                let cs = [];
-                for pc in panel_cutters { cs.push(pc[1]); }
-                m.add(cut(roof_part, cs));
-            } else {
-                m.add(roof_part);
-            }
+            m.add(roof_part);
         }
 
         if dl >= 2 {
-            let h_mid = r_nv / 2;
-            m.add(hem_strip("hem_lf", m_canvas.call("M_Tent_Hem_LF", [0.46, 0.42, 0.28]), slice_pts(s_roof.edge_frames.u_lo, 0, h_mid), t_cloth));
-            m.add(hem_strip("hem_lb", m_canvas.call("M_Tent_Hem_LB", [0.46, 0.42, 0.28]), slice_pts(s_roof.edge_frames.u_lo, h_mid, r_nv - 1), t_cloth));
-            m.add(hem_strip("hem_rf", m_canvas.call("M_Tent_Hem_RF", [0.46, 0.42, 0.28]), slice_pts(s_roof.edge_frames.u_hi, 0, h_mid), t_cloth));
-            m.add(hem_strip("hem_rb", m_canvas.call("M_Tent_Hem_RB", [0.46, 0.42, 0.28]), slice_pts(s_roof.edge_frames.u_hi, h_mid, r_nv - 1), t_cloth));
+            m.add(hem_strip("hem_l", m_trim_canvas, s_roof.edge_frames.u_lo, t_cloth));
+            m.add(hem_strip("hem_r", m_trim_canvas, s_roof.edge_frames.u_hi, t_cloth));
         }
 
         if with_guys {
-            m.add(rigged_guy("guy_rf_-1", "M_Tent_Rope_RF_L", m_stake, m_brass, grom_positions["ridge_fl"], [-(hw + 260.0), -(hd + 520.0), 0.0], 4.4, 12.0, p_sides, dl));
-            m.add(rigged_guy("guy_rf_1", "M_Tent_Rope_RF_R", m_stake, m_brass, grom_positions["ridge_fr"], [hw + 260.0, -(hd + 520.0), 0.0], 4.4, 12.0, p_sides, dl));
-            m.add(rigged_guy("guy_rb_-1", "M_Tent_Rope_RB_L", m_stake, m_brass, grom_positions["ridge_bl"], [-(hw + 260.0), hd + 520.0, 0.0], 4.4, 12.0, p_sides, dl));
-            m.add(rigged_guy("guy_rb_1", "M_Tent_Rope_RB_R", m_stake, m_brass, grom_positions["ridge_br"], [hw + 260.0, hd + 520.0, 0.0], 4.4, 12.0, p_sides, dl));
+            m.add(rigged_guy("guy_rf_-1", m_rope, m_stake, m_brass, grom_positions["ridge_fl"], [-(hw + 260.0), -(hd + 520.0), 0.0], 4.4, 12.0, p_sides, dl));
+            m.add(rigged_guy("guy_rf_1", m_rope, m_stake, m_brass, grom_positions["ridge_fr"], [hw + 260.0, -(hd + 520.0), 0.0], 4.4, 12.0, p_sides, dl));
+            m.add(rigged_guy("guy_rb_-1", m_rope, m_stake, m_brass, grom_positions["ridge_bl"], [-(hw + 260.0), hd + 520.0, 0.0], 4.4, 12.0, p_sides, dl));
+            m.add(rigged_guy("guy_rb_1", m_rope, m_stake, m_brass, grom_positions["ridge_br"], [hw + 260.0, hd + 520.0, 0.0], 4.4, 12.0, p_sides, dl));
 
             for pair in [
                 ["fl", -1.0, -hd], ["fr", 1.0, -hd],
@@ -469,10 +417,10 @@ fn make(s) {
                 let tag = pair[0];
                 let sx = pair[1] * (hw + 95.0);
                 let sy = pair[2];
-                m.add(rigged_guy(`peg_${tag}`, `M_Tent_Peg_${tag}`, m_stake, m_brass, grom_positions[tag], [sx, sy, 0.0], 4.0, 3.0, p_sides, dl));
+                m.add(rigged_guy(`peg_${tag}`, m_rope, m_stake, m_brass, grom_positions[tag], [sx, sy, 0.0], 4.0, 3.0, p_sides, dl));
             }
-            m.add(rigged_guy("guy_mid_l", "M_Tent_Rope_MidL", m_stake, m_brass, grom_positions["slope_l"], [-(hw + 460.0), 0.0, 0.0], 4.4, 12.0, p_sides, dl));
-            m.add(rigged_guy("guy_mid_r", "M_Tent_Rope_MidR", m_stake, m_brass, grom_positions["slope_r"], [hw + 460.0, 0.0, 0.0], 4.4, 12.0, p_sides, dl));
+            m.add(rigged_guy("guy_mid_l", m_rope, m_stake, m_brass, grom_positions["slope_l"], [-(hw + 460.0), 0.0, 0.0], 4.4, 12.0, p_sides, dl));
+            m.add(rigged_guy("guy_mid_r", m_rope, m_stake, m_brass, grom_positions["slope_r"], [hw + 460.0, 0.0, 0.0], 4.4, 12.0, p_sides, dl));
         }
 
         let ridge_crest_pt = sg[mid_u][r_nv / 2];
@@ -551,7 +499,7 @@ fn make(s) {
                 grom_cutters.push([tag, grom.cutter]);
                 m.add(grom.eyelet);
                 if dl >= 2 && sf != () {
-                    m.add(corner_patch(`patch_${tag}`, m_flap, sf, t_cloth, 24.0));
+                    m.add(corner_patch(`patch_${tag}`, m_trim_canvas, sf, t_cloth, 24.0));
                 }
             }
             let col = rig::pole_collar(`collar_${tag}`, m_stake, [px, py, pole_top_z - 28.0], [0.0, 0.0, 1.0], awning_pole_r, 4.5, [gx, gy, 0.0]);
@@ -559,51 +507,24 @@ fn make(s) {
             if with_guys {
                 let sx = gx * (px_abs + off);
                 let sy = gy * (py_abs + off);
-                m.add(rigged_guy(`guy_${tag}`, `M_Awning_Rope_${tag}`, m_stake, m_brass, col.eye_pos, [sx, sy, 0.0], 4.8, 14.0, p_sides, dl));
+                m.add(rigged_guy(`guy_${tag}`, m_rope, m_stake, m_brass, col.eye_pos, [sx, sy, 0.0], 4.8, 14.0, p_sides, dl));
             }
             m.port(`pole_${tag}`, [px, py, 0.0], [0.0, 0.0, -1.0], #{ kind: "anchor_post", size: awning_pole_r * 2.0, gender: "male", radius: awning_pole_r });
         }
 
-        // Split awning into 4x4 stitched canvas panel materials at hero so every canvas panel achieves >= 1.333 texels/mm
-        if dl >= 2 {
-            let u_b = [[0, 4, "0"], [4, 8, "1"], [8, 12, "2"], [12, a_nu - 1, "3"]];
-            let v_b = [[0, 4, "0"], [4, 8, "1"], [8, 12, "2"], [12, a_nv - 1, "3"]];
-            for ub in u_b {
-                for vb in v_b {
-                    let pname = `awning_${ub[2]}_${vb[2]}`;
-                    let pmat = m_canvas.call(`M_Awning_${ub[2]}_${vb[2]}`, [0.48, 0.44, 0.30]);
-                    let p_sub = drape_sheet(pname, pmat, slice_grid(ag, ub[0], ub[1], vb[0], vb[1]), t_cloth);
-                    let cuts_here = [];
-                    for gc in grom_cutters {
-                        let gp = grom_pos_map[gc[0]];
-                        let bnd = bounds_of(p_sub);
-                        if gp[0] >= bnd[0][0] - 20.0 && gp[0] <= bnd[1][0] + 20.0 && gp[1] >= bnd[0][1] - 20.0 && gp[1] <= bnd[1][1] + 20.0 {
-                            cuts_here.push(gc[1]);
-                        }
-                    }
-                    if cuts_here.len() > 0 {
-                        m.add(cut(p_sub, cuts_here));
-                    } else {
-                        m.add(p_sub);
-                    }
-                }
-            }
-            let hu_mid = a_nv / 2;
-            let hv_mid = a_nu / 2;
-            m.add(hem_strip("hem_u0_0", m_canvas.call("M_Awning_Hem_U0_0", [0.46, 0.42, 0.28]), slice_pts(awning_res.edge_frames.u_lo, 0, hu_mid), t_cloth));
-            m.add(hem_strip("hem_u0_1", m_canvas.call("M_Awning_Hem_U0_1", [0.46, 0.42, 0.28]), slice_pts(awning_res.edge_frames.u_lo, hu_mid, a_nv - 1), t_cloth));
-            m.add(hem_strip("hem_u1_0", m_canvas.call("M_Awning_Hem_U1_0", [0.46, 0.42, 0.28]), slice_pts(awning_res.edge_frames.u_hi, 0, hu_mid), t_cloth));
-            m.add(hem_strip("hem_u1_1", m_canvas.call("M_Awning_Hem_U1_1", [0.46, 0.42, 0.28]), slice_pts(awning_res.edge_frames.u_hi, hu_mid, a_nv - 1), t_cloth));
-            m.add(hem_strip("hem_v0_0", m_canvas.call("M_Awning_Hem_V0_0", [0.46, 0.42, 0.28]), slice_pts(awning_res.edge_frames.v_lo, 0, hv_mid), t_cloth));
-            m.add(hem_strip("hem_v0_1", m_canvas.call("M_Awning_Hem_V0_1", [0.46, 0.42, 0.28]), slice_pts(awning_res.edge_frames.v_lo, hv_mid, a_nu - 1), t_cloth));
-            m.add(hem_strip("hem_v1_0", m_canvas.call("M_Awning_Hem_V1_0", [0.46, 0.42, 0.28]), slice_pts(awning_res.edge_frames.v_hi, 0, hv_mid), t_cloth));
-            m.add(hem_strip("hem_v1_1", m_canvas.call("M_Awning_Hem_V1_1", [0.46, 0.42, 0.28]), slice_pts(awning_res.edge_frames.v_hi, hv_mid, a_nu - 1), t_cloth));
-        } else if dl >= 1 && grom_cutters.len() > 0 {
+        // Keep awning canopy as one semantic canvas material with cut grommets
+        if dl >= 1 && grom_cutters.len() > 0 {
             let cs = [];
             for gc in grom_cutters { cs.push(gc[1]); }
             m.add(cut(ap, cs));
         } else {
             m.add(ap);
+        }
+        if dl >= 2 {
+            m.add(hem_strip("hem_u0", m_trim_canvas, awning_res.edge_frames.u_lo, t_cloth));
+            m.add(hem_strip("hem_u1", m_trim_canvas, awning_res.edge_frames.u_hi, t_cloth));
+            m.add(hem_strip("hem_v0", m_trim_canvas, awning_res.edge_frames.v_lo, t_cloth));
+            m.add(hem_strip("hem_v1", m_trim_canvas, awning_res.edge_frames.v_hi, t_cloth));
         }
 
         m.site("floor", [0.0, 0.0, 1.0], [0.0, 0.0, 0.0], [w * 0.84, d * 0.84]);
@@ -697,7 +618,7 @@ fn make(s) {
                 l_cutters.push(grom.cutter);
                 m.add(grom.eyelet);
                 if dl >= 2 && sf != () {
-                    m.add(corner_patch(`patch_${tag}`, m_flap, sf, t_cloth, 22.0));
+                    m.add(corner_patch(`patch_${tag}`, m_trim_canvas, sf, t_cloth, 22.0));
                 }
             }
         }
@@ -707,8 +628,8 @@ fn make(s) {
             m.add(lp);
         }
         if dl >= 2 {
-            m.add(hem_strip("hem_u0", m_flap, lean_res.edge_frames.u_lo, t_cloth));
-            m.add(hem_strip("hem_u1", m_flap, lean_res.edge_frames.u_hi, t_cloth));
+            m.add(hem_strip("hem_u0", m_trim_canvas, lean_res.edge_frames.u_lo, t_cloth));
+            m.add(hem_strip("hem_u1", m_trim_canvas, lean_res.edge_frames.u_hi, t_cloth));
         }
 
         if with_guys {
