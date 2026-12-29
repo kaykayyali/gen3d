@@ -195,10 +195,13 @@ fn bridge_holes(outer: &[P2], holes: &[Vec<P2>]) -> Result<(Vec<P2>, Vec<usize>)
     Ok((pts, ring))
 }
 
-/// Robust ear-clipping triangulation of a CCW simple polygon (possibly with zero-width hole bridges).
-/// Returns triangles as `[usize; 3]` indices into `pts`.
-pub fn triangulate_2d(outer_raw: &[P2], holes_raw: &[Vec<P2>]) -> Result<(Vec<P2>, Vec<[usize; 3]>), String> {
-    let mut outer = clean_ring(outer_raw)?;
+/// Triangulate pre-cleaned loops without dropping or reordering vertices so `pts` stays aligned with
+/// `[outer, holes[0], holes[1], ...]`.
+fn triangulate_2d_exact(outer_in: &[P2], holes_in: &[Vec<P2>]) -> Result<(Vec<P2>, Vec<[usize; 3]>), String> {
+    let mut outer = outer_in.to_vec();
+    if outer.len() < 3 {
+        return Err("outer polygon needs at least 3 distinct points".into());
+    }
     if area2(&outer).abs() < 1e-6 {
         return Err("outer polygon has zero area".into());
     }
@@ -209,9 +212,12 @@ pub fn triangulate_2d(outer_raw: &[P2], holes_raw: &[Vec<P2>]) -> Result<(Vec<P2
         return Err("outer polygon crosses itself".into());
     }
 
-    let mut holes: Vec<Vec<P2>> = Vec::with_capacity(holes_raw.len());
-    for (hi, hr) in holes_raw.iter().enumerate() {
-        let mut h = clean_ring(hr)?;
+    let mut holes: Vec<Vec<P2>> = Vec::with_capacity(holes_in.len());
+    for (hi, hr) in holes_in.iter().enumerate() {
+        if hr.len() < 3 {
+            return Err(format!("hole {hi} needs at least 3 distinct points"));
+        }
+        let mut h = hr.clone();
         if area2(&h).abs() < 1e-6 {
             return Err(format!("hole {hi} has zero area"));
         }
@@ -326,6 +332,14 @@ pub fn triangulate_2d(outer_raw: &[P2], holes_raw: &[Vec<P2>]) -> Result<(Vec<P2
     Ok((pts, tris))
 }
 
+/// Robust ear-clipping triangulation of a CCW simple polygon (possibly with zero-width hole bridges).
+/// Returns triangles as `[usize; 3]` indices into `pts`.
+pub fn triangulate_2d(outer_raw: &[P2], holes_raw: &[Vec<P2>]) -> Result<(Vec<P2>, Vec<[usize; 3]>), String> {
+    let outer = clean_ring(outer_raw)?;
+    let holes: Vec<Vec<P2>> = holes_raw.iter().map(|h| clean_ring(h)).collect::<Result<_, _>>()?;
+    triangulate_2d_exact(&outer, &holes)
+}
+
 /// K1: Extrude an arbitrary (concave OK) 2D outer polygon with zero or more inner hole loops along +Z from `0` to `height`.
 pub fn extrude_poly(name: &str, material: Material, outer_raw: &[P2], holes_raw: &[Vec<P2>], height: f64) -> Result<Part, String> {
     if height <= 1e-6 {
@@ -339,7 +353,7 @@ pub fn extrude_poly(name: &str, material: Material, outer_raw: &[P2], holes_raw:
         if area2(&h) > 0.0 { h.reverse(); }
         holes.push(h);
     }
-    let (pts, cap_tris) = triangulate_2d(&outer, &holes)?;
+    let (pts, cap_tris) = triangulate_2d_exact(&outer, &holes)?;
 
     let mut p = Part::new(name, material);
     // Vertex layout: 0..n = bottom (z = 0), n..2n = top (z = height)
@@ -483,21 +497,24 @@ pub fn extrude_beveled(name: &str, material: Material, outer_raw: &[P2], holes_r
     }
     let outer_area = area2(&outer);
 
-    // Clamp bevel so neither outer nor any hole self-intersects or flips sign at full inset
+    // Clamp bevel so neither outer nor any hole self-intersects, flips sign, crosses, or loses vertices at full inset
     let mut b = b_raw.min(0.42 * height);
     let mut safe_ok = false;
-    for _ in 0..5 {
+    let mut cap_cache: Option<(Vec<P2>, Vec<[usize; 3]>)> = None;
+    let expected_cap_verts = outer.len() + holes.iter().map(Vec::len).sum::<usize>();
+    for _ in 0..8 {
         let ok_o = offset_loop(&outer, b).ok().filter(|r| !self_intersects(r) && area2(r) > 0.05 * outer_area);
-        let ok_h = holes.iter().all(|h| {
+        let ok_hs: Option<Vec<Vec<P2>>> = holes.iter().map(|h| {
             let ha = area2(h);
-            offset_loop(h, b).ok().is_some_and(|r| !self_intersects(&r) && area2(&r) < 0.5 * ha)
-        });
-        if ok_o.is_some() && ok_h {
-            if let Some(oi) = ok_o {
-                let hi_ok = holes.iter().all(|h| {
-                    offset_loop(h, b).ok().is_some_and(|r| r.iter().all(|&pt| point_in_poly(pt, &oi)))
-                });
-                if hi_ok { safe_ok = true; break; }
+            offset_loop(h, b).ok().filter(|r| !self_intersects(r) && area2(r) < 0.5 * ha)
+        }).collect();
+        if let (Some(oi), Some(hs)) = (ok_o, ok_hs) {
+            if let Ok((cpts, ctris)) = triangulate_2d_exact(&oi, &hs) {
+                if cpts.len() == expected_cap_verts {
+                    cap_cache = Some((cpts, ctris));
+                    safe_ok = true;
+                    break;
+                }
             }
         }
         b *= 0.5;
@@ -517,9 +534,7 @@ pub fn extrude_beveled(name: &str, material: Material, outer_raw: &[P2], holes_r
         levels.push((b * (1.0 - a.sin()), height - b * (1.0 - a.cos())));
     }
 
-    let outer_in = offset_loop(&outer, b)?;
-    let holes_in: Vec<Vec<P2>> = holes.iter().map(|h| offset_loop(h, b)).collect::<Result<_, _>>()?;
-    let (cap_pts, cap_tris) = triangulate_2d(&outer_in, &holes_in)?;
+    let (cap_pts, cap_tris) = cap_cache.unwrap();
 
     let mut p = Part::new(name, material);
     let nl = levels.len();
@@ -580,7 +595,12 @@ pub fn extrude_beveled(name: &str, material: Material, outer_raw: &[P2], holes_r
         cap_start += rn as u32;
     }
 
-    Ok(p.outward())
+    let out = p.outward();
+    // If degenerate ear-clipping or bevel offsetting left a bad edge, fall back to a clean unbeveled extrusion
+    if out.faults().iter().any(|f| f.contains("not closed")) {
+        return extrude_poly(name, material, outer_raw, holes_raw, height);
+    }
+    Ok(out)
 }
 /// Every ring must have the same point count (>= 3). End caps use ear-clipping (safe for concave outlines).
 pub fn loft_frames(name: &str, material: Material, rings: &[(Frame, Vec<P2>)], caps: bool) -> Result<Part, String> {
@@ -1386,6 +1406,91 @@ mod tests {
         crate::style::set(prev);
         let pl = extrude_beveled("bev_l", FITTING, &filleted, &[], 20.0, 3.0).unwrap();
         assert!(pl.faults().is_empty(), "{:?}", pl.faults());
+    }
+
+    #[test]
+    fn extrude_beveled_holed_flange_repro_23() {
+        // I-beam flange / concave outline with a 4-point rectangular hole across all art styles (#23)
+        let prev = crate::style::get();
+        let cases: Vec<(&str, Vec<P2>, Vec<Vec<P2>>, f64, f64)> = vec![
+            (
+                "ibeam_flange_hole",
+                vec![
+                    [-60.0, -40.0], [60.0, -40.0], [60.0, -28.0], [10.0, -28.0],
+                    [10.0, 28.0], [60.0, 28.0], [60.0, 40.0], [-60.0, 40.0],
+                    [-60.0, 28.0], [-10.0, 28.0], [-10.0, -28.0], [-60.0, -28.0],
+                ],
+                vec![vec![[-5.0, -12.0], [5.0, -12.0], [5.0, 12.0], [-5.0, 12.0]]],
+                16.0,
+                2.0,
+            ),
+            (
+                "ibeam_flange_cw_outer_ccw_hole",
+                vec![
+                    [-60.0, -40.0], [-60.0, -28.0], [-10.0, -28.0], [-10.0, 28.0],
+                    [-60.0, 28.0], [-60.0, 40.0], [60.0, 40.0], [60.0, 28.0],
+                    [10.0, 28.0], [10.0, -28.0], [60.0, -28.0], [60.0, -40.0],
+                ],
+                vec![vec![[-4.0, -10.0], [4.0, -10.0], [4.0, 10.0], [-4.0, 10.0]]],
+                12.0,
+                1.5,
+            ),
+            (
+                "flange_collinear_edge_with_hole",
+                vec![[-60.0, -40.0], [0.0, -40.0], [60.0, -40.0], [60.0, 40.0], [-60.0, 40.0]],
+                vec![vec![[-20.0, -15.0], [20.0, -15.0], [20.0, 15.0], [-20.0, 15.0]]],
+                16.0,
+                2.0,
+            ),
+            (
+                "flange_hole_bridge_hits_vertex",
+                vec![[-60.0, -40.0], [60.0, -40.0], [60.0, 0.0], [60.0, 40.0], [-60.0, 40.0]],
+                vec![vec![[-20.0, -15.0], [20.0, -15.0], [20.0, 0.0], [-20.0, 0.0]]],
+                16.0,
+                2.0,
+            ),
+            (
+                "ibeam_flange_hole_large_bevel",
+                vec![
+                    [-80.0, -50.0], [80.0, -50.0], [80.0, -34.0], [12.0, -34.0],
+                    [12.0, 34.0], [80.0, 34.0], [80.0, 50.0], [-80.0, 50.0],
+                    [-80.0, 34.0], [-12.0, 34.0], [-12.0, -34.0], [-80.0, -34.0],
+                ],
+                vec![vec![[-6.0, -16.0], [6.0, -16.0], [6.0, 16.0], [-6.0, 16.0]]],
+                20.0,
+                4.0,
+            ),
+            (
+                "multi_hole_flange",
+                vec![[-100.0, -60.0], [100.0, -60.0], [100.0, 60.0], [-100.0, 60.0]],
+                vec![
+                    vec![[-60.0, -20.0], [-20.0, -20.0], [-20.0, 20.0], [-60.0, 20.0]],
+                    vec![[20.0, -20.0], [60.0, -20.0], [60.0, 20.0], [20.0, 20.0]],
+                ],
+                18.0,
+                2.5,
+            ),
+            (
+                "hole_in_upper_flange_notch",
+                vec![
+                    [-60.0, -40.0], [60.0, -40.0], [60.0, -10.0], [20.0, -10.0],
+                    [20.0, 10.0], [60.0, 10.0], [60.0, 40.0], [-60.0, 40.0],
+                ],
+                vec![vec![[-40.0, -12.0], [-10.0, -12.0], [-10.0, 12.0], [-40.0, 12.0]]],
+                16.0,
+                2.5,
+            ),
+        ];
+        for (label, outer, holes, h, bev) in cases {
+            for st in [crate::style::ArtStyle::Realistic, crate::style::ArtStyle::Styled, crate::style::ArtStyle::Cartoony] {
+                crate::style::set(st);
+                let p = extrude_beveled(label, FITTING, &outer, &holes, h, bev)
+                    .unwrap_or_else(|e| panic!("{label} {st:?} err: {e}"));
+                let f = p.faults();
+                assert!(f.is_empty(), "{label} {st:?} faults: {f:?}");
+            }
+        }
+        crate::style::set(prev);
     }
 
     #[test]
