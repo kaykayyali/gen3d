@@ -54,6 +54,13 @@ fn make(s) {
     let lid_t = if dl >= 1 { 12.0 } else { 8.0 };
     let gask_t = if dl >= 1 { 3.5 } else { 0.0 };
     let body_d = d - lid_t - gask_t;
+    let lid_m = if n::lo(w, h) >= 220.0 { 8.0 } else { 6.0 };
+    let fspec = iso_bolt_spec(lid_m);
+    let bolt_inset = n::hi(13.0, fspec.washer_od * 0.5 + 8.0);
+    let bx = w * 0.5 - bolt_inset;
+    let by = h * 0.5 - bolt_inset;
+    let lid_bolt_pts = pattern_rect([0.0, 0.0, d], [0.0, 0.0, 1.0], w, h, 2, 2, bolt_inset, "corners");
+
     if dl >= 1 {
         let cr = n::lo(10.0, n::lo(w, h) * 0.12);
         let body_out = fillet_poly([[-w / 2.0, -h / 2.0], [w / 2.0, -h / 2.0], [w / 2.0, h / 2.0], [-w / 2.0, h / 2.0]], cr, if dl >= 2 { 3 } else { 2 });
@@ -66,13 +73,54 @@ fn make(s) {
         let lw = w + 4.0; let lh = h + 4.0;
         let lid_out = fillet_poly([[-lw / 2.0, -lh / 2.0], [lw / 2.0, -lh / 2.0], [lw / 2.0, lh / 2.0], [-lw / 2.0, lh / 2.0]], cr + 1.0, if dl >= 2 { 3 } else { 2 });
         m.add(extrude_beveled("lid", mp, lid_out, lid_t, 2.8).moved([0.0, 0.0, body_d + gask_t]));
-        // Raised lid perimeter rib + brass nameplate
-        let rw = w - 26.0; let rh = h - 26.0;
-        let r_out = [[-rw / 2.0, -rh / 2.0], [rw / 2.0, -rh / 2.0], [rw / 2.0, rh / 2.0], [-rw / 2.0, rh / 2.0]];
-        let r_in = [[-rw / 2.0 + 7.0, -rh / 2.0 + 7.0], [rw / 2.0 - 7.0, -rh / 2.0 + 7.0], [rw / 2.0 - 7.0, rh / 2.0 - 7.0], [-rw / 2.0 + 7.0, rh / 2.0 - 7.0]];
-        m.add(extrude_beveled("lid_rib", mp, r_out, [r_in], 3.5, 1.0).moved([0.0, 0.0, d - 1.0]));
+        // Raised chamfered-corner (octagonal) cast perimeter stiffening rib routed strictly INSIDE the 4 corner bolt pads
+        let rx = w * 0.5 - 10.0;
+        let ry = h * 0.5 - 10.0;
+        let rib_w = n::hi(4.5, n::lo(6.5, n::lo(w, h) * 0.045));
+        let r_clear = fspec.washer_od * 0.5 + 4.5;
+        let s_out = (bx + by) - r_clear * 1.41421356;
+        let cx_out = s_out - ry;
+        let cy_out = s_out - rx;
+        let r_out = [
+            [-cx_out, -ry], [cx_out, -ry],
+            [rx, -cy_out], [rx, cy_out],
+            [cx_out, ry], [-cx_out, ry],
+            [-rx, cy_out], [-rx, -cy_out]
+        ];
+        let rx_in = rx - rib_w;
+        let ry_in = ry - rib_w;
+        let s_in = s_out - rib_w * 1.41421356;
+        let cx_in = s_in - ry_in;
+        let cy_in = s_in - rx_in;
+        let r_in = [
+            [-cx_in, -ry_in], [cx_in, -ry_in],
+            [rx_in, -cy_in], [rx_in, cy_in],
+            [cx_in, ry_in], [-cx_in, ry_in],
+            [-rx_in, cy_in], [-rx_in, -cy_in]
+        ];
+        m.add(extrude_beveled("lid_rib", mp, r_out, [r_in], 3.2, 0.9).moved([0.0, 0.0, d - 1.0]));
+
+        // Machine-enforce lid bolt-to-rib clearance (4 straight bars + 4 diagonal chamfer midpoints)
+        let dmx = (cx_out + rx) * 0.5;
+        let dmy = (cy_out + ry) * 0.5;
+        let rib_obs = [
+            [[-cx_out, ry - rib_w, d], [cx_out, ry, d + 2.2]],
+            [[-cx_out, -ry, d], [cx_out, -ry + rib_w, d + 2.2]],
+            [[rx - rib_w, -cy_out, d], [rx, cy_out, d + 2.2]],
+            [[-rx, -cy_out, d], [-rx + rib_w, cy_out, d + 2.2]],
+            [[dmx - 1.5, dmy - 1.5, d], [dmx + 1.5, dmy + 1.5, d + 2.2]],
+            [[-dmx - 1.5, dmy - 1.5, d], [-dmx + 1.5, dmy + 1.5, d + 2.2]],
+            [[dmx - 1.5, -dmy - 1.5, d], [dmx + 1.5, -dmy + 1.5, d + 2.2]],
+            [[-dmx - 1.5, -dmy - 1.5, d], [-dmx + 1.5, -dmy + 1.5, d + 2.2]]
+        ];
+        validate_fastener_clearance(lid_bolt_pts, [0.0, 0.0, 1.0], lid_m, "hex_bolt_washer", lid_t, false, rib_obs);
+
         if st != "switch" {
-            m.add(hw::bevel_box("nameplate", n::brass(), [0.0, h * 0.22, d + 1.2], n::lo(w * 0.56, 86.0), n::lo(h * 0.14, 24.0), 2.8, 0.8));
+            let np_h = n::lo(h * 0.14, 24.0);
+            let np_top = h * 0.22 + np_h * 0.5;
+            let np_max_w = n::hi(24.0, (n::lo(rx_in, s_in - np_top) - 4.0) * 2.0);
+            let np_w = n::lo(n::lo(w * 0.56, 86.0), np_max_w);
+            m.add(hw::bevel_box("nameplate", n::brass(), [0.0, h * 0.22, d + 1.2], np_w, np_h, 2.8, 0.8));
         }
         // 4 corner wall-mounting flange ears (Z = 0..8)
         let ear_w = n::lo(26.0, h * 0.18);
@@ -93,13 +141,9 @@ fn make(s) {
         m.add(n::crate("lid", mp, [0.0, 0.0, body_d + lid_t / 2.0], w - 12.0, h - 12.0, lid_t));
     }
 
-    // 4 corner lid fasteners (washer + hex bolt at med/hero)
-    let af = std::style_scale(14.0, 1.15, 1.3);
-    for gx in [-1.0, 1.0] {
-        for gy in [-1.0, 1.0] {
-            let bo = [gx * (w / 2.0 - 17.0), gy * (h / 2.0 - 17.0), d];
-            m.add(hw::bolt_washer(`lid_bolt_${gx}_${gy}`, bs, bo, [0.0, 0.0, 1.0], af, 6.5));
-        }
+    // 4 corner ISO lid fasteners (shared coordinates with lid_rib)
+    for i in 0..lid_bolt_pts.len() {
+        m.add(hex_bolt_washer(`lid_bolt_${i}`, bs, lid_bolt_pts[i], [0.0, 0.0, 1.0], lid_m, dl));
     }
 
     // ---- 2. Style-specific face / side operating hardware

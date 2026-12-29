@@ -1142,6 +1142,111 @@ pub fn curved_shell(
     loft_frames(name, material, &rings, true)
 }
 
+/// Closed watertight tapered curved-wall band lofted from `r_bot` to `r_top` across
+/// `Z = -height/2 .. +height/2` with wall thickness `wall_t` (inner radii `r_bot..r_top`,
+/// outer radii `r_bot + wall_t .. r_top + wall_t`). Continuous arc-length UVs scaled by
+/// `UV_TILE_MM` inside `Part::quad`. Handles full 360° rings and partial arcs cleanly.
+#[allow(clippy::too_many_arguments)]
+pub fn tapered_arc_band(
+    name: &str,
+    material: Material,
+    r_bot: f64,
+    r_top: f64,
+    height: f64,
+    wall_t: f64,
+    arc_start_deg: f64,
+    arc_span_deg: f64,
+    steps: usize,
+) -> Result<Part, String> {
+    if !r_bot.is_finite() || r_bot <= 0.0 {
+        return Err(format!("tapered_arc_band '{name}': r_bot must be > 0 mm (got {r_bot})"));
+    }
+    if !r_top.is_finite() || r_top <= 0.0 {
+        return Err(format!("tapered_arc_band '{name}': r_top must be > 0 mm (got {r_top})"));
+    }
+    if !height.is_finite() || height <= 1.0 {
+        return Err(format!("tapered_arc_band '{name}': height must be > 1 mm (got {height})"));
+    }
+    if !wall_t.is_finite() || wall_t < 1.0 {
+        return Err(format!("tapered_arc_band '{name}': wall_t must be >= 1 mm (got {wall_t})"));
+    }
+    if !arc_start_deg.is_finite() {
+        return Err(format!("tapered_arc_band '{name}': arc_start_deg must be finite (got {arc_start_deg})"));
+    }
+    if !arc_span_deg.is_finite() || arc_span_deg <= 5.0 || arc_span_deg > 360.0 {
+        return Err(format!(
+            "tapered_arc_band '{name}': arc_span_deg must be within (5, 360] deg (got {arc_span_deg})"
+        ));
+    }
+    if steps < 4 {
+        return Err(format!("tapered_arc_band '{name}': steps must be >= 4 (got {steps})"));
+    }
+
+    let is_full = (arc_span_deg - 360.0).abs() < 1e-6;
+    let span_rad = arc_span_deg.to_radians();
+    let start_rad = arc_start_deg.to_radians();
+    let hz = height * 0.5;
+    let r_bi = r_bot;
+    let r_bo = r_bot + wall_t;
+    let r_ti = r_top;
+    let r_to = r_top + wall_t;
+    let r_mid_in = 0.5 * (r_bi + r_ti);
+    let r_mid_out = 0.5 * (r_bo + r_to);
+    let slant = (r_top - r_bot).hypot(height);
+
+    let cols = if is_full { steps } else { steps + 1 };
+    let mut p = Part::new(name, material);
+    // Vertex layout per column i: [ib, ob, ot, it]
+    p.v.reserve(cols * 4);
+    for i in 0..cols {
+        let a = start_rad + span_rad * (i as f64 / steps as f64);
+        let (s, c) = a.sin_cos();
+        p.v.push([r_bi * c, r_bi * s, -hz]);
+        p.v.push([r_bo * c, r_bo * s, -hz]);
+        p.v.push([r_to * c, r_to * s, hz]);
+        p.v.push([r_ti * c, r_ti * s, hz]);
+    }
+
+    let segs = steps;
+    for i in 0..segs {
+        let i1 = if is_full { (i + 1) % cols } else { i + 1 };
+        let b0 = (i * 4) as u32;
+        let b1 = (i1 * 4) as u32;
+        let a0 = span_rad * (i as f64 / steps as f64);
+        let a1 = span_rad * ((i + 1) as f64 / steps as f64);
+        let uo0 = r_mid_out * a0;
+        let uo1 = r_mid_out * a1;
+        let ui0 = r_mid_in * a0;
+        let ui1 = r_mid_in * a1;
+        let um0 = 0.5 * (uo0 + ui0);
+        let um1 = 0.5 * (uo1 + ui1);
+
+        // Outer wall (radially outward)
+        p.quad([b0 + 1, b1 + 1, b1 + 2, b0 + 2], [[uo0, 0.0], [uo1, 0.0], [uo1, slant], [uo0, slant]]);
+        // Inner wall (radially inward)
+        p.quad([b0 + 3, b1 + 3, b1, b0], [[ui0, slant], [ui1, slant], [ui1, 0.0], [ui0, 0.0]]);
+        // Top annular face (+Z)
+        p.quad([b0 + 2, b1 + 2, b1 + 3, b0 + 3], [[um0, 0.0], [um1, 0.0], [um1, wall_t], [um0, wall_t]]);
+        // Bottom annular face (-Z)
+        p.quad([b0, b1, b1 + 1, b0 + 1], [[um0, 0.0], [um1, 0.0], [um1, wall_t], [um0, wall_t]]);
+    }
+
+    if !is_full {
+        // Start cap (normal -T)
+        p.quad([0, 1, 2, 3], [[0.0, 0.0], [wall_t, 0.0], [wall_t, slant], [0.0, slant]]);
+        // End cap (normal +T)
+        let e = ((cols - 1) * 4) as u32;
+        p.quad([e + 1, e, e + 3, e + 2], [[0.0, 0.0], [wall_t, 0.0], [wall_t, slant], [0.0, slant]]);
+    }
+
+    let out = p.outward();
+    let faults = out.faults();
+    if !faults.is_empty() {
+        return Err(format!("tapered_arc_band '{name}': {}", faults.join("; ")));
+    }
+    Ok(out)
+}
+
 /// K11: Connected multi-row conformal tire tread wrapped onto a toroidal/cylindrical tire carcass (`+X` axle at `[0,0,0]`).
 /// Produces interleaved central and shoulder lug patterns with tapered grooves, root fillets, and outer radius `<= outer_r`.
 pub fn conformal_tread(
@@ -1538,5 +1643,35 @@ mod tests {
         let max_r = tread.v.iter().map(|v| v[1].hypot(v[2])).fold(0.0, f64::max);
         assert!(max_r <= outer_r + 0.25, "tread outer radius {max_r:.3} > {outer_r} + 0.25");
         assert!(max_r >= outer_r - 2.0, "tread outer radius {max_r:.3} unexpectedly recessed");
+    }
+
+    #[test]
+    fn tapered_arc_band_red_and_green() {
+        // Green: full 360 deg tapered ring matches analytical frustum shell volume (within facet chord error)
+        let (r_bot, r_top, h, wt) = (81.5, 80.0, 110.0, 10.0);
+        let full = tapered_arc_band("band_full", FITTING, r_bot, r_top, h, wt, 0.0, 360.0, 48).unwrap();
+        assert!(full.faults().is_empty(), "full band faults: {:?}", full.faults());
+        let ro_b = r_bot + wt;
+        let ro_t = r_top + wt;
+        let v_out = std::f64::consts::PI / 3.0 * h * (ro_b * ro_b + ro_b * ro_t + ro_t * ro_t);
+        let v_in = std::f64::consts::PI / 3.0 * h * (r_bot * r_bot + r_bot * r_top + r_top * r_top);
+        let expected = v_out - v_in;
+        assert!((full.volume() - expected).abs() < 0.02 * expected, "vol={} expected={expected}", full.volume());
+        let (lo, hi) = full.bounds();
+        assert!((lo[2] + h * 0.5).abs() < 1e-6 && (hi[2] - h * 0.5).abs() < 1e-6);
+
+        // Green: partial 170 deg tapered half-collar
+        let half = tapered_arc_band("band_half", FITTING, 105.4, 103.9, 140.0, 8.0, 5.0, 170.0, 24).unwrap();
+        assert!(half.faults().is_empty(), "half band faults: {:?}", half.faults());
+        assert!(half.volume() > 0.0);
+
+        // Red: bad inputs return actionable errors
+        assert!(tapered_arc_band("b", FITTING, 0.0, 80.0, 100.0, 8.0, 0.0, 180.0, 12).is_err());
+        assert!(tapered_arc_band("b", FITTING, 80.0, -5.0, 100.0, 8.0, 0.0, 180.0, 12).is_err());
+        assert!(tapered_arc_band("b", FITTING, 80.0, 80.0, 1.0, 8.0, 0.0, 180.0, 12).is_err());
+        assert!(tapered_arc_band("b", FITTING, 80.0, 80.0, 100.0, 0.5, 0.0, 180.0, 12).is_err());
+        assert!(tapered_arc_band("b", FITTING, 80.0, 80.0, 100.0, 8.0, 0.0, 5.0, 12).is_err());
+        assert!(tapered_arc_band("b", FITTING, 80.0, 80.0, 100.0, 8.0, 0.0, 365.0, 12).is_err());
+        assert!(tapered_arc_band("b", FITTING, 80.0, 80.0, 100.0, 8.0, 0.0, 180.0, 3).is_err());
     }
 }

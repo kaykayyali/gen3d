@@ -289,6 +289,19 @@ fn engine() -> Engine {
     e.register_fn("curved_shell", |n: &str, m: Material, arc_pts_2d: Array, height_mm: Dynamic, wall_mm: Dynamic, lip_mm: Dynamic, steps: Dynamic| -> Result<Part, Box<EvalAltResult>> {
         poly::curved_shell(n, m, &pts2(&arc_pts_2d)?, f(&height_mm)?, f(&wall_mm)?, f(&lip_mm)?, f(&steps)?.max(1.0).round() as usize).map_err(|e| e.into())
     });
+    e.register_fn("tapered_arc_band", |n: &str, m: Material, r_bot: Dynamic, r_top: Dynamic, height: Dynamic, wall_t: Dynamic, arc_start_deg: Dynamic, arc_span_deg: Dynamic, steps: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        poly::tapered_arc_band(
+            n,
+            m,
+            f(&r_bot)?,
+            f(&r_top)?,
+            f(&height)?,
+            f(&wall_t)?,
+            f(&arc_start_deg)?,
+            f(&arc_span_deg)?,
+            f(&steps)?.max(0.0).round() as usize,
+        ).map_err(|e| e.into())
+    });
     e.register_fn("surface_frame", |p: &mut Part, near3: Array, up_hint3: Array| -> Result<Dynamic, Box<EvalAltResult>> {
         match poly::surface_frame(p, v3(&near3)?, v3(&up_hint3)?) {
             Some(fr) => {
@@ -1312,6 +1325,22 @@ fn engine() -> Engine {
     });
     e.register_fn("validate_fastener_pattern_circle", |points: Array, size_m: Dynamic, radius: Dynamic| -> Result<(), Box<EvalAltResult>> {
         fastener::validate_fastener_pattern(&pts3(&points)?, f(&size_m)?, None, Some(f(&radius)?)).map_err(|e| e.into())
+    });
+    e.register_fn("validate_fastener_pattern_poly", |points: Array, size_m: Dynamic, outline_2d: Array| -> Result<(), Box<EvalAltResult>> {
+        fastener::validate_fastener_pattern_poly(&pts3(&points)?, f(&size_m)?, &pts2(&outline_2d)?).map_err(|e| e.into())
+    });
+    e.register_fn("validate_fastener_clearance", |points: Array, normal: Array, size_m: Dynamic, kind: &str, plate_t: Dynamic, counterbore: bool, obstacles: Array| -> Result<(), Box<EvalAltResult>> {
+        let mut obs = Vec::with_capacity(obstacles.len());
+        for q in obstacles {
+            let pair = q.into_array().map_err(|t| format!("validate_fastener_clearance: each obstacle must be [lo3, hi3], not {t}"))?;
+            if pair.len() != 2 {
+                return Err("validate_fastener_clearance: each obstacle must be [lo3, hi3]".into());
+            }
+            let lo = v3(&pair[0].clone().into_array().map_err(|t| format!("validate_fastener_clearance: obstacle lo must be [x,y,z], not {t}"))?)?;
+            let hi = v3(&pair[1].clone().into_array().map_err(|t| format!("validate_fastener_clearance: obstacle hi must be [x,y,z], not {t}"))?)?;
+            obs.push((lo, hi));
+        }
+        fastener::validate_fastener_clearance(&pts3(&points)?, v3(&normal)?, f(&size_m)?, kind, f(&plate_t)?, counterbore, &obs).map_err(|e| e.into())
     });
     e
 }
