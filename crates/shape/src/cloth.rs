@@ -5654,10 +5654,12 @@ pub fn sim_cloth_wall(specs: &[WallBagSpec], wall_cfg: &WallConfig) -> Result<Wa
         }
         }
 
-        // Deterministic 1-pass fast batch outward+up (`+Z` + `lat_perp`) total-overlap reducer after `_polish`
+        // Deterministic multi-pass fast batch outward+up (`+Z` + `lat_perp`) total-overlap reducer after `_polish`
         {
             let total_c = nu_c * nv_c;
             let pad_tri = ht + 1.5;
+            for _red_pass in 0..8 {
+            let mut any_reduced = false;
             for (bi, bp) in bag_parts.iter().enumerate() {
                 let cov_bnd = res.part.bounds();
                 let bb = bp.bounds();
@@ -5902,7 +5904,7 @@ pub fn sim_cloth_wall(specs: &[WallBagSpec], wall_cfg: &WallConfig) -> Result<Wa
                     .collect();
                 let old_total: f64 = old_vols.iter().map(|&(_, v)| v).sum();
 
-                for &frac in &[1.0_f64, 0.65, 0.35] {
+                for &frac in &[1.0_f64, 0.65, 0.35, 0.15] {
                     let mut cand_grid = res.grid.clone();
                     for &(u, v, dir, mag) in &moves {
                         let mut cand = add(cand_grid[u][v], mul(dir, mag * frac));
@@ -5925,9 +5927,14 @@ pub fn sim_cloth_wall(specs: &[WallBagSpec], wall_cfg: &WallConfig) -> Result<Wa
                     if !spike_bad && new_total < old_total - 0.1 {
                         res.grid = cand_grid;
                         res.part = cand_part;
+                        any_reduced = true;
                         break;
                     }
                 }
+            }
+            if !any_reduced {
+                break;
+            }
             }
         }
 

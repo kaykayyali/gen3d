@@ -128,13 +128,20 @@ fn make(s) {
                 let ux = th.cos();
                 let uy = th.sin();
                 let zk = nc_w[2] + (t - 0.5) * 2.0 * pitch_dz;
-                let hit_res = surface_hit(sack_part, [nc_w[0] + ux * 360.0, nc_w[1] + uy * 360.0, zk], [-ux, -uy, 0.0]);
-                let hit_r = if hit_res != () {
-                    (hit_res.pos[0] - nc_w[0]) * ux + (hit_res.pos[1] - nc_w[1]) * uy
-                } else {
-                    fall_r
-                };
-                let r_safe = (hit_r + cord_r * 0.90) * chord_margin;
+                let hit_r = -1.0;
+                for dth in [-half_step, -half_step * 0.5, 0.0, half_step * 0.5, half_step] {
+                    let rx = (th + dth).cos();
+                    let ry = (th + dth).sin();
+                    for dz_s in [-cord_r, 0.0, cord_r] {
+                        let hit_res = surface_hit(sack_part, [nc_w[0] + rx * 360.0, nc_w[1] + ry * 360.0, zk + dz_s], [-rx, -ry, 0.0]);
+                        if hit_res != () {
+                            let r_k = (hit_res.pos[0] - nc_w[0]) * rx + (hit_res.pos[1] - nc_w[1]) * ry;
+                            if r_k > hit_r { hit_r = r_k; }
+                        }
+                    }
+                }
+                if hit_r < 0.0 { hit_r = fall_r; }
+                let r_safe = (hit_r + cord_r * 1.35) * chord_margin;
                 cord_pts.push([nc_w[0] + ux * r_safe, nc_w[1] + uy * r_safe, zk]);
             }
             m.add(tube(`sack_tie_${i}`, m_tw, cord_pts, cord_r, cord_sides));
@@ -233,8 +240,8 @@ fn make(s) {
         let cover_opt = ();
         if st == "curved_bunker" {
             let cw = len_x * 0.94;
-            let cu = if dl >= 2 { 25 } else if dl == 1 { 23 } else { 13 };
-            let cv = if dl >= 2 { 15 } else if dl == 1 { 15 } else { 9 };
+            let cu = if dl >= 2 { 33 } else if dl == 1 { 23 } else { 13 };
+            let cv = if dl >= 2 { 21 } else if dl == 1 { 15 } else { 9 };
             let cover_z = (courses - 1).to_float() * course_pitch + bag_h * 0.925;
             let grid = [];
             let rest_uv_mm = [];

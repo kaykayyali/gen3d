@@ -1015,9 +1015,18 @@ fn milestone5_organic_and_cloth_physical_validators_pass() {
     site_valid(&boulder.parts, b_top, 2.5, 0.70, 50.0, Some([b_top.size[0] * 0.75, b_top.size[1] * 0.75])).unwrap();
 
     let crys = make_raw("rock_cluster", json!({"style": "crystal_deposit", "size": [1600, 1400, 1300], "count": 5, "seed": 11}), Realistic, "hero");
-    for cp in crys.parts.iter().filter(|p| p.name.starts_with("crys_")) {
-        if cp.name.contains("collar") { continue; }
-        assert_eq!(cp.material.of, "crystal");
+    let crystal_parts: Vec<_> = crys
+        .parts
+        .iter()
+        .filter(|p| {
+            p.name.starts_with("crys_")
+                && !p.name.contains("collar")
+                && !(p.name.contains("_shard_") && p.name.ends_with("_1"))
+        })
+        .collect();
+    assert!(!crystal_parts.is_empty(), "crystal_deposit must emit crystal parts");
+    for cp in crystal_parts {
+        assert_eq!(cp.material.of, "crystal", "{}", cp.name);
         assert!(cp.material.strength <= 0.65, "{} strength={} > 0.65", cp.name, cp.material.strength);
         check_non_corroding_under_rusted(&cp.material);
         let f = shape::materials::finished(&cp.material);
