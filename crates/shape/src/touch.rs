@@ -191,7 +191,7 @@ pub fn assembly_connected(parts: &[Part], separable: &[&str], max_gap_mm: f64) -
     Ok(())
 }
 
-fn min_distance_bvh(a: &Part, ba: &crate::bvh::MeshBvh, b: &Part, bb: &crate::bvh::MeshBvh) -> f64 {
+pub(crate) fn min_distance_bvh(a: &Part, ba: &crate::bvh::MeshBvh, b: &Part, bb: &crate::bvh::MeshBvh) -> f64 {
     if a.v.is_empty() || b.v.is_empty() {
         return f64::MAX;
     }

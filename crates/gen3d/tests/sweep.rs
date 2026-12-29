@@ -28,12 +28,16 @@ fn try_one(gen: &str, spec: &Value) -> Result<bool, String> {
 }
 fn sweep(gen: &'static str, spec: fn(&mut Dice) -> Value) {
     let (n, seed) = (num("SWEEP_N", 200), num("SWEEP_SEED", 1));
-    let lanes = 4;
+    let lanes = std::thread::available_parallelism()
+        .map(|p| p.get() as u64)
+        .unwrap_or(4)
+        .min(n.max(1));
     let (mut made, mut bad) = (0, vec![]);
     std::thread::scope(|s| {
         let hs: Vec<_> = (0..lanes).map(|l| s.spawn(move || {
             let mut d = Dice(seed.wrapping_mul(1_000_003).wrapping_add(l * 7919));
-            (0..n / lanes).map(|_| try_one(gen, &spec(&mut d))).collect::<Vec<_>>()
+            let count = n / lanes + u64::from(l < (n % lanes));
+            (0..count).map(|_| try_one(gen, &spec(&mut d))).collect::<Vec<_>>()
         })).collect();
         for h in hs { for r in h.join().unwrap() { match r { Ok(m) => made += m as u64, Err(e) => bad.push(e) } } }
     });
