@@ -18,7 +18,8 @@ fn help() {
            pole_r: "optional target pole radius at sign_mount in mm (93.554)",
            pole_taper: "optional target pole radial taper dr/dz in mm/mm (0.010306)",
            paint: "optional housing/face paint override",
-           trim: "optional border/bracket paint override"
+           trim: "optional border/bracket paint override",
+           text: "optional raised 3D lettering string for road_sign or lightbox (\"\")"
        },
        places: #{ face: "front face site looking along -Y" },
        example: #{ style: "traffic_signal", shape: "octagon", size: [340, 960], bracket: "pole", state: "green" } }
@@ -96,11 +97,12 @@ fn pole_clamp(tag, m_clamp, m_bolt, y_center, r_local, z_pos, dl) {
 }
 
 fn make(s) {
-    n::fields(s, ["style", "shape", "size", "bracket", "state", "pole_r", "pole_taper", "paint", "trim"]);
+    n::fields(s, ["style", "shape", "size", "bracket", "state", "pole_r", "pole_taper", "paint", "trim", "text"]);
     let st = n::opt(s, "style", "traffic_signal");
     let sh = n::opt(s, "shape", "octagon");
     let br = n::opt(s, "bracket", "pole");
     let sig_state = n::opt(s, "state", "green");
+    let txt = n::opt(s, "text", "");
     let sr_ref = n::opt(s, "pole_r", 93.554);
     let taper_slope = n::opt(s, "pole_taper", 0.010306);
     let sz = n::opt(s, "size", if st == "traffic_signal" { [340.0, 960.0] } else { [600.0, 600.0] });
@@ -171,8 +173,24 @@ fn make(s) {
         m.add(extrude("sign_plate", m_back, outer, plate_t).turned([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 90.0).moved([0.0, plate_t, mid_z]));
         m.add(extrude("sign_face", m_face, inner, 6.0).turned([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 90.0).moved([0.0, 0.0, mid_z]));
         m.add(extrude("sign_border", m_rim, outer, [inner], 9.0).turned([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 90.0).moved([0.0, 1.0, mid_z]));
+        if txt != "" {
+            let lines = txt.split("\n");
+            let max_chars = 1;
+            for ln in lines {
+                if ln.len() > max_chars { max_chars = ln.len(); }
+            }
+            let avail_w = if sh == "diamond" { rad * 1.02 } else if sh == "octagon" { rad * 1.38 } else { w * 0.78 };
+            let avail_h = if sh == "diamond" { rad * 0.76 } else if sh == "octagon" { rad * 1.10 } else { h * 0.68 };
+            let est_w_units = max_chars.to_float() * 0.78;
+            let est_h_units = lines.len().to_float() * 1.35 - 0.35;
+            let th_mm = n::hi(28.0, n::lo(avail_w / est_w_units, avail_h / est_h_units));
+            let glyphs = text_mesh("sign_text", m_rim, txt, th_mm, 8.0, 0.14);
+            for gp in glyphs {
+                m.add(gp.turned([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 90.0).moved([0.0, -4.0, mid_z]));
+            }
+        }
         back_y = plate_t;
-        face_y = -8.0;
+        face_y = if txt != "" { -12.0 } else { -8.0 };
         if br != "none" {
             let chan_h = h * 0.62;
             m.add(hw::bevel_box("rear_channel", m_back, [0.0, back_y + 18.0, mid_z], 48.0, 38.0, chan_h, 3.0));
@@ -379,6 +397,22 @@ fn make(s) {
         m.add(hw::bevel_box("lb_body", m_hs, [0.0, 0.0, mid_z], w, ld, h, 8.0));
         m.add(hw::bevel_box("lb_bezel", m_dark, [0.0, -ld * 0.5 - 3.0, mid_z], w - 24.0, 14.0, h - 24.0, 3.0));
         m.add(n::crate("lb_face", m_face, [0.0, -ld * 0.5 - 7.0, mid_z], w - 56.0, 10.0, h - 56.0));
+        if txt != "" {
+            let lines = txt.split("\n");
+            let max_chars = 1;
+            for ln in lines {
+                if ln.len() > max_chars { max_chars = ln.len(); }
+            }
+            let avail_w = (w - 84.0) * 0.88;
+            let avail_h = (h - 84.0) * 0.78;
+            let est_w_units = max_chars.to_float() * 0.78;
+            let est_h_units = lines.len().to_float() * 1.35 - 0.35;
+            let th_mm = n::hi(28.0, n::lo(avail_w / est_w_units, avail_h / est_h_units));
+            let glyphs = text_mesh("lb_text", m_dark, txt, th_mm, 8.0, 0.14);
+            for gp in glyphs {
+                m.add(gp.turned([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 90.0).moved([0.0, -ld * 0.5 - 10.0, mid_z]));
+            }
+        }
         if dl >= 1 {
             m.add(hw::cable_gland("lb_gland", n::steel(), n::bright(), [w * 0.34, 0.0, 0.0], [0.0, 0.0, -1.0], 14.0, 44.0));
             for cx in [-1.0, 1.0] {
@@ -388,7 +422,7 @@ fn make(s) {
             }
         }
         back_y = ld * 0.5;
-        face_y = -ld * 0.5 - 12.0;
+        face_y = if txt != "" { -ld * 0.5 - 18.0 } else { -ld * 0.5 - 12.0 };
         if br != "none" {
             if br == "pole" {
                 let y_mate = back_y + 70.0;

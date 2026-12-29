@@ -1,0 +1,145 @@
+name: cargo-logistics
+version: "1.0.0"
+grid_mm: [2400, 1200, 2400]
+atlas_size: 512
+default_theme: industrial
+
+themes:
+  industrial:
+    saturation: 1.0
+    brightness: 1.0
+  maritime:
+    saturation: 1.06
+    brightness: 0.94
+    overrides:
+      M_NIND_Oxblood: [0.16, 0.30, 0.44]
+      M_NIND_Galvanised: [0.46, 0.50, 0.54]
+  clean_toon:
+    saturation: 1.26
+    brightness: 1.12
+    overrides:
+      M_NIND_Oxblood: [0.58, 0.14, 0.11]
+      M_NIND_DarkSteel: [0.18, 0.22, 0.28]
+
+assets:
+  - id: crate_box
+    category: cargo
+    gen: crate_box
+    variants:
+      steel_trunk_open: { size: [800, 520, 460], style: steel_trunk, lid: open, open_deg: 42, handles: true, latch: true }
+      steel_trunk_closed: { size: [800, 520, 460], style: steel_trunk, lid: shut, handles: true, latch: true }
+
+  - id: pallet_skid
+    category: cargo
+    gen: pallet_skid
+    spec:
+      size: [1200, 800]
+      height: 144
+      material: timber
+      runner: block
+
+  - id: oil_drums
+    category: vessels
+    gen: oil_drums
+    spec:
+      box: [1500, 900, 1300]
+      seed: 1
+
+  - id: stave_barrel
+    category: vessels
+    gen: stave_barrel
+    spec:
+      height: 880
+      belly: 650
+      ends: 533
+      staves: 24
+      hoops: 6
+      tap: true
+
+  - id: pressure_vessel
+    category: vessels
+    gen: pressure_vessel
+    spec:
+      style: cylinder
+      radius: 115
+      height: 1350
+      guard: true
+
+  - id: store_shelf
+    category: storage
+    gen: store_shelf
+    spec:
+      box: [1400, 500, 2000]
+      seed: 3
+      load: true
+
+  - id: locker_row
+    category: storage
+    gen: locker_row
+    spec:
+      box: [1080, 500, 1950]
+      paint: steel
+      seed: 2
+
+  - id: work_bench
+    category: furniture
+    gen: work_bench
+    spec:
+      box: [1800, 750, 1800]
+      board: true
+
+  - id: table_frame
+    category: furniture
+    gen: table_frame
+    spec:
+      size: [1600, 800, 860]
+      style: workbench
+      feet: leveling
+      shelf_h: 220
+      paint: steel
+      trim: wood
+
+  - id: caster_wheel
+    category: hardware
+    gen: caster_wheel
+    spec:
+      wheel_d: 150
+      wheel_w: 44
+      swivel_deg: 25
+      brake: false
+      mount: plate
+      wheel: spoked
+
+  - id: hand_winch
+    category: tools
+    gen: hand_winch
+    spec:
+      width: 420
+      drum: 90
+
+  - id: hand_tool
+    category: tools
+    gen: hand_tool
+    variants:
+      hammer: { style: hammer, length: 0 }
+      wrench: { style: wrench, length: 0 }
+
+  - id: vehicle_wheel
+    category: vehicles
+    gen: vehicle_wheel
+    spec:
+      style: offroad
+      diameter: 740
+      width: 245
+      lugs: 6
+      brake_rotor: true
+
+  - id: vehicle_chassis
+    category: vehicles
+    gen: vehicle_chassis
+    spec:
+      style: pickup
+      length: 5000
+      width: 1920
+      clearance: 370
+      wheels: false

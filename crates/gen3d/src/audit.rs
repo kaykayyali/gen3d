@@ -149,6 +149,19 @@ fn build_and_check(t: &Target, art: ArtStyle, qname: &str, export_atlas: bool, e
         if !m.motions.is_empty() {
             verify_motion_glb(t, art, qname, &bytes, m.motions.len(), export_godot)?;
         }
+        if export_godot {
+            let sc = shape::collision::sidecar_json(&m.parts);
+            if sc["format"].as_str() != Some("gen3d.collision/1") {
+                return Err(format!("{} [{}/{}]: invalid collision sidecar format", t.name, art.as_str(), qname));
+            }
+            if sc["shapes"].as_array().is_none_or(|a| a.is_empty()) {
+                return Err(format!("{} [{}/{}]: collision sidecar has empty shapes", t.name, art.as_str(), qname));
+            }
+            let gap = shape::collision::max_surface_gap_m(&m.parts, &sc);
+            if gap > 0.1 {
+                return Err(format!("{} [{}/{}]: collision sidecar surface gap {gap:.4} m > 0.1 m", t.name, art.as_str(), qname));
+            }
+        }
     }
     Ok((tris, has_mount))
 }

@@ -1,0 +1,127 @@
+name: field-outpost
+version: "1.0.0"
+grid_mm: [4000, 4000, 3000]
+atlas_size: 512
+default_theme: olive_drab
+
+themes:
+  olive_drab:
+    saturation: 0.94
+    brightness: 0.94
+    overrides:
+      M_NIND_Galvanised: [0.34, 0.37, 0.29]
+  desert:
+    saturation: 1.02
+    brightness: 1.06
+    overrides:
+      M_NIND_Concrete: [0.64, 0.57, 0.44]
+      M_NIND_Galvanised: [0.58, 0.52, 0.40]
+  clean_toon:
+    saturation: 1.25
+    brightness: 1.12
+    overrides:
+      M_NIND_DarkSteel: [0.18, 0.22, 0.28]
+
+assets:
+  - id: tarp_canopy
+    category: shelter
+    gen: tarp_canopy
+    spec:
+      style: a_frame_tent
+      size: [2200, 2400, 1450]
+      sag: 95
+      guys: true
+
+  - id: sandbag_wall
+    category: fortification
+    gen: sandbag_wall
+    spec:
+      style: straight_wall
+      length: 2200
+      courses: 4
+      curve_deg: 0
+      seed: 5
+
+  - id: rock_cluster
+    category: terrain
+    gen: rock_cluster
+    spec:
+      style: boulder
+      size: [1800, 1400, 1150]
+      count: 4
+      seed: 11
+
+  - id: branch_tree
+    category: terrain
+    gen: branch_tree
+    spec:
+      style: deciduous
+      height: 5600
+      canopy_r: 2000
+      seed: 7
+
+  - id: barrier_block
+    category: fortification
+    gen: barrier_block
+    spec:
+      style: jersey
+      length: 2400
+      height: 850
+      stripes: true
+
+  - id: control_console
+    category: tech
+    gen: control_console
+    spec:
+      style: angled_desk
+      size: [1200, 760, 1320]
+      kit_insert: true
+
+  - id: electrical_box
+    category: tech
+    gen: electrical_box
+    spec:
+      size: [150, 195, 68]
+      style: disconnect
+      lever: true
+      glands: bottom
+      paint: steel
+      trim: bright
+
+  - id: caged_lamp
+    category: lighting
+    gen: caged_lamp
+    spec:
+      box: [900, 260, 420]
+      lit: true
+      paint: iron
+
+  - id: cone_extinguisher
+    category: safety
+    gen: cone_extinguisher
+    spec:
+      box: [420, 280, 1100]
+      paint: oxblood
+      sign: true
+
+  - id: hose_box
+    category: safety
+    gen: hose_box
+    spec:
+      size: [360, 190, 620]
+
+  - id: rail_mount
+    category: tactical
+    gen: rail_mount
+    spec:
+      style: rail_section
+      length: 0
+      slots: 12
+
+  - id: pump_set
+    category: utilities
+    gen: pump_set
+    spec:
+      box: [1400, 750, 1050]
+      plinth: 100
+      paint: oxblood

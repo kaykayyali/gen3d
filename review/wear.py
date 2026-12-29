@@ -316,20 +316,22 @@ class Shape:
 
     def outer(self, x, n, r_size=None):
         """1 on the outside of the whole model, less where the model itself is in the way."""
-        far = np.full(len(x), np.inf)
+        x32 = np.asarray(x, np.float32)
+        n32 = np.asarray(n, np.float32)
+        far = np.full(len(x32), np.inf, dtype=np.float32)
         hull = self.hull if len(self.hull) < 400 else self.hull[:: len(self.hull) // 400 + 1]
-        hn = np.ascontiguousarray(hull[:, :3].T)
-        hd = hull[:, 3]
+        hn = np.ascontiguousarray(hull[:, :3].T, dtype=np.float32)
+        hd = hull[:, 3].astype(np.float32)
         for i in range(0, len(hull), 32):
             sl = slice(i, i + 32)
-            c = n @ hn[:, sl]
-            d = -(x @ hn[:, sl] + hd[sl])
+            c = n32 @ hn[:, sl]
+            d = -(x32 @ hn[:, sl] + hd[sl])
             np.maximum(d, 0.0, out=d)
             ok = c > .05
             cand = np.where(ok, d / np.where(ok, c, 1.0), np.inf)
             far = np.minimum(far, cand.min(axis=1))
-        sz = self.size if r_size is None else r_size
-        return .35 + .65 * np.exp(-far / (.08 * np.maximum(sz, 1e-6)))
+        sz = np.asarray(self.size if r_size is None else r_size, np.float32)
+        return (.35 + .65 * np.exp(-far / (.08 * np.maximum(sz, 1e-6)))).astype(np.float32)
 
     def look(self, x, n, pc, workers=-1, fields=None):
         """The fields at points x with normals n on pieces pc."""
@@ -469,6 +471,9 @@ def masks(path, out_dir, size=2048, worn=0.5, seed=7, only=None, report=None, on
     run_tree = cKDTree(run[0]) if len(run[0]) else None
     done = {k: {} for k in KINDS}
 
+    max_wear_size = int(os.environ.get("GEN3D_WEAR_MAX_SIZE", "1024"))
+    work_size = max_wear_size if (max_wear_size > 0 and size > max_wear_size) else size
+
     def process_material(item, workers):
         m, ks = item
         t = s.tris[m]
@@ -477,20 +482,23 @@ def masks(path, out_dir, size=2048, worn=0.5, seed=7, only=None, report=None, on
             mat_idx = np.arange(len(s.p))
         mat_step = float(np.median(s.p_step[mat_idx]))
         lift = cKDTree(np.c_[s.p[mat_idx], s.q[mat_idx] * 3 * mat_step])
-        at, x, n = scrape.texels(*t, size); got = {k: np.empty(len(at), np.uint8) for k in ks}
+        at, x, n = scrape.texels(*t, work_size); got = {k: np.empty(len(at), np.uint8) for k in ks}
         for i in range(0, len(at), 600_000):
             j = slice(i, i + 600_000); a, b = x[j].astype(float), unit(n[j].astype(float))
             pc = s.of[mat_idx[lift.query(np.c_[a, b * 3 * mat_step], workers=workers)[1]]]
             painted = paint(s, a, b, pc, worn, run, only_kinds=ks, run_tree=run_tree, workers=workers)
             for k in ks:
                 got[k][j] = np.round(255 * painted[k])
-        mine = np.zeros(size * size, bool); mine[at] = True
-        near = ndimage.distance_transform_edt(~mine.reshape(size, size), return_distances=False, return_indices=True)
+        mine = np.zeros(work_size * work_size, bool); mine[at] = True
+        near = ndimage.distance_transform_edt(~mine.reshape(work_size, work_size), return_distances=False, return_indices=True)
         res = []
         for k in ks:
             v = got[k]
-            im = np.zeros(size * size, np.uint8); im[at] = v; f = Path(out_dir) / f"{m}_{k}.png"
-            Image.fromarray(im.reshape(size, size)[near[0], near[1]]).save(f)
+            im = np.zeros(work_size * work_size, np.uint8); im[at] = v; f = Path(out_dir) / f"{m}_{k}.png"
+            padded = Image.fromarray(im.reshape(work_size, work_size)[near[0], near[1]])
+            if work_size != size:
+                padded = padded.resize((size, size), Image.Resampling.BILINEAR)
+            padded.save(f)
             res.append((k, m, f, float(v.mean() / 255)))
         return res
 

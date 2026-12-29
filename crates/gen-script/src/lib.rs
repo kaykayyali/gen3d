@@ -431,6 +431,15 @@ fn engine() -> Engine {
         if cs.len() != 4 { return Err(format!("drape_canopy {n}: corners must have 4 [x, y, z] points, got {}", cs.len()).into()); }
         organic::drape_canopy(n, m, [cs[0], cs[1], cs[2], cs[3]], nu.max(2) as usize, nv.max(2) as usize, f(&sag)?, f(&crease)?, f(&thickness)?).map_err(|e| e.into())
     });
+    // K9: extruded 3D signage lettering
+    e.register_fn("text_mesh", |n: &str, m: Material, text: &str, height_mm: Dynamic, depth_mm: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let parts = shape::text::text_mesh(n, m, text, f(&height_mm)?, f(&depth_mm)?, 0.16).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("text_mesh", |n: &str, m: Material, text: &str, height_mm: Dynamic, depth_mm: Dynamic, tracking: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let parts = shape::text::text_mesh(n, m, text, f(&height_mm)?, f(&depth_mm)?, f(&tracking)?).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
     // XPBD cloth & soft-body simulation (crates/shape/src/cloth.rs)
     let parse_pins = |arr: &Array, who: &str| -> Result<Vec<(usize, usize)>, Box<EvalAltResult>> {
         let mut out = Vec::with_capacity(arr.len());

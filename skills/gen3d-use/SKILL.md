@@ -4,7 +4,7 @@ description: Generate 3D assets, scenes, or asset packs with gen3d; choose art s
 purpose: Agent skill for discovering, composing, exporting, and verifying 3D assets with gen3d
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-29
 ---
 
 # Using gen3d
@@ -24,14 +24,15 @@ Discover what already exists before writing custom scripts, then build and verif
 2. **Choose the composition path** (keep project-specific one-offs outside core `gen3d`):
    - **Single asset**: `gen3d make <generator> <spec.json|-> --out <file.glb|.stl>`
    - **Multi-part assembly**: `gen3d make scene <scene.json> --out <file.glb>` (connects parts on `Site`s and routes pipes/cables between `Port`s)
-   - **Asset pack**: `gen3d pack check|build packs/<name>.yaml --out dist/<name>`
+   - **Asset pack**: `gen3d pack check|build packs/<name>.yaml --out dist/<name>` (4 curated packs ship in `packs/`: `workshop`, `civil-street`, `cargo-logistics`, `field-outpost`)
    - **Project-local generators**: point `GEN3D_SCRIPTS` at your project's Rhai directory to extend `gen3d` without modifying this repo.
 
 3. **Select style, quality, and export flags**:
    - `--art-style realistic|styled|cartoony`
    - `--quality draft|game|hero|<mm>` (or `--triangles N`)
    - `--atlas` / `--atlas-exact` / `--no-atlas` for palette-atlas output
-   - `--godot`, `--collision`, `--lods`, `--theme <name>` for engine-ready bundles
+   - `--godot`, `--collision`, `--lods`, `--theme <name>` for engine-ready bundles (every exported `.glb` also gets a `gen3d.collision/1` sidecar `.json` with `box`/`cylinder`/`roller` shapes and optional Euler `turn`)
+   - `sign_fixture` supports optional raised 3D lettering via `text` (backed by `K9` `text_mesh`)
    - `gen3d refine <model.glb> --out <fine.glb> --quality hero` reruns the recipe embedded in the `.glb`
    - `gen3d lod <model.glb> --out <stem>` emits `<stem>_hero.glb`, `<stem>_game.glb`, `<stem>_draft.glb`
 
