@@ -31,8 +31,8 @@ jobs:
           mkdir -p "$PUB"
           git archive HEAD | tar -x -C "$PUB"
 
-          # Remove internal-only files and directories
-          rm -rf "$PUB/.gitea" "$PUB/docs/retro.json"
+          # Remove internal-only files, directories, and AI/photo brief reference sheets
+          rm -rf "$PUB/.gitea" "$PUB/docs/retro.json" "$PUB"/docs/briefs/*.jpg
 
           # Neutralize generated decision index footer and CI dir reference for public readers
           if [ -f "$PUB/docs/decisions/README.md" ]; then

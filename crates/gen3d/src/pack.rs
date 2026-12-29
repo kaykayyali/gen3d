@@ -158,7 +158,7 @@ void fragment() {
 		base = mix(base, base * 1.18 + vec3(0.04), edge_amt * wear_strength * 2.0);
 		base *= (1.0 - cav_amt * 0.85 - bot_amt);
 	} else if (style_mode == 1) {
-		// Styled Animpic/Synty look: crisp lifted edges, clean crevices
+		// Styled faceted low-poly look: crisp lifted edges, clean crevices
 		base *= (1.0 + edge_amt - cav_amt * 0.65 - bot_amt * 0.65);
 	} else {
 		// Cartoony: bold rim lift and darker graphic creases
