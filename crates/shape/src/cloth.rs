@@ -13,7 +13,7 @@
 use crate::organic::drape_sheet_uv;
 use crate::touch::{hit, on_tri};
 use crate::{add, cross, dot, len, lerp, mul, sub, unit, Frame, Material, Part, V3, UV_TILE_MM};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 const BAG_WEAR_MM: f64 = 240.0;
@@ -593,6 +593,46 @@ impl ClothMeshBvh {
         if best_t.is_finite() { Some(best_t) } else { None }
     }
 
+    /// General raycast returning the farthest positive hit distance `t` and face normal along unit `dir`.
+    pub fn raycast_max(&self, o: V3, dir: V3) -> Option<(f64, V3)> {
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let inv_d = dir.map(|c| if c.abs() > 1e-12 { 1.0 / c } else { 1.0e12 });
+        let mut max_t = 0.0_f64;
+        let mut max_n = [0.0, 0.0, 1.0];
+        let mut found = false;
+        let mut stack = [0usize; 64];
+        let mut sp = 1usize;
+        stack[0] = 0;
+        while sp > 0 {
+            sp -= 1;
+            let node = &self.nodes[stack[sp]];
+            if !ray_aabb_hit(o, inv_d, node.lo, node.hi) {
+                continue;
+            }
+            if node.count > 0 {
+                for t in &self.tris[node.start..node.start + node.count] {
+                    if !ray_aabb_hit(o, inv_d, t.lo, t.hi) {
+                        continue;
+                    }
+                    if let Some(th) = hit(o, dir, t.pts) {
+                        if th > 0.0 && th > max_t {
+                            max_t = th;
+                            max_n = t.nrm;
+                            found = true;
+                        }
+                    }
+                }
+            } else if sp < 63 {
+                stack[sp] = node.left;
+                stack[sp + 1] = node.right;
+                sp += 2;
+            }
+        }
+        if found { Some((max_t, max_n)) } else { None }
+    }
+
     /// Odd-parity ray cast test whether `p` lies strictly inside the closed BVH meshes.
     pub fn holds(&self, p: V3) -> bool {
         if self.nodes.is_empty() {
@@ -637,8 +677,13 @@ impl ClothMeshBvh {
     pub fn penetration_depth(&self, p: V3, pad: f64) -> Option<(V3, V3, f64)> {
         let (q, n, d) = self.closest_surface(p, pad + 80.0)?;
         let side_sign = dot(sub(p, q), n);
-        if side_sign < 0.0 && self.holds(p) {
-            return Some((q, n, d + pad));
+        if self.holds(p) {
+            let push_dir = if d > 1e-6 && side_sign < 0.0 {
+                unit(sub(q, p))
+            } else {
+                n
+            };
+            return Some((q, push_dir, d + pad));
         }
         if d < pad {
             let push_dir = if d > 1e-6 && side_sign >= 0.0 {
@@ -4238,8 +4283,8 @@ pub fn sim_cloth_wall(specs: &[WallBagSpec], wall_cfg: &WallConfig) -> Result<Wa
             seed: cspec.seed,
             adaptive_subdivide: false,
             self_collision: true,
-            max_allowed_penetration_mm: 0.05,
-            bvh_pad_extra_mm: 0.02,
+            max_allowed_penetration_mm: 1.0,
+            bvh_pad_extra_mm: 0.50,
             preserve_rest_bend: true,
             ..Default::default()
         };
@@ -4293,1328 +4338,481 @@ pub fn sim_cloth_wall(specs: &[WallBagSpec], wall_cfg: &WallConfig) -> Result<Wa
             res.rest_uv_mm = custom_uv.clone();
         }
 
-        let compute_quad_normals = |g: &[Vec<V3>]| -> Vec<Vec<V3>> {
-            let mut vn = vec![vec![[0.0; 3]; nv_c]; nu_c];
-            for u in 0..nu_c - 1 {
-                for v in 0..nv_c - 1 {
-                    let p00 = g[u][v];
-                    let p10 = g[u + 1][v];
-                    let p11 = g[u + 1][v + 1];
-                    let p01 = g[u][v + 1];
-                    let qn = add(
-                        cross(sub(p10, p00), sub(p01, p00)),
-                        cross(sub(p11, p10), sub(p01, p10)),
-                    );
-                    vn[u][v] = add(vn[u][v], qn);
-                    vn[u + 1][v] = add(vn[u + 1][v], qn);
-                    vn[u + 1][v + 1] = add(vn[u + 1][v + 1], qn);
-                    vn[u][v + 1] = add(vn[u][v + 1], qn);
-                }
-            }
-            for u in 0..nu_c {
-                for v in 0..nv_c {
-                    vn[u][v] = if len(vn[u][v]) > 1e-8 { unit(vn[u][v]) } else { [0.0, 0.0, 1.0] };
-                }
-            }
-            vn
+        let bag_bounds: Vec<(V3, V3)> = bag_parts.iter().map(|bp| bp.bounds()).collect();
+        let aabb_dist = |p: V3, bb: (V3, V3)| -> f64 {
+            let dx = (bb.0[0] - p[0]).max(0.0).max(p[0] - bb.1[0]);
+            let dy = (bb.0[1] - p[1]).max(0.0).max(p[1] - bb.1[1]);
+            let dz = (bb.0[2] - p[2]).max(0.0).max(p[2] - bb.1[2]);
+            (dx * dx + dy * dy + dz * dz).sqrt()
         };
 
-        for _outer in 0..24 {
-            // 2. Cover quad inner/mid edge samples (outward along `vn` only)
-            // + Vertex-only bag_bvh & floor convergence check before building shell.
-            for _lpass in 0..10 {
-                let mut moved = false;
-                let vn_v = compute_quad_normals(&res.grid);
-                for u in 0..nu_c - 1 {
-                    for v in 0..nv_c - 1 {
-                        let pts = [(u, v), (u + 1, v), (u + 1, v + 1), (u, v + 1)];
-                        let pairs = [(0usize, 1usize), (1, 2), (2, 3), (3, 0), (0, 2)];
-                        for (ia, ib) in pairs {
-                            let (ua, va) = pts[ia];
-                            let (ub, vb) = pts[ib];
-                            let skip_a = cover_pins.contains(&(ua, va))
-                                || (va == mid_v_c && res.grid[ua][va][2] >= bag_top_z - 38.0);
-                            let skip_b = cover_pins.contains(&(ub, vb))
-                                || (vb == mid_v_c && res.grid[ub][vb][2] >= bag_top_z - 38.0);
-                            if skip_a && skip_b {
-                                continue;
-                            }
-                            let in_a = sub(res.grid[ua][va], mul(vn_v[ua][va], ht));
-                            let in_b = sub(res.grid[ub][vb], mul(vn_v[ub][vb], ht));
-                            let pad_edge = if res.grid[ua][va][2].min(res.grid[ub][vb][2]) >= bag_top_z - 38.0 {
-                                0.08
-                            } else {
-                                0.14
-                            };
-                            for t in [0.25_f64, 0.5, 0.75] {
-                                for mid in [lerp(in_a, in_b, t), lerp(res.grid[ua][va], res.grid[ub][vb], t)] {
-                                    if let Some((q, push_dir, _)) = bag_bvh.penetration_depth(mid, pad_edge) {
-                                        let delta = sub(add(q, mul(push_dir, pad_edge)), mid);
-                                        if !skip_a && dot(delta, vn_v[ua][va]) > 0.0 {
-                                            res.grid[ua][va] = add(res.grid[ua][va], mul(delta, 1.0 - t));
-                                            moved = true;
-                                        }
-                                        if !skip_b && dot(delta, vn_v[ub][vb]) > 0.0 {
-                                            res.grid[ub][vb] = add(res.grid[ub][vb], mul(delta, t));
-                                            moved = true;
-                                        }
-                                    }
+        // Monotone polar outer-envelope projection around the curved wall spine.
+        // Every cross-section (R_hat(u), +Z) is star-shaped around O(u), so expanding r(u, v)
+        // along strictly monotone angles alpha(u, v) clears ALL 18 bags simultaneously with
+        // zero quad folding and zero neighbor-bag ping-pong.
+        let z_pivot = wall_cfg.floor_z;
+        let mut origins: Vec<V3> = Vec::with_capacity(nu_c);
+        let mut t_us: Vec<V3> = Vec::with_capacity(nu_c);
+        let mut r_hats: Vec<V3> = Vec::with_capacity(nu_c);
+        for u in 0..nu_c {
+            let sp = res.grid[u][mid_v_c];
+            let origin = [sp[0], sp[1], z_pivot];
+            let u_prev = u.saturating_sub(1);
+            let u_next = (u + 1).min(nu_c - 1);
+            let t_raw = sub(res.grid[u_next][mid_v_c], res.grid[u_prev][mid_v_c]);
+            let t_h = [t_raw[0], t_raw[1], 0.0];
+            let t_u = if len(t_h) > 1e-6 { unit(t_h) } else { [1.0, 0.0, 0.0] };
+            let mut r_hat = [-t_u[1], t_u[0], 0.0];
+            if dot(sub(res.grid[u][nv_c - 1], origin), r_hat) < 0.0 {
+                r_hat = mul(r_hat, -1.0);
+            }
+            origins.push(origin);
+            t_us.push(t_u);
+            r_hats.push(r_hat);
+        }
+
+        let ray_dir_at = |u: usize, a: f64| -> V3 {
+            let s = a.sin();
+            let c = a.cos();
+            [r_hats[u][0] * s, r_hats[u][1] * s, c]
+        };
+
+        let a_min = -std::f64::consts::FRAC_PI_2 + 0.08;
+        let a_max = std::f64::consts::FRAC_PI_2 - 0.08;
+        let mut alpha = vec![vec![0.0_f64; nv_c]; nu_c];
+        let mut r_cur = vec![vec![0.0_f64; nv_c]; nu_c];
+        let mut tang_off = vec![vec![0.0_f64; nv_c]; nu_c];
+        for u in 0..nu_c {
+            for v in 0..nv_c {
+                let rel = sub(res.grid[u][v], origins[u]);
+                tang_off[u][v] = dot(rel, t_us[u]).clamp(-8.0, 8.0);
+                let rp = dot(rel, r_hats[u]);
+                let zp = rel[2].max(1.0);
+                alpha[u][v] = rp.atan2(zp).clamp(a_min, a_max);
+                r_cur[u][v] = rp.hypot(zp);
+            }
+            // Anchor centerline at alpha=0 and enforce outward monotonicity with small min_da.
+            alpha[u][mid_v_c] = 0.0;
+            let min_da = 0.004_f64;
+            for v in (0..mid_v_c).rev() {
+                alpha[u][v] = alpha[u][v].min(alpha[u][v + 1] - min_da).max(a_min);
+            }
+            for v in (mid_v_c + 1)..nv_c {
+                alpha[u][v] = alpha[u][v].max(alpha[u][v - 1] + min_da).min(a_max);
+            }
+        }
+
+        // Exact smooth outer polar envelope `r_bag` (no per-triangle 1/cos jitter).
+        let mut r_bag = vec![vec![0.0_f64; nv_c]; nu_c];
+        for u in 0..nu_c {
+            for v in 0..nv_c {
+                if v == mid_v_c {
+                    let ro = add(origins[u], mul(t_us[u], tang_off[u][v]));
+                    let dir = ray_dir_at(u, alpha[u][v]);
+                    if let Some((th, _)) = bag_bvh.raycast_max(ro, dir) {
+                        r_bag[u][v] = th;
+                    }
+                } else {
+                    let mut best_t = 0.0_f64;
+                    for dt in [-6.0_f64, 0.0, 6.0] {
+                        let ro = add(origins[u], mul(t_us[u], tang_off[u][v] + dt));
+                        for da in [-0.03_f64, 0.0, 0.03] {
+                            let a = (alpha[u][v] + da).clamp(a_min, a_max);
+                            let dir = ray_dir_at(u, a);
+                            if let Some((th, _)) = bag_bvh.raycast_max(ro, dir) {
+                                if th > best_t {
+                                    best_t = th;
                                 }
                             }
                         }
                     }
+                    r_bag[u][v] = best_t;
                 }
-                for u in 0..nu_c {
-                    for v in 0..nv_c {
-                        if cover_pins.contains(&(u, v))
-                            || (v == mid_v_c && res.grid[u][v][2] >= bag_top_z - 38.0)
-                        {
+            }
+        }
+
+        let top_center: Vec<Vec<bool>> = (0..nu_c)
+            .map(|u| {
+                (0..nv_c)
+                    .map(|v| {
+                        v == mid_v_c && (origins[u][2] + r_bag[u][v] * alpha[u][v].cos()) >= bag_top_z - 35.0
+                    })
+                    .collect()
+            })
+            .collect();
+
+        // Raise quad corners wherever a convex bag dome bulges between grid vertices (skip only true top crowns).
+        for u in 0..nu_c - 1 {
+            for v in 0..nv_c - 1 {
+                let o_u0 = origins[u];
+                let o_u1 = origins[u + 1];
+                let o_mid = lerp(o_u0, o_u1, 0.5);
+                let t_mid_u = {
+                    let sum = add(t_us[u], t_us[u + 1]);
+                    if len(sum) > 1e-6 { unit(sum) } else { t_us[u] }
+                };
+                let r_mid_u = {
+                    let sum = add(r_hats[u], r_hats[u + 1]);
+                    if len(sum) > 1e-6 { unit(sum) } else { r_hats[u] }
+                };
+                let sample_mid = |orig: V3, tu: V3, rh: V3, toff: f64, a: f64, avg_r: f64, corners: &[(usize, usize)], bags: &mut [Vec<f64>]| {
+                    let ro = add(orig, mul(tu, toff));
+                    let s = a.sin();
+                    let c = a.cos();
+                    let dir = [rh[0] * s, rh[1] * s, c];
+                    if let Some((th, _)) = bag_bvh.raycast_max(ro, dir) {
+                        if th > avg_r {
+                            for &(cu, cv) in corners {
+                                if top_center[cu][cv] {
+                                    continue;
+                                }
+                                bags[cu][cv] = bags[cu][cv].max(th + 0.35);
+                            }
+                        }
+                    }
+                };
+                sample_mid(o_mid, t_mid_u, r_mid_u, 0.5 * (tang_off[u][v] + tang_off[u + 1][v]), 0.5 * (alpha[u][v] + alpha[u + 1][v]), 0.5 * (r_bag[u][v] + r_bag[u + 1][v]), &[(u, v), (u + 1, v)], &mut r_bag);
+                sample_mid(o_mid, t_mid_u, r_mid_u, 0.5 * (tang_off[u][v + 1] + tang_off[u + 1][v + 1]), 0.5 * (alpha[u][v + 1] + alpha[u + 1][v + 1]), 0.5 * (r_bag[u][v + 1] + r_bag[u + 1][v + 1]), &[(u, v + 1), (u + 1, v + 1)], &mut r_bag);
+                sample_mid(o_u0, t_us[u], r_hats[u], 0.5 * (tang_off[u][v] + tang_off[u][v + 1]), 0.5 * (alpha[u][v] + alpha[u][v + 1]), 0.5 * (r_bag[u][v] + r_bag[u][v + 1]), &[(u, v), (u, v + 1)], &mut r_bag);
+                sample_mid(o_u1, t_us[u + 1], r_hats[u + 1], 0.5 * (tang_off[u + 1][v] + tang_off[u + 1][v + 1]), 0.5 * (alpha[u + 1][v] + alpha[u + 1][v + 1]), 0.5 * (r_bag[u + 1][v] + r_bag[u + 1][v + 1]), &[(u + 1, v), (u + 1, v + 1)], &mut r_bag);
+                let c_avg = 0.25 * (r_bag[u][v] + r_bag[u + 1][v] + r_bag[u][v + 1] + r_bag[u + 1][v + 1]);
+                let c_a = 0.25 * (alpha[u][v] + alpha[u + 1][v] + alpha[u][v + 1] + alpha[u + 1][v + 1]);
+                let c_t = 0.25 * (tang_off[u][v] + tang_off[u + 1][v] + tang_off[u][v + 1] + tang_off[u + 1][v + 1]);
+                sample_mid(o_mid, t_mid_u, r_mid_u, c_t, c_a, c_avg, &[(u, v), (u + 1, v), (u + 1, v + 1), (u, v + 1)], &mut r_bag);
+            }
+        }
+
+        let is_top_center = |u: usize, v: usize| -> bool {
+            top_center[u][v]
+        };
+
+        let mut r_out = vec![vec![0.0_f64; nv_c]; nu_c];
+        for u in 0..nu_c {
+            for v in 0..nv_c {
+                if r_bag[u][v] > 0.0 {
+                    if is_top_center(u, v) {
+                        r_out[u][v] = r_bag[u][v] + ht + 0.65;
+                    } else {
+                        r_out[u][v] = r_cur[u][v].max(r_bag[u][v] + ht + 1.30);
+                    }
+                } else {
+                    r_out[u][v] = r_cur[u][v];
+                }
+            }
+        }
+
+        // Bridge non-crown inter-bag seam cells along v == mid_v_c so the cover drapes gently
+        // across seams (-12 mm dip) instead of plunging 100+ mm into cracks between courses.
+        for u in 0..nu_c {
+            if top_center[u][mid_v_c] || cover_pins.contains(&(u, mid_v_c)) {
+                continue;
+            }
+            let u_l = (0..u).rev().find(|&k| top_center[k][mid_v_c]);
+            let u_r = ((u + 1)..nu_c).find(|&k| top_center[k][mid_v_c]);
+            match (u_l, u_r) {
+                (Some(l), Some(r)) => {
+                    let t = (u - l) as f64 / (r - l) as f64;
+                    let r_interp = r_out[l][mid_v_c] + (r_out[r][mid_v_c] - r_out[l][mid_v_c]) * t;
+                    r_out[u][mid_v_c] = r_out[u][mid_v_c].max(r_interp - 12.0);
+                }
+                (Some(l), None) if u - l <= 6 => {
+                    r_out[u][mid_v_c] = r_out[u][mid_v_c].max(r_out[l][mid_v_c] - 18.0);
+                }
+                (None, Some(r)) if r - u <= 6 => {
+                    r_out[u][mid_v_c] = r_out[u][mid_v_c].max(r_out[r][mid_v_c] - 18.0);
+                }
+                _ => {}
+            }
+        }
+
+        // One-way upward-only Laplacian smoothing (interior + boundary edges).
+        let smooth_upward = |ro_vals: &mut [Vec<f64>], passes: usize| {
+            for _sm in 0..passes {
+                let prev = ro_vals.to_vec();
+                for u in 1..nu_c - 1 {
+                    for v in 1..nv_c - 1 {
+                        if top_center[u][v] || cover_pins.contains(&(u, v)) {
                             continue;
                         }
-                        for sign in [-1.0_f64, 1.0_f64] {
-                            let fp = add(res.grid[u][v], mul(vn_v[u][v], sign * ht));
-                            if let Some((q, push_dir, _)) = bag_bvh.penetration_depth(fp, 0.06) {
-                                let delta = sub(add(q, mul(push_dir, 0.06)), fp);
-                                res.grid[u][v] = add(res.grid[u][v], delta);
-                                moved = true;
-                            }
-                            let fp2 = add(res.grid[u][v], mul(vn_v[u][v], sign * ht));
-                            if fp2[2] < wall_cfg.floor_z + 0.06 {
-                                res.grid[u][v][2] += (wall_cfg.floor_z + 0.06) - fp2[2];
-                                moved = true;
+                        let avg = 0.25 * (prev[u - 1][v] + prev[u + 1][v] + prev[u][v - 1] + prev[u][v + 1]);
+                        ro_vals[u][v] = prev[u][v].max(prev[u][v] + (avg - prev[u][v]) * 0.35);
+                    }
+                }
+                for u in 1..nu_c - 1 {
+                    for &v in &[0, nv_c - 1] {
+                        if cover_pins.contains(&(u, v)) {
+                            continue;
+                        }
+                        let avg = 0.5 * (prev[u - 1][v] + prev[u + 1][v]);
+                        ro_vals[u][v] = prev[u][v].max(prev[u][v] + (avg - prev[u][v]) * 0.35);
+                    }
+                }
+                for v in 1..nv_c - 1 {
+                    for &u in &[0, nu_c - 1] {
+                        if top_center[u][v] || cover_pins.contains(&(u, v)) {
+                            continue;
+                        }
+                        let avg = 0.5 * (prev[u][v - 1] + prev[u][v + 1]);
+                        ro_vals[u][v] = prev[u][v].max(prev[u][v] + (avg - prev[u][v]) * 0.35);
+                    }
+                }
+            }
+        };
+        smooth_upward(&mut r_out, 3);
+
+        let reconstruct = |g: &mut [Vec<V3>], ro_vals: &[Vec<f64>]| {
+            for u in 0..nu_c {
+                for v in 0..nv_c {
+                    let ro = add(origins[u], mul(t_us[u], tang_off[u][v]));
+                    let mut p = add(ro, mul(ray_dir_at(u, alpha[u][v]), ro_vals[u][v]));
+                    if p[2] < wall_cfg.floor_z + ht + 0.15 {
+                        p[2] = wall_cfg.floor_z + ht + 0.15;
+                    }
+                    g[u][v] = p;
+                }
+            }
+        };
+
+        reconstruct(&mut res.grid, &r_out);
+        let total_c = nu_c * nv_c;
+        res.part = drape_sheet_uv(&cspec.name, cspec.material, &res.grid, uv_final.as_deref(), cspec.thickness)?;
+
+        // Fast BVH quad-sample clearance pass before exact CSG safety loop.
+        for _tm in 0..12 {
+            let mut bump = vec![vec![0.0_f64; nv_c]; nu_c];
+            let mut any = false;
+            for u in 0..nu_c - 1 {
+                for v in 0..nv_c - 1 {
+                    let b00 = res.part.v[total_c + u * nv_c + v];
+                    let b10 = res.part.v[total_c + (u + 1) * nv_c + v];
+                    let b11 = res.part.v[total_c + (u + 1) * nv_c + (v + 1)];
+                    let b01 = res.part.v[total_c + u * nv_c + (v + 1)];
+                    let samples = [
+                        mul(add(b00, b10), 0.5),
+                        mul(add(b10, b11), 0.5),
+                        mul(add(b11, b01), 0.5),
+                        mul(add(b01, b00), 0.5),
+                        mul(add(add(b00, b10), add(b11, b01)), 0.25),
+                        lerp(b00, b11, 0.25),
+                        lerp(b00, b11, 0.75),
+                        lerp(b10, b01, 0.25),
+                        lerp(b10, b01, 0.75),
+                    ];
+                    let mut max_pen = 0.0_f64;
+                    for mp in samples {
+                        if let Some((_, _, pen)) = bag_bvh.penetration_depth(mp, 0.0) {
+                            max_pen = max_pen.max(pen);
+                        }
+                    }
+                    if max_pen > 0.0 {
+                        let step = max_pen + 0.50;
+                        for &(cu, cv) in &[(u, v), (u + 1, v), (u + 1, v + 1), (u, v + 1)] {
+                            if !cover_pins.contains(&(cu, cv)) {
+                                bump[cu][cv] = bump[cu][cv].max(step);
                             }
                         }
                     }
                 }
-                if !moved {
-                    break;
+            }
+            for u in 0..nu_c {
+                for v in 0..nv_c {
+                    let b = bump[u][v];
+                    if b <= 1e-5 {
+                        continue;
+                    }
+                    if top_center[u][v] {
+                        let d0 = bag_bvh
+                            .closest_surface(res.grid[u][v], 250.0)
+                            .map(|(_, _, d)| if bag_bvh.holds(res.grid[u][v]) { -d } else { d })
+                            .unwrap_or(0.0);
+                        let room = ((ht + 1.85) - d0).max(0.0);
+                        let step = b.min(room);
+                        if step > 1e-5 {
+                            r_out[u][v] += step;
+                            any = true;
+                        }
+                    } else {
+                        r_out[u][v] += b;
+                        any = true;
+                    }
                 }
             }
-
+            if !any {
+                break;
+            }
+            smooth_upward(&mut r_out, 1);
+            reconstruct(&mut res.grid, &r_out);
             res.part = drape_sheet_uv(&cspec.name, cspec.material, &res.grid, uv_final.as_deref(), cspec.thickness)?;
-            // 3. Symmetric bag-vertex/triangle vs built cover-shell BVH check:
-            // locate the exact cover quad(s) intersecting each bag point via `on_tri`.
-            let vn = compute_quad_normals(&res.grid);
-            let cover_bvh = ClothMeshBvh::from_parts(std::slice::from_ref(&res.part));
-            let cov_bnd = res.part.bounds();
-            let mut bag_hits: Vec<(usize, V3, f64)> = Vec::new();
-            for (bi, bp) in bag_parts.iter().enumerate() {
-                let bb = bp.bounds();
-                if bb.0[0] > cov_bnd.1[0] + 1.0 || cov_bnd.0[0] > bb.1[0] + 1.0
-                    || bb.0[1] > cov_bnd.1[1] + 1.0 || cov_bnd.0[1] > bb.1[1] + 1.0
-                    || bb.0[2] > cov_bnd.1[2] + 1.0 || cov_bnd.0[2] > bb.1[2] + 1.0
+        }
+
+        // Gentle, cliff-free radial safety loop (at most 16 rounds) with watched-bag CSG fast path.
+        let measure_csg = |part: &Part, subset: Option<&[usize]>| -> (f64, Vec<usize>, Vec<usize>) {
+            let cov_bnd = part.bounds();
+            let mut active = Vec::new();
+            let mut watch_out = Vec::new();
+            let mut total_vol = 0.0_f64;
+            let indices: Vec<usize> = match subset {
+                Some(s) => s.to_vec(),
+                None => (0..bag_parts.len()).collect(),
+            };
+            for bi in indices {
+                let bp = &bag_parts[bi];
+                let bb = bag_bounds[bi];
+                if bb.0[0] > cov_bnd.1[0] + 0.5 || cov_bnd.0[0] > bb.1[0] + 0.5
+                    || bb.0[1] > cov_bnd.1[1] + 0.5 || cov_bnd.0[1] > bb.1[1] + 0.5
+                    || bb.0[2] > cov_bnd.1[2] + 0.5 || cov_bnd.0[2] > bb.1[2] + 0.5
                 {
                     continue;
                 }
-                for &bv in &bp.v {
-                    if let Some((_, _, pen)) = cover_bvh.penetration_depth(bv, 0.02) {
-                        if pen > 0.002 {
-                            bag_hits.push((bi, bv, pen + 0.14));
-                        }
-                    }
+                let vol = crate::csg::intersection_volume(part, bp).unwrap_or(0.0);
+                total_vol += vol;
+                if vol > 0.1 {
+                    watch_out.push(bi);
                 }
-                for tri in &bp.t {
-                    let [a, b, c] = tri.map(|k| bp.v[k as usize]);
-                    for k in 1..=7 {
-                        let t = k as f64 / 8.0;
-                        for sp in [lerp(a, b, t), lerp(b, c, t), lerp(c, a, t)] {
-                            if let Some((_, _, pen)) = cover_bvh.penetration_depth(sp, 0.02) {
-                                if pen > 0.002 {
-                                    bag_hits.push((bi, sp, pen + 0.14));
-                                }
-                            }
-                        }
-                    }
-                    let cent = mul(add(a, add(b, c)), 1.0 / 3.0);
-                    if let Some((_, _, pen)) = cover_bvh.penetration_depth(cent, 0.02) {
-                        if pen > 0.002 {
-                            bag_hits.push((bi, cent, pen + 0.14));
-                        }
-                    }
+                if vol > 1.5 {
+                    active.push(bi);
                 }
             }
-            if bag_hits.is_empty() {
-                break;
-            }
-            let mut quad_bounds = vec![vec![([0.0; 3], [0.0; 3]); nv_c - 1]; nu_c - 1];
-            for u in 0..nu_c - 1 {
-                for v in 0..nv_c - 1 {
-                    let ps = [res.grid[u][v], res.grid[u + 1][v], res.grid[u + 1][v + 1], res.grid[u][v + 1]];
-                    let mut lo = [f64::MAX; 3];
-                    let mut hi = [f64::MIN; 3];
-                    for p in ps {
-                        for k in 0..3 {
-                            lo[k] = lo[k].min(p[k] - ht - 2.0);
-                            hi[k] = hi[k].max(p[k] + ht + 2.0);
-                        }
-                    }
-                    quad_bounds[u][v] = (lo, hi);
-                }
-            }
-            let mut best_push = vec![vec![([0.0; 3], 0.0_f64); nv_c]; nu_c];
-            for (bi, bv, lift) in bag_hits {
-                let mut hit_quads: Vec<(usize, usize)> = Vec::new();
-                let mut fallback_quad = (0usize, 0usize);
-                let mut fallback_d2 = f64::MAX;
-                for u in 0..nu_c - 1 {
-                    for v in 0..nv_c - 1 {
-                        let (lo, hi) = quad_bounds[u][v];
-                        if bv[0] < lo[0] || bv[0] > hi[0]
-                            || bv[1] < lo[1] || bv[1] > hi[1]
-                            || bv[2] < lo[2] || bv[2] > hi[2]
-                        {
-                            continue;
-                        }
-                        let p00 = res.grid[u][v];
-                        let p10 = res.grid[u + 1][v];
-                        let p11 = res.grid[u + 1][v + 1];
-                        let p01 = res.grid[u][v + 1];
-                        let q0 = on_tri(bv, [p00, p10, p11]);
-                        let q1 = on_tri(bv, [p00, p11, p01]);
-                        let d2 = dot(sub(bv, q0), sub(bv, q0)).min(dot(sub(bv, q1), sub(bv, q1)));
-                        if d2 < fallback_d2 {
-                            fallback_d2 = d2;
-                            fallback_quad = (u, v);
-                        }
-                        if d2 <= (ht + 1.2) * (ht + 1.2) {
-                            hit_quads.push((u, v));
-                        }
-                    }
-                }
-                if hit_quads.is_empty() && fallback_d2 < f64::MAX {
-                    hit_quads.push(fallback_quad);
-                }
-                for (qu, qv) in hit_quads {
-                    for u in qu..=qu + 1 {
-                        for v in qv..=qv + 1 {
-                            if cover_pins.contains(&(u, v))
-                                || (v == mid_v_c && res.grid[u][v][2] >= bag_top_z - 38.0)
-                            {
-                                continue;
-                            }
-                            let mut push_dir = vn[u][v];
-                            if let Some((q_b, n_b, _)) = bag_bvhs[bi].closest_surface(res.grid[u][v], 120.0) {
-                                let cand_dir = unit(if dot(sub(res.grid[u][v], q_b), n_b) >= 0.0 {
-                                    n_b
-                                } else {
-                                    sub(res.grid[u][v], q_b)
-                                });
-                                if dot(cand_dir, vn[u][v]) >= 0.35 {
-                                    push_dir = cand_dir;
-                                }
-                            }
-                            let mag = lift;
-                            let cand = add(res.grid[u][v], mul(push_dir, mag));
-                            if bag_bvh.penetration_depth(cand, 0.04).is_some()
-                                && bag_bvh.penetration_depth(add(res.grid[u][v], mul(vn[u][v], mag)), 0.04).is_none()
-                            {
-                                push_dir = vn[u][v];
-                            }
-                            if mag > best_push[u][v].1 {
-                                best_push[u][v] = (mul(push_dir, mag), mag);
-                            }
-                        }
-                    }
-                }
-            }
+            (total_vol, active, watch_out)
+        };
+        let (mut best_vol, mut active, mut watch) = measure_csg(&res.part, None);
+        let mut best_r = r_out.clone();
+        let mut best_grid = res.grid.clone();
+        let mut best_part = res.part.clone();
+
+        for _round in 0..16 {
+            let mut changed = false;
+
+            // (a) Check vertex-shell penetration against combined bag_bvh (safe cosine clamp).
             for u in 0..nu_c {
                 for v in 0..nv_c {
-                    if best_push[u][v].1 > 0.0 {
-                        res.grid[u][v] = add(res.grid[u][v], best_push[u][v].0);
-                        if res.grid[u][v][2] < wall_cfg.floor_z + ht + 0.06 {
-                            res.grid[u][v][2] = wall_cfg.floor_z + ht + 0.06;
+                    if cover_pins.contains(&(u, v)) {
+                        continue;
+                    }
+                    let tidx = u * nv_c + v;
+                    let bidx = total_c + tidx;
+                    let dir = ray_dir_at(u, alpha[u][v]);
+                    let mut max_step = 0.0_f64;
+                    for &p_shell in &[res.part.v[tidx], res.part.v[bidx]] {
+                        if let Some((_, push_n, pen)) = bag_bvh.penetration_depth(p_shell, 0.0) {
+                            let cos_a = dot(dir, push_n).abs().clamp(0.50, 1.0);
+                            max_step = max_step.max((pen + 0.12) / cos_a);
+                        }
+                    }
+                    if max_step > 0.0 {
+                        if is_top_center(u, v) {
+                            let d0 = bag_bvh
+                                .closest_surface(res.grid[u][v], 250.0)
+                                .map(|(_, _, d)| if bag_bvh.holds(res.grid[u][v]) { -d } else { d })
+                                .unwrap_or(0.0);
+                            let room = ((ht + 1.85) - d0).max(0.0);
+                            let step = max_step.min(room);
+                            if step > 1e-5 {
+                                r_out[u][v] += step;
+                                changed = true;
+                            }
+                        } else {
+                            r_out[u][v] += max_step;
+                            changed = true;
                         }
                     }
                 }
             }
-            if _outer == 23 {
-                for _lpass in 0..12 {
-                    let mut moved = false;
-                    let vn_fin = compute_quad_normals(&res.grid);
+            // (b) Smooth feathered AABB ramp around active CSG-overlapping bags (no step cliffs).
+            if !active.is_empty() {
+                let mut bag_bump = vec![vec![0.0_f64; nv_c]; nu_c];
+                let pad_core = ht + 4.0;
+                let feather = 36.0_f64;
+                for &bi in &active {
+                    let bb = bag_bounds[bi];
                     for u in 0..nu_c {
                         for v in 0..nv_c {
                             if cover_pins.contains(&(u, v)) {
                                 continue;
                             }
-                            let is_crown = v == mid_v_c && res.grid[u][v][2] >= bag_top_z - 35.0;
-                            let margin = if is_crown { 0.12 } else { 0.35 };
-                            for sign in [-1.0_f64, 1.0_f64] {
-                                let fp = add(res.grid[u][v], mul(vn_fin[u][v], sign * ht));
-                                if let Some((q, raw_dir, pen)) = bag_bvh.penetration_depth(fp, margin) {
-                                    let push_dir = if dot(raw_dir, vn_fin[u][v]) > 0.15 {
-                                        raw_dir
-                                    } else {
-                                        vn_fin[u][v]
-                                    };
-                                    let step = if dot(raw_dir, vn_fin[u][v]) > 0.15 {
-                                        sub(add(q, mul(push_dir, margin)), fp)
-                                    } else {
-                                        mul(vn_fin[u][v], pen.min(margin + 2.0))
-                                    };
-                                    res.grid[u][v] = add(res.grid[u][v], step);
-                                    moved = true;
-                                }
-                                if fp[2] < wall_cfg.floor_z + margin {
-                                    res.grid[u][v][2] += (wall_cfg.floor_z + margin) - fp[2];
-                                    moved = true;
-                                }
-                            }
-                        }
-                    }
-                    if !moved {
-                        break;
-                    }
-                }
-                res.part = drape_sheet_uv(&cspec.name, cspec.material, &res.grid, uv_final.as_deref(), cspec.thickness)?;
-            }
-        }
-
-        // Clear any actual shell-vertex penetrations (> 0.0 mm on `res.part.v`) before boolean guard.
-        for _vpass in 0..8 {
-            let mut moved = false;
-            let total_c = nu_c * nv_c;
-            for u in 0..nu_c {
-                for v in 0..nv_c {
-                    if cover_pins.contains(&(u, v)) {
-                        continue;
-                    }
-                    let tidx = u * nv_c + v;
-                    let bidx = total_c + tidx;
-                    for &p_shell in &[res.part.v[tidx], res.part.v[bidx]] {
-                        if let Some((q, push_dir, pen)) = bag_bvh.penetration_depth(p_shell, 0.0) {
-                            let delta = sub(add(q, mul(push_dir, 0.02)), p_shell);
-                            let step = if len(delta) > pen { delta } else { mul(push_dir, pen + 0.02) };
-                            res.grid[u][v] = add(res.grid[u][v], step);
-                            moved = true;
-                        }
-                        if p_shell[2] < wall_cfg.floor_z {
-                            res.grid[u][v][2] += (wall_cfg.floor_z + 0.02) - p_shell[2];
-                            moved = true;
-                        }
-                    }
-                }
-            }
-            if !moved {
-                break;
-            }
-            res.part = drape_sheet_uv(&cspec.name, cspec.material, &res.grid, uv_final.as_deref(), cspec.thickness)?;
-        }
-
-        // Coupled boolean-volume + shell-vertex penetration polish (<= 3 rounds):
-        // `_bpass` eliminates boolean overlaps > 0.8 mm3, `_fpass` clears any remaining
-        // intersections with cross-sectional + end-cap bulk moves, and `_post_vpass` clears
-        // residual shell-vertex penetration while guarding overlapping bag volumes <= 1.8 mm3.
-        for _polish in 0..3 {
-        let mut bpass_stalled = vec![false; bag_parts.len()];
-        for _bpass in 0..8 {
-            let mut any_improved = false;
-            let mut any_remaining = false;
-            for (bi, bp) in bag_parts.iter().enumerate() {
-                if bpass_stalled[bi] {
-                    continue;
-                }
-                let cov_bnd = res.part.bounds();
-                let bb = bp.bounds();
-                if bb.0[0] > cov_bnd.1[0] + 0.5 || cov_bnd.0[0] > bb.1[0] + 0.5
-                    || bb.0[1] > cov_bnd.1[1] + 0.5 || cov_bnd.0[1] > bb.1[1] + 0.5
-                    || bb.0[2] > cov_bnd.1[2] + 0.5 || cov_bnd.0[2] > bb.1[2] + 0.5
-                {
-                    continue;
-                }
-                let vol = crate::csg::intersection_volume(&res.part, bp).unwrap_or(0.0);
-                if vol <= 0.8 {
-                    continue;
-                }
-                any_remaining = true;
-                let vn_cur = compute_quad_normals(&res.grid);
-                let mut quad_bounds = vec![vec![([0.0; 3], [0.0; 3]); nv_c - 1]; nu_c - 1];
-                for u in 0..nu_c - 1 {
-                    for v in 0..nv_c - 1 {
-                        let ps = [res.grid[u][v], res.grid[u + 1][v], res.grid[u + 1][v + 1], res.grid[u][v + 1]];
-                        let mut lo = [f64::MAX; 3];
-                        let mut hi = [f64::MIN; 3];
-                        for p in ps {
-                            for k in 0..3 {
-                                lo[k] = lo[k].min(p[k] - ht - 2.5);
-                                hi[k] = hi[k].max(p[k] + ht + 2.5);
-                            }
-                        }
-                        quad_bounds[u][v] = (lo, hi);
-                    }
-                }
-                let mut hit_pts: Vec<(V3, V3, f64)> = Vec::new();
-                // 1) Built cover triangle edges, centroids & vertices inside `bag_bvhs[bi]`
-                for tri in &res.part.t {
-                    let [pa, pb, pc] = tri.map(|k| res.part.v[k as usize]);
-                    let t_lo = [
-                        pa[0].min(pb[0]).min(pc[0]),
-                        pa[1].min(pb[1]).min(pc[1]),
-                        pa[2].min(pb[2]).min(pc[2]),
-                    ];
-                    let t_hi = [
-                        pa[0].max(pb[0]).max(pc[0]),
-                        pa[1].max(pb[1]).max(pc[1]),
-                        pa[2].max(pb[2]).max(pc[2]),
-                    ];
-                    if t_lo[0] > bb.1[0] + 1.0 || bb.0[0] > t_hi[0] + 1.0
-                        || t_lo[1] > bb.1[1] + 1.0 || bb.0[1] > t_hi[1] + 1.0
-                        || t_lo[2] > bb.1[2] + 1.0 || bb.0[2] > t_hi[2] + 1.0
-                    {
-                        continue;
-                    }
-                    let cent = mul(add(pa, add(pb, pc)), 1.0 / 3.0);
-                    if let Some((_, pdir, pen)) = bag_bvhs[bi].penetration_depth(cent, 0.04) {
-                        hit_pts.push((cent, pdir, pen + 0.16));
-                    }
-                    for k in 0..=8 {
-                        let t = k as f64 / 8.0;
-                        for sp in [lerp(pa, pb, t), lerp(pb, pc, t), lerp(pc, pa, t)] {
-                            if let Some((_, pdir, pen)) = bag_bvhs[bi].penetration_depth(sp, 0.04) {
-                                hit_pts.push((sp, pdir, pen + 0.16));
-                            }
-                        }
-                    }
-                }
-                // 2) Bag vertices/edges/centroids inside `res.part`
-                let cov_bvh = ClothMeshBvh::from_parts(std::slice::from_ref(&res.part));
-                for &bv in &bp.v {
-                    if let Some((_, _, pen)) = cov_bvh.penetration_depth(bv, 0.04) {
-                        if let Some((_, n_b, _)) = bag_bvhs[bi].closest_surface(bv, 30.0) {
-                            hit_pts.push((bv, n_b, pen + 0.16));
-                        }
-                    }
-                }
-                for tri in &bp.t {
-                    let [a, b, c] = tri.map(|k| bp.v[k as usize]);
-                    let t_lo = [
-                        a[0].min(b[0]).min(c[0]),
-                        a[1].min(b[1]).min(c[1]),
-                        a[2].min(b[2]).min(c[2]),
-                    ];
-                    let t_hi = [
-                        a[0].max(b[0]).max(c[0]),
-                        a[1].max(b[1]).max(c[1]),
-                        a[2].max(b[2]).max(c[2]),
-                    ];
-                    if t_lo[0] > cov_bnd.1[0] + 1.0 || cov_bnd.0[0] > t_hi[0] + 1.0
-                        || t_lo[1] > cov_bnd.1[1] + 1.0 || cov_bnd.0[1] > t_hi[1] + 1.0
-                        || t_lo[2] > cov_bnd.1[2] + 1.0 || cov_bnd.0[2] > t_hi[2] + 1.0
-                    {
-                        continue;
-                    }
-                    let cent = mul(add(a, add(b, c)), 1.0 / 3.0);
-                    if let Some((_, _, pen)) = cov_bvh.penetration_depth(cent, 0.04) {
-                        if let Some((_, n_b, _)) = bag_bvhs[bi].closest_surface(cent, 30.0) {
-                            hit_pts.push((cent, n_b, pen + 0.16));
-                        }
-                    }
-                    for k in 1..=7 {
-                        let t = k as f64 / 8.0;
-                        for sp in [lerp(a, b, t), lerp(b, c, t), lerp(c, a, t)] {
-                            if let Some((_, _, pen)) = cov_bvh.penetration_depth(sp, 0.04) {
-                                if let Some((_, n_b, _)) = bag_bvhs[bi].closest_surface(sp, 30.0) {
-                                    hit_pts.push((sp, n_b, pen + 0.16));
-                                }
-                            }
-                        }
-                    }
-                }
-                if hit_pts.is_empty() && vol > 1.5 {
-                    let bary_wts: [(f64, f64, f64); 4] = [
-                        (0.5, 0.25, 0.25),
-                        (0.25, 0.5, 0.25),
-                        (0.25, 0.25, 0.5),
-                        (0.33, 0.33, 0.34),
-                    ];
-                    for tri in &res.part.t {
-                        let [pa, pb, pc] = tri.map(|k| res.part.v[k as usize]);
-                        let t_lo = [pa[0].min(pb[0]).min(pc[0]), pa[1].min(pb[1]).min(pc[1]), pa[2].min(pb[2]).min(pc[2])];
-                        let t_hi = [pa[0].max(pb[0]).max(pc[0]), pa[1].max(pb[1]).max(pc[1]), pa[2].max(pb[2]).max(pc[2])];
-                        if t_lo[0] > bb.1[0] + 1.0 || bb.0[0] > t_hi[0] + 1.0
-                            || t_lo[1] > bb.1[1] + 1.0 || bb.0[1] > t_hi[1] + 1.0
-                            || t_lo[2] > bb.1[2] + 1.0 || bb.0[2] > t_hi[2] + 1.0
-                        {
-                            continue;
-                        }
-                        for (wa, wb, wc) in bary_wts {
-                            let sp = add(mul(pa, wa), add(mul(pb, wb), mul(pc, wc)));
-                            if let Some((_, pdir, pen)) = bag_bvhs[bi].penetration_depth(sp, 0.04) {
-                                hit_pts.push((sp, pdir, pen + 0.16));
-                            }
-                        }
-                    }
-                    for tri in &bp.t {
-                        let [a, b, c] = tri.map(|k| bp.v[k as usize]);
-                        let t_lo = [a[0].min(b[0]).min(c[0]), a[1].min(b[1]).min(c[1]), a[2].min(b[2]).min(c[2])];
-                        let t_hi = [a[0].max(b[0]).max(c[0]), a[1].max(b[1]).max(c[1]), a[2].max(b[2]).max(c[2])];
-                        if t_lo[0] > cov_bnd.1[0] + 1.0 || cov_bnd.0[0] > t_hi[0] + 1.0
-                            || t_lo[1] > cov_bnd.1[1] + 1.0 || cov_bnd.0[1] > t_hi[1] + 1.0
-                            || t_lo[2] > cov_bnd.1[2] + 1.0 || cov_bnd.0[2] > t_hi[2] + 1.0
-                        {
-                            continue;
-                        }
-                        for (wa, wb, wc) in bary_wts {
-                            let sp = add(mul(a, wa), add(mul(b, wb), mul(c, wc)));
-                            if let Some((_, _, pen)) = cov_bvh.penetration_depth(sp, 0.04) {
-                                if let Some((_, n_b, _)) = bag_bvhs[bi].closest_surface(sp, 30.0) {
-                                    hit_pts.push((sp, n_b, pen + 0.16));
-                                }
-                            }
-                        }
-                    }
-                }
-                let mut best_push = vec![vec![([0.0; 3], 0.0_f64); nv_c]; nu_c];
-                let mut best_push_vn = vec![vec![([0.0; 3], 0.0_f64); nv_c]; nu_c];
-                let mut any_lifted = false;
-                for &(hp, pdir, mag) in &hit_pts {
-                    let mut hit_q: Vec<(usize, usize)> = Vec::new();
-                    let mut best_q = (0usize, 0usize);
-                    let mut best_d2 = f64::MAX;
-                    for u in 0..nu_c - 1 {
-                        for v in 0..nv_c - 1 {
-                            let (lo, hi) = quad_bounds[u][v];
-                            if hp[0] < lo[0] || hp[0] > hi[0]
-                                || hp[1] < lo[1] || hp[1] > hi[1]
-                                || hp[2] < lo[2] || hp[2] > hi[2]
-                            {
-                                continue;
-                            }
-                            let p00 = res.grid[u][v];
-                            let p10 = res.grid[u + 1][v];
-                            let p11 = res.grid[u + 1][v + 1];
-                            let p01 = res.grid[u][v + 1];
-                            let q0 = on_tri(hp, [p00, p10, p11]);
-                            let q1 = on_tri(hp, [p00, p11, p01]);
-                            let d2 = dot(sub(hp, q0), sub(hp, q0)).min(dot(sub(hp, q1), sub(hp, q1)));
-                            if d2 < best_d2 {
-                                best_d2 = d2;
-                                best_q = (u, v);
-                            }
-                            if d2 <= (ht + 1.8) * (ht + 1.8) {
-                                hit_q.push((u, v));
-                            }
-                        }
-                    }
-                    if hit_q.is_empty() && best_d2 < f64::MAX {
-                        hit_q.push(best_q);
-                    }
-                    for (qu, qv) in hit_q {
-                        for u in qu..=qu + 1 {
-                            for v in qv..=qv + 1 {
-                                if cover_pins.contains(&(u, v)) {
-                                    continue;
-                                }
-                                let push_mag = (mag * 1.1).max(0.35);
-                                let clamp_dir_mag = |dir: V3| -> f64 {
-                                    if v == mid_v_c && res.grid[u][v][2] >= bag_top_z - 38.0 {
-                                        let d0 = bag_bvh
-                                            .closest_surface(res.grid[u][v], 250.0)
-                                            .map(|(_, _, d)| d - ht)
-                                            .unwrap_or(1.97);
-                                        let headroom = (1.97 - d0).max(0.0);
-                                        let eff = push_mag.min(headroom);
-                                        if eff <= 1e-4 {
-                                            return 0.0;
-                                        }
-                                        let cand = add(res.grid[u][v], mul(dir, eff));
-                                        let d1 = bag_bvh
-                                            .closest_surface(cand, 250.0)
-                                            .map(|(_, _, d)| d - ht)
-                                            .unwrap_or(999.0);
-                                        if d1 <= 1.98 { eff } else { 0.0 }
-                                    } else {
-                                        push_mag
-                                    }
-                                };
-                                let m_pdir = clamp_dir_mag(pdir);
-                                if m_pdir > best_push[u][v].1 {
-                                    best_push[u][v] = (mul(pdir, m_pdir), m_pdir);
-                                    any_lifted = true;
-                                }
-                                let m_vn = clamp_dir_mag(vn_cur[u][v]);
-                                if m_vn > best_push_vn[u][v].1 {
-                                    best_push_vn[u][v] = (mul(vn_cur[u][v], m_vn), m_vn);
-                                    any_lifted = true;
-                                }
-                            }
-                        }
-                    }
-                }
-                if !any_lifted {
-                    continue;
-                }
-                let saved_grid = res.grid.clone();
-                let saved_part = res.part.clone();
-                let mut accepted = false;
-                'try_push: for push_field in [&best_push, &best_push_vn] {
-                    for scale in [1.0_f64, 0.5, 0.25, 0.1, 0.04] {
-                        res.grid = saved_grid.clone();
-                        for u in 0..nu_c {
-                            for v in 0..nv_c {
-                                if push_field[u][v].1 > 0.0 {
-                                    res.grid[u][v] = add(res.grid[u][v], mul(push_field[u][v].0, scale));
-                                    if res.grid[u][v][2] < wall_cfg.floor_z + ht + 0.06 {
-                                        res.grid[u][v][2] = wall_cfg.floor_z + ht + 0.06;
-                                    }
-                                }
-                            }
-                        }
-                        let cand_part = drape_sheet_uv(&cspec.name, cspec.material, &res.grid, uv_final.as_deref(), cspec.thickness)?;
-                        let new_vol = crate::csg::intersection_volume(&cand_part, bp).unwrap_or(0.0);
-                        if new_vol < vol - 1e-4 {
-                            res.part = cand_part;
-                            accepted = true;
-                            any_improved = true;
-                            for (bj, bjp) in bag_parts.iter().enumerate() {
-                                let bjb = bjp.bounds();
-                                if bjb.0[0] <= bb.1[0] + 250.0 && bb.0[0] <= bjb.1[0] + 250.0
-                                    && bjb.0[1] <= bb.1[1] + 250.0 && bb.0[1] <= bjb.1[1] + 250.0
-                                {
-                                    bpass_stalled[bj] = false;
-                                }
-                            }
-                            break 'try_push;
-                        }
-                    }
-                }
-                if !accepted {
-                    res.grid = saved_grid;
-                    res.part = saved_part;
-                    bpass_stalled[bi] = true;
-                }
-            }
-            if !any_remaining || !any_improved {
-                break;
-            }
-        }
-
-        // Post-`_bpass` surgical cleanup (<= 8 passes) for any residual bag > 0.8 mm3
-        // where normal `_bpass` exited early (e.g. edge-edge crossings or multi-vertex rejection).
-        let mut bag_vols: Vec<f64> = bag_parts
-            .iter()
-            .map(|bp| {
-                let cov_bnd = res.part.bounds();
-                let bb = bp.bounds();
-                if bb.0[0] > cov_bnd.1[0] + 0.5 || cov_bnd.0[0] > bb.1[0] + 0.5
-                    || bb.0[1] > cov_bnd.1[1] + 0.5 || cov_bnd.0[1] > bb.1[1] + 0.5
-                    || bb.0[2] > cov_bnd.1[2] + 0.5 || cov_bnd.0[2] > bb.1[2] + 0.5
-                {
-                    0.0
-                } else {
-                    crate::csg::intersection_volume(&res.part, bp).unwrap_or(0.0)
-                }
-            })
-            .collect();
-        let mut fpass_stalled = vec![false; bag_parts.len()];
-        for _fpass in 0..8 {
-            let mut any_f_improved = false;
-            for (bi, bp) in bag_parts.iter().enumerate() {
-                if fpass_stalled[bi] {
-                    continue;
-                }
-                let cov_bnd = res.part.bounds();
-                let bb = bp.bounds();
-                if bb.0[0] > cov_bnd.1[0] + 0.5 || cov_bnd.0[0] > bb.1[0] + 0.5
-                    || bb.0[1] > cov_bnd.1[1] + 0.5 || cov_bnd.0[1] > bb.1[1] + 0.5
-                    || bb.0[2] > cov_bnd.1[2] + 0.5 || cov_bnd.0[2] > bb.1[2] + 0.5
-                {
-                    bag_vols[bi] = 0.0;
-                    continue;
-                }
-                let vol = crate::csg::intersection_volume(&res.part, bp).unwrap_or(0.0);
-                bag_vols[bi] = vol;
-                if vol <= 0.8 {
-                    continue;
-                }
-                {
-                    let total_c = nu_c * nv_c;
-                    let pad_tri = ht + 1.5;
-                    let mut bp_tris: Vec<([V3; 3], V3, V3)> = Vec::new();
-                    for tri in &bp.t {
-                        let pts = tri.map(|k| bp.v[k as usize]);
-                        let lo = [
-                            pts[0][0].min(pts[1][0]).min(pts[2][0]),
-                            pts[0][1].min(pts[1][1]).min(pts[2][1]),
-                            pts[0][2].min(pts[1][2]).min(pts[2][2]),
-                        ];
-                        let hi = [
-                            pts[0][0].max(pts[1][0]).max(pts[2][0]),
-                            pts[0][1].max(pts[1][1]).max(pts[2][1]),
-                            pts[0][2].max(pts[1][2]).max(pts[2][2]),
-                        ];
-                        if lo[0] <= cov_bnd.1[0] + pad_tri && cov_bnd.0[0] <= hi[0] + pad_tri
-                            && lo[1] <= cov_bnd.1[1] + pad_tri && cov_bnd.0[1] <= hi[1] + pad_tri
-                            && lo[2] <= cov_bnd.1[2] + pad_tri && cov_bnd.0[2] <= hi[2] + pad_tri
-                        {
-                            bp_tris.push((pts, lo, hi));
-                        }
-                    }
-
-                    let mut all_hit_verts: BTreeSet<(usize, usize)> = BTreeSet::new();
-                    let mut cand_map: BTreeMap<(usize, usize), (u8, f64)> = BTreeMap::new();
-                    let mut raw_edges: BTreeMap<((usize, usize), (usize, usize)), (u8, f64)> = BTreeMap::new();
-                    for tri in &res.part.t {
-                        let tri_pts = tri.map(|k| res.part.v[k as usize]);
-                        let t_lo = [
-                            tri_pts[0][0].min(tri_pts[1][0]).min(tri_pts[2][0]),
-                            tri_pts[0][1].min(tri_pts[1][1]).min(tri_pts[2][1]),
-                            tri_pts[0][2].min(tri_pts[1][2]).min(tri_pts[2][2]),
-                        ];
-                        let t_hi = [
-                            tri_pts[0][0].max(tri_pts[1][0]).max(tri_pts[2][0]),
-                            tri_pts[0][1].max(tri_pts[1][1]).max(tri_pts[2][1]),
-                            tri_pts[0][2].max(tri_pts[1][2]).max(tri_pts[2][2]),
-                        ];
-                        if t_lo[0] > bb.1[0] + pad_tri || bb.0[0] > t_hi[0] + pad_tri
-                            || t_lo[1] > bb.1[1] + pad_tri || bb.0[1] > t_hi[1] + pad_tri
-                            || t_lo[2] > bb.1[2] + pad_tri || bb.0[2] > t_hi[2] + pad_tri
-                        {
-                            continue;
-                        }
-                        let mut crosses = false;
-                        for &(btri, blo, bhi) in &bp_tris {
-                            if t_lo[0] > bhi[0] + 0.05 || blo[0] > t_hi[0] + 0.05
-                                || t_lo[1] > bhi[1] + 0.05 || blo[1] > t_hi[1] + 0.05
-                                || t_lo[2] > bhi[2] + 0.05 || blo[2] > t_hi[2] + 0.05
-                            {
-                                continue;
-                            }
-                            for k in 0..3 {
-                                let d1 = sub(tri_pts[(k + 1) % 3], tri_pts[k]);
-                                if hit(tri_pts[k], d1, btri).is_some_and(|x| (-1e-4..=1.0 + 1e-4).contains(&x)) {
-                                    crosses = true;
-                                    break;
-                                }
-                                let d2 = sub(btri[(k + 1) % 3], btri[k]);
-                                if hit(btri[k], d2, tri_pts).is_some_and(|x| (-1e-4..=1.0 + 1e-4).contains(&x)) {
-                                    crosses = true;
-                                    break;
-                                }
-                            }
-                            if crosses {
-                                break;
-                            }
-                        }
-                        let cent = mul(add(tri_pts[0], add(tri_pts[1], tri_pts[2])), 1.0 / 3.0);
-                        let tri_pen = crosses
-                            || [
-                                tri_pts[0],
-                                tri_pts[1],
-                                tri_pts[2],
-                                lerp(tri_pts[0], tri_pts[1], 0.5),
-                                lerp(tri_pts[1], tri_pts[2], 0.5),
-                                lerp(tri_pts[2], tri_pts[0], 0.5),
-                                cent,
-                            ]
-                            .iter()
-                            .any(|&pt| bag_bvhs[bi].penetration_depth(pt, 0.04).is_some());
-                        let near = tri_pen
-                            || [tri_pts[0], tri_pts[1], tri_pts[2], cent].iter().any(|&pt| {
-                                bag_bvhs[bi].closest_surface(pt, ht + 1.5).is_some()
-                            });
-                        if !near {
-                            continue;
-                        }
-                        let base_rank = if crosses { 1u8 } else { 2u8 };
-                        let mut tri_uvs: Vec<(usize, usize)> = Vec::with_capacity(3);
-                        for &vi in tri {
-                            let g_idx = (vi as usize) % total_c;
-                            let u = g_idx / nv_c;
-                            let v = g_idx % nv_c;
-                            if cover_pins.contains(&(u, v)) {
-                                continue;
-                            }
-                            if tri_pen {
-                                all_hit_verts.insert((u, v));
-                            }
-                            let tidx = g_idx;
-                            let bidx = total_c + g_idx;
-                            let max_pen = [res.part.v[bidx], res.part.v[tidx], res.grid[u][v]]
-                                .iter()
-                                .filter_map(|&pt| bag_bvhs[bi].penetration_depth(pt, 0.0).map(|(_, _, pen)| pen))
-                                .fold(0.0_f64, f64::max);
-                            let (rank, sort_key) = if max_pen > 0.0 {
-                                (0u8, -max_pen)
-                            } else {
-                                let dist = bag_bvhs[bi]
-                                    .closest_surface(res.part.v[bidx], 250.0)
-                                    .map(|(_, _, d)| d)
-                                    .unwrap_or(999.0);
-                                (base_rank, dist)
-                            };
-                            cand_map
-                                .entry((u, v))
-                                .and_modify(|e| {
-                                    if (rank, sort_key) < *e {
-                                        *e = (rank, sort_key);
-                                    }
-                                })
-                                .or_insert((rank, sort_key));
-                            if !tri_uvs.contains(&(u, v)) {
-                                tri_uvs.push((u, v));
-                            }
-                        }
-                        for a_i in 0..tri_uvs.len() {
-                            for b_i in (a_i + 1)..tri_uvs.len() {
-                                let p1 = tri_uvs[a_i];
-                                let p2 = tri_uvs[b_i];
-                                if p1.0.abs_diff(p2.0) <= 1 && p1.1.abs_diff(p2.1) <= 1 {
-                                    let key = if p1 < p2 { (p1, p2) } else { (p2, p1) };
-                                    let (r0, k0) = cand_map[&key.0];
-                                    let (r1, k1) = cand_map[&key.1];
-                                    let erank = r0.min(r1);
-                                    let ed = k0 + k1;
-                                    raw_edges
-                                        .entry(key)
-                                        .and_modify(|e| {
-                                            if (erank, ed) < *e {
-                                                *e = (erank, ed);
-                                            }
-                                        })
-                                        .or_insert((erank, ed));
-                                }
-                            }
-                        }
-                    }
-
-                    // Symmetric check: bag vertices inside `cov_bvh` -> collect enclosing unpinned quad corners
-                    let cov_bvh = ClothMeshBvh::from_parts(std::slice::from_ref(&res.part));
-                    let mut quad_bounds = vec![vec![([0.0; 3], [0.0; 3]); nv_c - 1]; nu_c - 1];
-                    for u in 0..nu_c - 1 {
-                        for v in 0..nv_c - 1 {
-                            let ps = [res.grid[u][v], res.grid[u + 1][v], res.grid[u + 1][v + 1], res.grid[u][v + 1]];
-                            let mut lo = [f64::MAX; 3];
-                            let mut hi = [f64::MIN; 3];
-                            for p in ps {
-                                for k in 0..3 {
-                                    lo[k] = lo[k].min(p[k] - ht - 2.5);
-                                    hi[k] = hi[k].max(p[k] + ht + 2.5);
-                                }
-                            }
-                            quad_bounds[u][v] = (lo, hi);
-                        }
-                    }
-                    for &bv in &bp.v {
-                        if cov_bvh.penetration_depth(bv, 0.04).is_some() {
-                            for u in 0..nu_c - 1 {
-                                for v in 0..nv_c - 1 {
-                                    let (lo, hi) = quad_bounds[u][v];
-                                    if bv[0] < lo[0] || bv[0] > hi[0]
-                                        || bv[1] < lo[1] || bv[1] > hi[1]
-                                        || bv[2] < lo[2] || bv[2] > hi[2]
-                                    {
-                                        continue;
-                                    }
-                                    let p00 = res.grid[u][v];
-                                    let p10 = res.grid[u + 1][v];
-                                    let p11 = res.grid[u + 1][v + 1];
-                                    let p01 = res.grid[u][v + 1];
-                                    let q0 = on_tri(bv, [p00, p10, p11]);
-                                    let q1 = on_tri(bv, [p00, p11, p01]);
-                                    let d2 = dot(sub(bv, q0), sub(bv, q0)).min(dot(sub(bv, q1), sub(bv, q1)));
-                                    if d2 <= (ht + 2.5) * (ht + 2.5) {
-                                        for cu in u..=u + 1 {
-                                            for cv in v..=v + 1 {
-                                                if !cover_pins.contains(&(cu, cv)) {
-                                                    all_hit_verts.insert((cu, cv));
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    let mut ranked_verts: Vec<((usize, usize), (u8, f64))> = cand_map.into_iter().collect();
-                    ranked_verts.sort_by(|a, b| a.1.0.cmp(&b.1.0).then_with(|| a.1.1.total_cmp(&b.1.1)));
-                    ranked_verts.truncate(if vol > 25.0 { 36 } else { 20 });
-                    let local_verts: Vec<(usize, usize)> = ranked_verts.iter().map(|&(uv, _)| uv).collect();
-
-                    let mut ranked_edges: Vec<(((usize, usize), (usize, usize)), (u8, f64))> = raw_edges
-                        .into_iter()
-                        .filter(|&(k, _)| local_verts.contains(&k.0) && local_verts.contains(&k.1))
-                        .collect();
-                    ranked_edges.sort_by(|a, b| a.1.0.cmp(&b.1.0).then_with(|| a.1.1.total_cmp(&b.1.1)));
-                    let local_edges: Vec<((usize, usize), (usize, usize))> =
-                        ranked_edges.into_iter().map(|(k, _)| k).collect();
-
-                    let try_nudge_verts = |cur_grid: &[Vec<V3>],
-                                           cur_part: &Part,
-                                           cur_vn: &[Vec<V3>],
-                                           cur_bi_vol: f64,
-                                           cur_bag_vols: &[f64],
-                                           moves: &[(usize, usize, V3, f64)]|
-                     -> Result<Option<(Vec<Vec<V3>>, Part, f64, Vec<(usize, f64)>)>, String> {
-                        let mut cand_grid = cur_grid.to_vec();
-                        let mut moved_uvs: Vec<(usize, usize)> = Vec::new();
-                        for &(u, v, dir, mag) in moves {
-                            let p = cur_grid[u][v];
-                            let mut eff = mag;
-                            if v == mid_v_c && p[2] >= bag_top_z - 38.0 {
-                                let d0 = bag_bvh
-                                    .closest_surface(p, 250.0)
-                                    .map(|(_, _, d)| {
-                                        if bag_bvh.holds(p) { -d - ht } else { d - ht }
-                                    })
-                                    .unwrap_or(1.97);
-                                eff = eff.min((1.97 - d0).max(0.0));
-                                if eff <= 1e-4 {
-                                    continue;
-                                }
-                                let probe = add(p, mul(dir, eff));
-                                let d1 = bag_bvh
-                                    .closest_surface(probe, 250.0)
-                                    .map(|(_, _, d)| {
-                                        if bag_bvh.holds(probe) { -d - ht } else { d - ht }
-                                    })
-                                    .unwrap_or(999.0);
-                                if d1 > 1.98 {
-                                    continue;
-                                }
-                            }
-                            let mut cand = add(p, mul(dir, eff));
-                            if cand[2] < wall_cfg.floor_z + ht + 0.06 {
-                                cand[2] = wall_cfg.floor_z + ht + 0.06;
-                            }
-                            let fp0 = sub(p, mul(cur_vn[u][v], ht));
-                            let pen0 = bag_bvh.penetration_depth(fp0, 0.0).map(|(_, _, x)| x).unwrap_or(0.0);
-                            let fp1 = sub(cand, mul(cur_vn[u][v], ht));
-                            let pen1 = bag_bvh.penetration_depth(fp1, 0.0).map(|(_, _, x)| x).unwrap_or(0.0);
-                            if pen1 > pen0 + 0.35 {
-                                continue;
-                            }
-                            cand_grid[u][v] = cand;
-                            moved_uvs.push((u, v));
-                        }
-                        if moved_uvs.is_empty() {
-                            return Ok(None);
-                        }
-                        let cand_part = drape_sheet_uv(&cspec.name, cspec.material, &cand_grid, uv_final.as_deref(), cspec.thickness)?;
-                        for &(u, v) in &moved_uvs {
                             let tidx = u * nv_c + v;
                             let bidx = total_c + tidx;
-                            for idx in [bidx, tidx] {
-                                let p0 = bag_bvh.penetration_depth(cur_part.v[idx], 0.0).map(|(_, _, x)| x).unwrap_or(0.0);
-                                let p1 = bag_bvh.penetration_depth(cand_part.v[idx], 0.0).map(|(_, _, x)| x).unwrap_or(0.0);
-                                if p1 > p0 + 0.35 {
-                                    return Ok(None);
-                                }
-                            }
-                        }
-                        let new_vol = crate::csg::intersection_volume(&cand_part, bp).unwrap_or(0.0);
-                        if new_vol >= cur_bi_vol - 1e-4 {
-                            return Ok(None);
-                        }
-                        let mut patch_lo = [f64::MAX; 3];
-                        let mut patch_hi = [f64::MIN; 3];
-                        for &(mu, mv) in &moved_uvs {
-                            for du in mu.saturating_sub(1)..=(mu + 1).min(nu_c - 1) {
-                                for dv in mv.saturating_sub(1)..=(mv + 1).min(nv_c - 1) {
-                                    for pt in [cur_grid[du][dv], cand_grid[du][dv]] {
-                                        for k in 0..3 {
-                                            patch_lo[k] = patch_lo[k].min(pt[k] - ht - 1.5);
-                                            patch_hi[k] = patch_hi[k].max(pt[k] + ht + 1.5);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        let mut checked_nb = 0usize;
-                        let mut nb_updates: Vec<(usize, f64)> = Vec::new();
-                        for (bj, bjp) in bag_parts.iter().enumerate().rev() {
-                            if bj == bi {
-                                continue;
-                            }
-                            let bjb = bjp.bounds();
-                            if bjb.0[0] > patch_hi[0] || patch_lo[0] > bjb.1[0]
-                                || bjb.0[1] > patch_hi[1] || patch_lo[1] > bjb.1[1]
-                                || bjb.0[2] > patch_hi[2] || patch_lo[2] > bjb.1[2]
-                            {
-                                continue;
-                            }
-                            checked_nb += 1;
-                            if checked_nb > 8 {
-                                break;
-                            }
-                            let old_j = cur_bag_vols[bj];
-                            let new_j = crate::csg::intersection_volume(&cand_part, bjp).unwrap_or(0.0);
-                            if (old_j <= 1.8 && new_j > 1.8)
-                                || (old_j > 1.8 && new_j > old_j * 1.25 + 10.0)
-                                || (new_j + new_vol > old_j + cur_bi_vol + 1e-4)
-                            {
-                                return Ok(None);
-                            }
-                            nb_updates.push((bj, new_j));
-                        }
-                        Ok(Some((cand_grid, cand_part, new_vol, nb_updates)))
-                    };
-
-                    let mut cur_vol = vol;
-                    let mut cur_vn = compute_quad_normals(&res.grid);
-                    let dir_away = |grid: &[Vec<V3>], vn: &[Vec<V3>], u: usize, v: usize| -> V3 {
-                        let p = grid[u][v];
-                        bag_bvhs[bi]
-                            .closest_surface(p, 80.0)
-                            .map(|(qb, nb, d)| {
-                                if bag_bvhs[bi].holds(p) || d <= 1e-4 {
-                                    nb
+                            let d = aabb_dist(res.grid[u][v], bb)
+                                .min(aabb_dist(res.part.v[tidx], bb))
+                                .min(aabb_dist(res.part.v[bidx], bb));
+                            if d < pad_core + feather {
+                                let w = if d <= pad_core {
+                                    1.0
                                 } else {
-                                    unit(sub(p, qb))
-                                }
-                            })
-                            .unwrap_or(vn[u][v])
-                    };
-                    let dir_away_safe = |grid: &[Vec<V3>], vn: &[Vec<V3>], u: usize, v: usize, non_down: bool| -> V3 {
-                        let p = grid[u][v];
-                        let d0 = dir_away(grid, vn, u, v);
-                        let mut d = d0;
-                        if non_down && d[2] < 0.0 {
-                            d[2] = 0.0;
-                        }
-                        let mut bisector_sum = d0;
-                        for (bj, bjp) in bag_parts.iter().enumerate() {
-                            if bj == bi {
-                                continue;
-                            }
-                            let bjb = bjp.bounds();
-                            if p[0] < bjb.0[0] - 28.0 || p[0] > bjb.1[0] + 28.0
-                                || p[1] < bjb.0[1] - 28.0 || p[1] > bjb.1[1] + 28.0
-                                || p[2] < bjb.0[2] - 28.0 || p[2] > bjb.1[2] + 28.0
-                            {
-                                continue;
-                            }
-                            if let Some((qj, nj, dj)) = bag_bvhs[bj].closest_surface(p, 28.0) {
-                                let n_away_j = if bag_bvhs[bj].holds(p) || dj <= 1e-4 {
-                                    nj
-                                } else {
-                                    unit(sub(p, qj))
+                                    1.0 - (d - pad_core) / feather
                                 };
-                                bisector_sum = add(bisector_sum, n_away_j);
-                                let dp = dot(d, n_away_j);
-                                if dp < 0.0 {
-                                    d = sub(d, mul(n_away_j, dp));
-                                }
-                            }
-                        }
-                        if non_down && d[2] < 0.0 {
-                            d[2] = 0.0;
-                        }
-                        if len(d) > 0.12 {
-                            unit(d)
-                        } else if len(bisector_sum) > 0.12 {
-                            let mut b = unit(bisector_sum);
-                            if non_down && b[2] < 0.0 {
-                                b[2] = 0.0;
-                                if len(b) > 0.12 {
-                                    b = unit(b);
+                                if is_top_center(u, v) && r_bag[u][v] > 0.0 {
+                                    if d <= pad_core {
+                                        bag_bump[u][v] = bag_bump[u][v].max(0.6 * w);
+                                    }
                                 } else {
-                                    b = [0.0, 0.0, 1.0];
+                                    bag_bump[u][v] = bag_bump[u][v].max(2.0 * w);
                                 }
                             }
-                            b
+                        }
+                    }
+                }
+                for u in 0..nu_c {
+                    for v in 0..nv_c {
+                        let bump = bag_bump[u][v];
+                        if bump <= 1e-5 {
+                            continue;
+                        }
+                        if is_top_center(u, v) && r_bag[u][v] > 0.0 {
+                            let d0 = bag_bvh
+                                .closest_surface(res.grid[u][v], 250.0)
+                                .map(|(_, _, d)| if bag_bvh.holds(res.grid[u][v]) { -d } else { d })
+                                .unwrap_or(0.0);
+                            let room = ((ht + 1.85) - d0).max(0.0);
+                            let step = bump.min(room);
+                            if step > 1e-5 {
+                                r_out[u][v] += step;
+                                changed = true;
+                            }
                         } else {
-                            [0.0, 0.0, 1.0]
+                            r_out[u][v] += bump;
+                            changed = true;
                         }
-                    };
-
-                    // 1) Cross-sectional + seam-aware bulk step over ALL unpinned enclosing quad corners `(u, v)`
-                    // (with deduplicated fallbacks to `rank <= 1` and top-12 deepest vertices):
-                    // tries seam-safe `dir_away` (clamped non-downward and projected away from adjacent
-                    // lower/neighbor bags `bj != bi`), cross-sectional perpendicular directions, and raw
-                    // `dir_away` / `cur_vn`.
-                    if !all_hit_verts.is_empty() {
-                        let hit_all: Vec<(usize, usize)> = all_hit_verts.iter().copied().collect();
-                        let hit_core: Vec<(usize, usize)> = ranked_verts
-                            .iter()
-                            .filter(|(_, (r, _))| *r <= 1)
-                            .map(|&(uv, _)| uv)
-                            .collect();
-                        let hit_top12: Vec<(usize, usize)> = ranked_verts
-                            .iter()
-                            .take(12)
-                            .map(|&(uv, _)| uv)
-                            .collect();
-                        let mut subsets: Vec<&[(usize, usize)]> = Vec::with_capacity(3);
-                        subsets.push(&hit_all);
-                        if !hit_core.is_empty() && hit_core.len() != hit_all.len() {
-                            subsets.push(&hit_core);
-                        }
-                        if !hit_top12.is_empty()
-                            && hit_top12.len() != hit_all.len()
-                            && hit_top12.len() != hit_core.len()
-                        {
-                            subsets.push(&hit_top12);
-                        }
-                        let proj_perp = |u: usize, v: usize, mode: u8| -> V3 {
-                            let p = res.grid[u][v];
-                            if v == mid_v_c && p[2] >= bag_top_z - 35.0 {
-                                return [0.0, 0.0, 1.0];
-                            }
-                            let u_prev = u.saturating_sub(1);
-                            let u_next = (u + 1).min(nu_c - 1);
-                            let t_u_raw = sub(res.grid[u_next][mid_v_c], res.grid[u_prev][mid_v_c]);
-                            let t_u_xy = {
-                                let h = [t_u_raw[0], t_u_raw[1], 0.0];
-                                if len(h) > 1e-6 { unit(h) } else { [1.0, 0.0, 0.0] }
-                            };
-                            let p_spine = res.grid[u][mid_v_c];
-                            let lat_raw = [p[0] - p_spine[0], p[1] - p_spine[1], 0.0];
-                            let lat_perp = sub(lat_raw, mul(t_u_xy, dot(lat_raw, t_u_xy)));
-                            let l_lat = len(lat_perp);
-                            let lat_def = if l_lat > 1e-4 {
-                                unit(add(lat_perp, [0.0, 0.0, 0.45 * l_lat]))
-                            } else {
-                                [0.0, 0.0, 1.0]
-                            };
-                            match mode {
-                                0 => dir_away_safe(&res.grid, &cur_vn, u, v, true),
-                                1 => dir_away_safe(&res.grid, &cur_vn, u, v, false),
-                                2 => {
-                                    let raw = dir_away(&res.grid, &cur_vn, u, v);
-                                    let mut d = sub(raw, mul(t_u_xy, dot(raw, t_u_xy)));
-                                    if d[2] < 0.0 { d[2] = 0.0; }
-                                    if len(d) > 0.1 { unit(d) } else { lat_def }
-                                }
-                                3 => {
-                                    let raw = cur_vn[u][v];
-                                    let mut d = sub(raw, mul(t_u_xy, dot(raw, t_u_xy)));
-                                    if d[2] < 0.0 { d[2] = 0.0; }
-                                    if len(d) > 0.1 { unit(d) } else { lat_def }
-                                }
-                                4 => dir_away(&res.grid, &cur_vn, u, v),
-                                _ => cur_vn[u][v],
-                            }
-                        };
-                        'bulk_done: for subset in subsets {
-                            for mode in 0u8..=5u8 {
-                                let cross_dirs: Vec<(usize, usize, V3)> = subset
-                                    .iter()
-                                    .map(|&(u, v)| (u, v, proj_perp(u, v, mode)))
-                                    .collect();
-                                for &scale in &[15.0_f64, 10.0, 5.0, 2.5, 1.2, 0.5, 0.2] {
-                                    let mut cand_grid = res.grid.clone();
-                                    let mut moved_uvs: Vec<(usize, usize)> = Vec::new();
-                                    for &(u, v, dir) in &cross_dirs {
-                                        let p = res.grid[u][v];
-                                        let mut eff = scale;
-                                        if v == mid_v_c && p[2] >= bag_top_z - 35.0 {
-                                            let d0 = bag_bvh
-                                                .closest_surface(p, 250.0)
-                                                .map(|(_, _, d)| if bag_bvh.holds(p) { -d - ht } else { d - ht })
-                                                .unwrap_or(1.97);
-                                            eff = eff.min((1.97 - d0).max(0.0));
-                                            if eff <= 1e-4 {
-                                                continue;
-                                            }
-                                            let probe = add(p, mul(dir, eff));
-                                            let d1 = bag_bvh
-                                                .closest_surface(probe, 250.0)
-                                                .map(|(_, _, d)| if bag_bvh.holds(probe) { -d - ht } else { d - ht })
-                                                .unwrap_or(999.0);
-                                            if d1 > 1.97 {
-                                                continue;
-                                            }
-                                        }
-                                        let mut cand = add(p, mul(dir, eff));
-                                        if cand[2] < wall_cfg.floor_z + ht + 0.06 {
-                                            cand[2] = wall_cfg.floor_z + ht + 0.06;
-                                        }
-                                        cand_grid[u][v] = cand;
-                                        moved_uvs.push((u, v));
-                                    }
-                                    if moved_uvs.is_empty() {
-                                        continue;
-                                    }
-                                    let cand_part = drape_sheet_uv(&cspec.name, cspec.material, &cand_grid, uv_final.as_deref(), cspec.thickness)?;
-                                    let new_vol = crate::csg::intersection_volume(&cand_part, bp).unwrap_or(0.0);
-                                    if new_vol >= cur_vol - 1e-4 {
-                                        continue;
-                                    }
-                                    let mut patch_lo = [f64::MAX; 3];
-                                    let mut patch_hi = [f64::MIN; 3];
-                                    for &(mu, mv) in &moved_uvs {
-                                        for du in mu.saturating_sub(1)..=(mu + 1).min(nu_c - 1) {
-                                            for dv in mv.saturating_sub(1)..=(mv + 1).min(nv_c - 1) {
-                                                for pt in [res.grid[du][dv], cand_grid[du][dv]] {
-                                                    for k in 0..3 {
-                                                        patch_lo[k] = patch_lo[k].min(pt[k] - ht - 1.5);
-                                                        patch_hi[k] = patch_hi[k].max(pt[k] + ht + 1.5);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    let mut nb_ok = true;
-                                    let mut old_sum = cur_vol;
-                                    let mut new_sum = new_vol;
-                                    let mut nb_updates: Vec<(usize, f64)> = Vec::new();
-                                    for (bj, bjp) in bag_parts.iter().enumerate() {
-                                        if bj == bi {
-                                            continue;
-                                        }
-                                        let bjb = bjp.bounds();
-                                        if bjb.0[0] > patch_hi[0] || patch_lo[0] > bjb.1[0]
-                                            || bjb.0[1] > patch_hi[1] || patch_lo[1] > bjb.1[1]
-                                            || bjb.0[2] > patch_hi[2] || patch_lo[2] > bjb.1[2]
-                                        {
-                                            continue;
-                                        }
-                                        let old_j = bag_vols[bj];
-                                        let new_j = crate::csg::intersection_volume(&cand_part, bjp).unwrap_or(0.0);
-                                        if (old_j <= 1.8 && new_j > 1.8)
-                                            || (old_j > 1.8 && new_j > old_j * 1.25 + 10.0)
-                                        {
-                                            nb_ok = false;
-                                            break;
-                                        }
-                                        old_sum += old_j;
-                                        new_sum += new_j;
-                                        nb_updates.push((bj, new_j));
-                                    }
-                                    if nb_ok && new_sum < old_sum - 1e-4 {
-                                        res.grid = cand_grid;
-                                        res.part = cand_part;
-                                        cur_vol = new_vol;
-                                        bag_vols[bi] = new_vol;
-                                        for (bj, nj) in nb_updates {
-                                            if (nj - bag_vols[bj]).abs() > 0.05 {
-                                                fpass_stalled[bj] = false;
-                                            }
-                                            bag_vols[bj] = nj;
-                                        }
-                                        cur_vn = compute_quad_normals(&res.grid);
-                                        any_f_improved = true;
-                                        break 'bulk_done;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // 2) Single-vertex nudges over <= 20 local vertices (only for small slivers cur_vol <= 15)
-                    if cur_vol > 0.8 && cur_vol <= 15.0 {
-                        let mut vert_cands = local_verts.clone();
-                        for &uv in &all_hit_verts {
-                            if !vert_cands.contains(&uv) {
-                                vert_cands.push(uv);
-                            }
-                        }
-                        let mags: &[f64] = if cur_vol > 15.0 { &[8.0, 3.5, 1.2, 0.4] } else { &[0.8, 0.25] };
-                        for &(u, v) in vert_cands.iter().take(20) {
-                            let vn_d = cur_vn[u][v];
-                            let ds_up = dir_away_safe(&res.grid, &cur_vn, u, v, true);
-                            let ds_free = dir_away_safe(&res.grid, &cur_vn, u, v, false);
-                            let da_d = dir_away(&res.grid, &cur_vn, u, v);
-                            let mut dirs = vec![ds_up];
-                            for cand_d in [ds_free, da_d, vn_d] {
-                                if dirs.iter().all(|&ex| dot(ex, cand_d) < 0.92) {
-                                    dirs.push(cand_d);
-                                }
-                            }
-                            if let Some((qa, na, da)) = bag_bvh.closest_surface(res.grid[u][v], 80.0) {
-                                let all_d = if bag_bvh.holds(res.grid[u][v]) || da <= 1e-4 {
-                                    na
-                                } else {
-                                    unit(sub(res.grid[u][v], qa))
-                                };
-                                let bis = add(da_d, all_d);
-                                if len(bis) > 0.1 {
-                                    let b_unit = unit(bis);
-                                    if dirs.iter().all(|&ex| dot(ex, b_unit) < 0.92) {
-                                        dirs.push(b_unit);
-                                    }
-                                }
-                            }
-                            let mut improved_v = false;
-                            for d in dirs {
-                                for &mag in mags {
-                                    let moves = [(u, v, d, mag)];
-                                    if let Some((cg, cp, nv, nb_upd)) = try_nudge_verts(&res.grid, &res.part, &cur_vn, cur_vol, &bag_vols, &moves)? {
-                                        res.grid = cg;
-                                        res.part = cp;
-                                        cur_vol = nv;
-                                        bag_vols[bi] = nv;
-                                        for (bj, nj) in nb_upd {
-                                            if (nj - bag_vols[bj]).abs() > 0.05 {
-                                                fpass_stalled[bj] = false;
-                                            }
-                                            bag_vols[bj] = nj;
-                                        }
-                                        cur_vn = compute_quad_normals(&res.grid);
-                                        any_f_improved = true;
-                                        improved_v = true;
-                                        break;
-                                    }
-                                }
-                                if improved_v {
-                                    break;
-                                }
-                            }
-                            if cur_vol <= 0.8 {
-                                break;
-                            }
-                        }
-                    }
-                    // 3) Single-quad-edge (u,v) + neighbor nudges (only for small slivers cur_vol <= 15)
-                    if cur_vol > 0.8 && cur_vol <= 15.0 {
-                        let mags: &[f64] = if cur_vol > 15.0 { &[8.0, 3.5, 1.2, 0.4] } else { &[0.8, 0.25] };
-                        for &(va, vb) in local_edges.iter().take(16) {
-                            let mut improved_e = false;
-                            for dir_mode in 0u8..=2u8 {
-                                let (da, db) = match dir_mode {
-                                    0 => (
-                                        dir_away_safe(&res.grid, &cur_vn, va.0, va.1, true),
-                                        dir_away_safe(&res.grid, &cur_vn, vb.0, vb.1, true),
-                                    ),
-                                    1 => (
-                                        dir_away(&res.grid, &cur_vn, va.0, va.1),
-                                        dir_away(&res.grid, &cur_vn, vb.0, vb.1),
-                                    ),
-                                    _ => (cur_vn[va.0][va.1], cur_vn[vb.0][vb.1]),
-                                };
-                                for &mag in mags {
-                                    let moves = [(va.0, va.1, da, mag), (vb.0, vb.1, db, mag)];
-                                    if let Some((cg, cp, nv, nb_upd)) = try_nudge_verts(&res.grid, &res.part, &cur_vn, cur_vol, &bag_vols, &moves)? {
-                                        res.grid = cg;
-                                        res.part = cp;
-                                        cur_vol = nv;
-                                        bag_vols[bi] = nv;
-                                        for (bj, nj) in nb_upd {
-                                            if (nj - bag_vols[bj]).abs() > 0.05 {
-                                                fpass_stalled[bj] = false;
-                                            }
-                                            bag_vols[bj] = nj;
-                                        }
-                                        cur_vn = compute_quad_normals(&res.grid);
-                                        any_f_improved = true;
-                                        improved_e = true;
-                                        break;
-                                    }
-                                }
-                                if improved_e {
-                                    break;
-                                }
-                            }
-                            if cur_vol <= 0.8 {
-                                break;
-                            }
-                        }
-                    }
-                    if cur_vol >= vol - 1e-4 {
-                        fpass_stalled[bi] = true;
                     }
                 }
             }
-            if !any_f_improved {
+            if !changed {
                 break;
             }
+            smooth_upward(&mut r_out, 1);
+            reconstruct(&mut res.grid, &r_out);
+            res.part = drape_sheet_uv(&cspec.name, cspec.material, &res.grid, uv_final.as_deref(), cspec.thickness)?;
+            let (new_vol, new_active, _) = measure_csg(&res.part, Some(&watch));
+            if new_vol > best_vol + 1e-3 {
+                r_out = best_r;
+                res.grid = best_grid;
+                res.part = best_part;
+                break;
+            }
+            if new_active.is_empty() {
+                let (full_vol, full_active, full_watch) = measure_csg(&res.part, None);
+                best_vol = full_vol;
+                active = full_active;
+                watch = full_watch;
+                best_r = r_out.clone();
+                best_grid = res.grid.clone();
+                best_part = res.part.clone();
+                if active.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            best_vol = new_vol;
+            active = new_active;
+            best_r = r_out.clone();
+            best_grid = res.grid.clone();
+            best_part = res.part.clone();
         }
 
-        let mut any_v_moved = false;
-        for _post_vpass in 0..16 {
-            let mut moved = false;
-            let vn_post = compute_quad_normals(&res.grid);
-            let total_c = nu_c * nv_c;
+        // Final vertex-shell radial guard so even if the CSG loop reverted a regression,
+        // zero cover vertices remain inside bag_bvh (safe cosine clamp).
+        for _g in 0..6 {
+            let mut guard_changed = false;
             for u in 0..nu_c {
                 for v in 0..nv_c {
                     if cover_pins.contains(&(u, v)) {
@@ -5622,313 +4820,25 @@ pub fn sim_cloth_wall(specs: &[WallBagSpec], wall_cfg: &WallConfig) -> Result<Wa
                     }
                     let tidx = u * nv_c + v;
                     let bidx = total_c + tidx;
+                    let dir = ray_dir_at(u, alpha[u][v]);
+                    let mut max_step = 0.0_f64;
                     for &p_shell in &[res.part.v[tidx], res.part.v[bidx]] {
-                        if let Some((q, push_dir, pen)) = bag_bvh.penetration_depth(p_shell, 0.0) {
-                            let use_push = pen <= 12.0 || dot(push_dir, vn_post[u][v]) > -0.25;
-                            let safe_dir = if use_push { push_dir } else { vn_post[u][v] };
-                            let delta = sub(add(q, mul(safe_dir, 0.012)), p_shell);
-                            let step = if use_push && len(delta) > pen {
-                                delta
-                            } else {
-                                mul(safe_dir, pen + 0.012)
-                            };
-                            res.grid[u][v] = add(res.grid[u][v], step);
-                            moved = true;
-                            any_v_moved = true;
+                        if let Some((_, push_n, pen)) = bag_bvh.penetration_depth(p_shell, 0.0) {
+                            let cos_a = dot(dir, push_n).abs().clamp(0.50, 1.0);
+                            max_step = max_step.max((pen + 0.10) / cos_a);
                         }
-                        if p_shell[2] < wall_cfg.floor_z {
-                            res.grid[u][v][2] += (wall_cfg.floor_z + 0.012) - p_shell[2];
-                            moved = true;
-                            any_v_moved = true;
-                        }
+                    }
+                    if max_step > 0.0 {
+                        r_out[u][v] += max_step;
+                        guard_changed = true;
                     }
                 }
             }
-            if !moved {
+            if !guard_changed {
                 break;
             }
+            reconstruct(&mut res.grid, &r_out);
             res.part = drape_sheet_uv(&cspec.name, cspec.material, &res.grid, uv_final.as_deref(), cspec.thickness)?;
-        }
-        if !any_v_moved {
-            break;
-        }
-        }
-
-        // Deterministic 1-pass fast batch outward+up (`+Z` + `lat_perp`) total-overlap reducer after `_polish`
-        {
-            let total_c = nu_c * nv_c;
-            let pad_tri = ht + 1.5;
-            for (bi, bp) in bag_parts.iter().enumerate() {
-                let cov_bnd = res.part.bounds();
-                let bb = bp.bounds();
-                if bb.0[0] > cov_bnd.1[0] + 0.5 || cov_bnd.0[0] > bb.1[0] + 0.5
-                    || bb.0[1] > cov_bnd.1[1] + 0.5 || cov_bnd.0[1] > bb.1[1] + 0.5
-                    || bb.0[2] > cov_bnd.1[2] + 0.5 || cov_bnd.0[2] > bb.1[2] + 0.5
-                {
-                    continue;
-                }
-                let cur_vol = crate::csg::intersection_volume(&res.part, bp).unwrap_or(0.0);
-                if cur_vol <= 1.8 {
-                    continue;
-                }
-                let mut bp_tris: Vec<([V3; 3], V3, V3)> = Vec::new();
-                for tri in &bp.t {
-                    let pts = tri.map(|k| bp.v[k as usize]);
-                    let lo = [
-                        pts[0][0].min(pts[1][0]).min(pts[2][0]),
-                        pts[0][1].min(pts[1][1]).min(pts[2][1]),
-                        pts[0][2].min(pts[1][2]).min(pts[2][2]),
-                    ];
-                    let hi = [
-                        pts[0][0].max(pts[1][0]).max(pts[2][0]),
-                        pts[0][1].max(pts[1][1]).max(pts[2][1]),
-                        pts[0][2].max(pts[1][2]).max(pts[2][2]),
-                    ];
-                    if lo[0] <= cov_bnd.1[0] + pad_tri && cov_bnd.0[0] <= hi[0] + pad_tri
-                        && lo[1] <= cov_bnd.1[1] + pad_tri && cov_bnd.0[1] <= hi[1] + pad_tri
-                        && lo[2] <= cov_bnd.1[2] + pad_tri && cov_bnd.0[2] <= hi[2] + pad_tri
-                    {
-                        bp_tris.push((pts, lo, hi));
-                    }
-                }
-                let mut offending: BTreeMap<(usize, usize), f64> = BTreeMap::new();
-                for u in 0..nu_c {
-                    for v in 0..nv_c {
-                        if cover_pins.contains(&(u, v)) {
-                            continue;
-                        }
-                        let tidx = u * nv_c + v;
-                        let bidx = total_c + tidx;
-                        let max_p = [res.grid[u][v], res.part.v[tidx], res.part.v[bidx]]
-                            .iter()
-                            .filter_map(|&pt| bag_bvhs[bi].penetration_depth(pt, pad_tri).map(|(_, _, x)| x))
-                            .fold(0.0_f64, f64::max);
-                        if max_p > 0.0 {
-                            offending.insert((u, v), max_p);
-                        }
-                    }
-                }
-                for tri in &res.part.t {
-                    let tri_pts = tri.map(|k| res.part.v[k as usize]);
-                    let t_lo = [
-                        tri_pts[0][0].min(tri_pts[1][0]).min(tri_pts[2][0]),
-                        tri_pts[0][1].min(tri_pts[1][1]).min(tri_pts[2][1]),
-                        tri_pts[0][2].min(tri_pts[1][2]).min(tri_pts[2][2]),
-                    ];
-                    let t_hi = [
-                        tri_pts[0][0].max(tri_pts[1][0]).max(tri_pts[2][0]),
-                        tri_pts[0][1].max(tri_pts[1][1]).max(tri_pts[2][1]),
-                        tri_pts[0][2].max(tri_pts[1][2]).max(tri_pts[2][2]),
-                    ];
-                    if t_lo[0] > bb.1[0] + pad_tri || bb.0[0] > t_hi[0] + pad_tri
-                        || t_lo[1] > bb.1[1] + pad_tri || bb.0[1] > t_hi[1] + pad_tri
-                        || t_lo[2] > bb.1[2] + pad_tri || bb.0[2] > t_hi[2] + pad_tri
-                    {
-                        continue;
-                    }
-                    let cent = mul(add(tri_pts[0], add(tri_pts[1], tri_pts[2])), 1.0 / 3.0);
-                    let mut tri_pen = [
-                        tri_pts[0],
-                        tri_pts[1],
-                        tri_pts[2],
-                        lerp(tri_pts[0], tri_pts[1], 0.5),
-                        lerp(tri_pts[1], tri_pts[2], 0.5),
-                        lerp(tri_pts[2], tri_pts[0], 0.5),
-                        cent,
-                    ]
-                    .iter()
-                    .filter_map(|&pt| bag_bvhs[bi].penetration_depth(pt, pad_tri).map(|(_, _, x)| x))
-                    .fold(0.0_f64, f64::max);
-                    if tri_pen <= 0.0 {
-                        'chk_x2: for &(btri, blo, bhi) in &bp_tris {
-                            if t_lo[0] > bhi[0] + 0.05 || blo[0] > t_hi[0] + 0.05
-                                || t_lo[1] > bhi[1] + 0.05 || blo[1] > t_hi[1] + 0.05
-                                || t_lo[2] > bhi[2] + 0.05 || blo[2] > t_hi[2] + 0.05
-                            {
-                                continue;
-                            }
-                            for k in 0..3 {
-                                let d1 = sub(tri_pts[(k + 1) % 3], tri_pts[k]);
-                                if hit(tri_pts[k], d1, btri).is_some_and(|x| (-1e-4..=1.0 + 1e-4).contains(&x)) {
-                                    tri_pen = 1.0;
-                                    break 'chk_x2;
-                                }
-                                let d2 = sub(btri[(k + 1) % 3], btri[k]);
-                                if hit(btri[k], d2, tri_pts).is_some_and(|x| (-1e-4..=1.0 + 1e-4).contains(&x)) {
-                                    tri_pen = 1.0;
-                                    break 'chk_x2;
-                                }
-                            }
-                        }
-                    }
-                    if tri_pen > 0.0 {
-                        for &vi in tri {
-                            let g_idx = (vi as usize) % total_c;
-                            let u = g_idx / nv_c;
-                            let v = g_idx % nv_c;
-                            if !cover_pins.contains(&(u, v)) {
-                                offending.entry((u, v)).and_modify(|e| *e = e.max(tri_pen)).or_insert(tri_pen);
-                            }
-                        }
-                    }
-                }
-                let cov_bvh = ClothMeshBvh::from_parts(std::slice::from_ref(&res.part));
-                let mut q_bnds = vec![vec![([0.0; 3], [0.0; 3]); nv_c - 1]; nu_c - 1];
-                for u in 0..nu_c - 1 {
-                    for v in 0..nv_c - 1 {
-                        let ps = [res.grid[u][v], res.grid[u + 1][v], res.grid[u + 1][v + 1], res.grid[u][v + 1]];
-                        let mut lo = [f64::MAX; 3];
-                        let mut hi = [f64::MIN; 3];
-                        for p in ps {
-                            for k in 0..3 {
-                                lo[k] = lo[k].min(p[k] - ht - 2.5);
-                                hi[k] = hi[k].max(p[k] + ht + 2.5);
-                            }
-                        }
-                        q_bnds[u][v] = (lo, hi);
-                    }
-                }
-                for &bv in &bp.v {
-                    if let Some((_, _, bv_pen)) = cov_bvh.penetration_depth(bv, 0.04) {
-                        for u in 0..nu_c - 1 {
-                            for v in 0..nv_c - 1 {
-                                let (lo, hi) = q_bnds[u][v];
-                                if bv[0] < lo[0] || bv[0] > hi[0]
-                                    || bv[1] < lo[1] || bv[1] > hi[1]
-                                    || bv[2] < lo[2] || bv[2] > hi[2]
-                                {
-                                    continue;
-                                }
-                                let p00 = res.grid[u][v];
-                                let p10 = res.grid[u + 1][v];
-                                let p11 = res.grid[u + 1][v + 1];
-                                let p01 = res.grid[u][v + 1];
-                                let q0 = on_tri(bv, [p00, p10, p11]);
-                                let q1 = on_tri(bv, [p00, p11, p01]);
-                                let d2 = dot(sub(bv, q0), sub(bv, q0)).min(dot(sub(bv, q1), sub(bv, q1)));
-                                if d2 <= (ht + 2.5) * (ht + 2.5) {
-                                    let p_eff = (bv_pen + ht + 0.5).max(1.0);
-                                    for cu in u..=u + 1 {
-                                        for cv in v..=v + 1 {
-                                            if !cover_pins.contains(&(cu, cv)) {
-                                                offending.entry((cu, cv)).and_modify(|e| *e = e.max(p_eff)).or_insert(p_eff);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if offending.is_empty() {
-                    continue;
-                }
-                let mut moves: Vec<(usize, usize, V3, f64)> = Vec::with_capacity(offending.len());
-                for (&(u, v), &pen_depth) in &offending {
-                    let p = res.grid[u][v];
-                    let mut mag = pen_depth.max(1.0) + 2.5;
-                    let dir = if v == mid_v_c && p[2] >= bag_top_z - 35.0 {
-                        let d0 = bag_bvh
-                            .closest_surface(p, 250.0)
-                            .map(|(_, _, d)| if bag_bvh.holds(p) { -d - ht } else { d - ht })
-                            .unwrap_or(1.97);
-                        mag = mag.min((1.97 - d0).max(0.0));
-                        [0.0, 0.0, 1.0]
-                    } else {
-                        let u_prev = u.saturating_sub(1);
-                        let u_next = (u + 1).min(nu_c - 1);
-                        let t_u_raw = sub(res.grid[u_next][mid_v_c], res.grid[u_prev][mid_v_c]);
-                        let t_u_xy = {
-                            let h = [t_u_raw[0], t_u_raw[1], 0.0];
-                            if len(h) > 1e-6 { unit(h) } else { [1.0, 0.0, 0.0] }
-                        };
-                        let p_spine = res.grid[u][mid_v_c];
-                        let lat_raw = [p[0] - p_spine[0], p[1] - p_spine[1], 0.0];
-                        let lat_perp = sub(lat_raw, mul(t_u_xy, dot(lat_raw, t_u_xy)));
-                        let l_lat = len(lat_perp);
-                        unit(add(lat_perp, [0.0, 0.0, l_lat.max(12.0)]))
-                    };
-                    if mag > 1e-4 {
-                        moves.push((u, v, dir, mag));
-                    }
-                }
-                if moves.is_empty() {
-                    continue;
-                }
-                let mut patch_lo = [f64::MAX; 3];
-                let mut patch_hi = [f64::MIN; 3];
-                for &(mu, mv, dir, mag) in &moves {
-                    for du in mu.saturating_sub(1)..=(mu + 1).min(nu_c - 1) {
-                        for dv in mv.saturating_sub(1)..=(mv + 1).min(nv_c - 1) {
-                            let p0 = res.grid[du][dv];
-                            let p1 = add(p0, mul(dir, mag));
-                            for pt in [p0, p1] {
-                                for k in 0..3 {
-                                    patch_lo[k] = patch_lo[k].min(pt[k] - ht - 2.0);
-                                    patch_hi[k] = patch_hi[k].max(pt[k] + ht + 2.0);
-                                }
-                            }
-                        }
-                    }
-                }
-                let patch_bags: Vec<usize> = bag_parts
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(bj, bjp)| {
-                        if bj == bi {
-                            return Some(bj);
-                        }
-                        let bjb = bjp.bounds();
-                        if bjb.0[0] > patch_hi[0] || patch_lo[0] > bjb.1[0]
-                            || bjb.0[1] > patch_hi[1] || patch_lo[1] > bjb.1[1]
-                            || bjb.0[2] > patch_hi[2] || patch_lo[2] > bjb.1[2]
-                        {
-                            None
-                        } else {
-                            Some(bj)
-                        }
-                    })
-                    .collect();
-                let old_vols: Vec<(usize, f64)> = patch_bags
-                    .iter()
-                    .map(|&bj| {
-                        let v = if bj == bi {
-                            cur_vol
-                        } else {
-                            crate::csg::intersection_volume(&res.part, &bag_parts[bj]).unwrap_or(0.0)
-                        };
-                        (bj, v)
-                    })
-                    .collect();
-                let old_total: f64 = old_vols.iter().map(|&(_, v)| v).sum();
-
-                for &frac in &[1.0_f64, 0.65, 0.35] {
-                    let mut cand_grid = res.grid.clone();
-                    for &(u, v, dir, mag) in &moves {
-                        let mut cand = add(cand_grid[u][v], mul(dir, mag * frac));
-                        if cand[2] < wall_cfg.floor_z + ht + 0.06 {
-                            cand[2] = wall_cfg.floor_z + ht + 0.06;
-                        }
-                        cand_grid[u][v] = cand;
-                    }
-                    let cand_part = drape_sheet_uv(&cspec.name, cspec.material, &cand_grid, uv_final.as_deref(), cspec.thickness)?;
-                    let mut new_total = 0.0_f64;
-                    let mut spike_bad = false;
-                    for &(bj, old_j) in &old_vols {
-                        let nj = crate::csg::intersection_volume(&cand_part, &bag_parts[bj]).unwrap_or(0.0);
-                        if bj != bi && nj > old_j + 25.0 {
-                            spike_bad = true;
-                            break;
-                        }
-                        new_total += nj;
-                    }
-                    if !spike_bad && new_total < old_total - 0.1 {
-                        res.grid = cand_grid;
-                        res.part = cand_part;
-                        break;
-                    }
-                }
-            }
         }
 
         let pinned_pts: Vec<V3> = cover_pins

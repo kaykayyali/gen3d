@@ -2378,13 +2378,12 @@ mod tests {
     }
 
     fn max_gap_to_bark(bark: &Part, foliage: &[Part]) -> f64 {
+        let bark_bvh = crate::bvh::MeshBvh::from_part(bark);
         let mut worst = 0.0f64;
         for fp in foliage {
             for comp in fp.connected_components() {
-                if touch::touch(bark, &comp) || (!comp.v.is_empty() && bark.holds(comp.v[0])) {
-                    continue;
-                }
-                worst = worst.max(touch::min_distance(bark, &comp));
+                let comp_bvh = crate::bvh::MeshBvh::from_part(&comp);
+                worst = worst.max(touch::min_distance_bvh(bark, &bark_bvh, &comp, &comp_bvh));
             }
         }
         worst

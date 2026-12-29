@@ -1,8 +1,10 @@
-# Builds the engine and runs every test, the sweep of random specs included, on each pull request.
+# Builds the engine and runs unit/integration tests and the random-spec sweep in parallel.
 name: rust
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
 concurrency:
   group: rust-${{ github.ref }}
   cancel-in-progress: true
@@ -14,4 +16,16 @@ jobs:
       image: toon-ci:latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --workspace --locked
+      - run: |
+          cargo test --workspace --locked --lib --bins
+          cargo test -p gen3d --locked --test briefs --test composition --test examples --test foundation --test uniformity
+  sweep:
+    runs-on: toon-rust
+    timeout-minutes: 20
+    container:
+      image: toon-ci:latest
+    env:
+      SWEEP_N: ${{ github.event_name == 'pull_request' && '24' || '200' }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test -p gen3d --locked --test sweep

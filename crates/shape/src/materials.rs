@@ -3,15 +3,19 @@
 //! pictures read the file and nothing else.
 use crate::Material;
 use serde_json::{json, Map, Value};
+use std::cell::RefCell;
 use std::sync::Mutex;
 
-struct Book { materials: Map<String, Value>, conditions: Map<String, Value>, now: Option<Value> }
+struct Book { materials: Map<String, Value>, conditions: Map<String, Value> }
 static BOOK: Mutex<Option<Book>> = Mutex::new(None);
+thread_local! {
+    static NOW: RefCell<Option<Value>> = const { RefCell::new(None) };
+}
 
 fn yaml(text: &str, from: &str) -> Result<Map<String, Value>, String> { yaml_serde::from_str(text).map_err(|e| format!("{from}: {e}")) }
 fn with<T>(f: impl FnOnce(&mut Book) -> T) -> T {
     let mut g = BOOK.lock().unwrap_or_else(|e| e.into_inner());
-    f(g.get_or_insert_with(|| Book { materials: yaml(include_str!("materials.yaml"), "materials.yaml").unwrap(), conditions: yaml(include_str!("conditions.yaml"), "conditions.yaml").unwrap(), now: None }))
+    f(g.get_or_insert_with(|| Book { materials: yaml(include_str!("materials.yaml"), "materials.yaml").unwrap(), conditions: yaml(include_str!("conditions.yaml"), "conditions.yaml").unwrap() }))
 }
 
 const WEAR: [&str; 11] = ["edges", "chips", "scratches", "crevices", "dirt", "grime", "dust", "stains", "watermarks", "rust", "oil"];
@@ -101,7 +105,7 @@ pub fn condition(c: &Value) -> Result<(), Vec<String>> {
         }
         _ => return Err(vec!["condition is a name or a list of wear, such as {\"dirt\": 0.6}".into()]),
     };
-    with(|b| b.now = now);
+    NOW.with(|cell| *cell.borrow_mut() = now);
     Ok(())
 }
 /// What a material is made of when nobody said: emissives get a safe non-corroding, non-transmissive optical fallback;
@@ -138,7 +142,7 @@ pub fn finished(m: &Material) -> Value {
     let corrodes = can_corrode(&r, class);
     r["class"] = json!(class);
     r["corrosion"] = json!(corrodes);
-    if let Some(c) = with(|b| b.now.clone()) {
+    if let Some(c) = NOW.with(|cell| cell.borrow().clone()) {
         if r["wear"].is_null() { r["wear"] = json!({}); }
         for (k, v) in c["wear"].as_object().into_iter().flatten() {
             let had = r["wear"][k].clone();
