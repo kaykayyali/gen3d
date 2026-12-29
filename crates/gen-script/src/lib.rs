@@ -1059,29 +1059,7 @@ fn engine() -> Engine {
     fn snap_child(m: &mut Model, n: &str, c: Child, child_port: &str, host_port: &str, roll_deg: f64) -> Result<(), Box<EvalAltResult>> {
         let cp = c.ports.iter().find(|p| p.name == child_port).ok_or_else(|| format!("snap {n}: child {} has no port {child_port}; ports: {:?}", c.gen, c.ports.iter().map(|p| &p.name).collect::<Vec<_>>()))?.clone();
         let hp = m.ports.iter().find(|p| p.name == host_port).ok_or_else(|| format!("snap {n}: host has no port {host_port}; ports: {:?}", m.ports.iter().map(|p| &p.name).collect::<Vec<_>>()))?.clone();
-        if !cp.kind.is_empty() && !hp.kind.is_empty() && cp.kind != hp.kind {
-            return Err(format!("snap {n}: port kind mismatch: child {child_port} is {} but host {host_port} is {}", cp.kind, hp.kind).into());
-        }
-        if (cp.gender == "male" && hp.gender == "male") || (cp.gender == "female" && hp.gender == "female") {
-            return Err(format!("snap {n}: port gender conflict: both {child_port} and {host_port} are {}", cp.gender).into());
-        }
-        if cp.size > 0.0 && hp.size > 0.0 {
-            let rel = (cp.size - hp.size).abs() / cp.size.max(hp.size);
-            if rel > 0.05 {
-                return Err(format!("snap {n}: port size mismatch: child {child_port} ({:.1} mm) vs host {host_port} ({:.1} mm) exceeds 5% tolerance", cp.size, hp.size).into());
-            }
-        }
-        if cp.radius > 0.0 && hp.radius > 0.0 && matches!(cp.kind.as_str(), "wheel_hub" | "pipe" | "pipe_port" | "conduit" | "shaft" | "pole_top" | "pole_base") {
-            let rrel = (cp.radius - hp.radius).abs() / cp.radius.max(hp.radius);
-            if rrel > 0.10 {
-                return Err(format!("snap {n}: port radius mismatch: child {child_port} ({:.1} mm) vs host {host_port} ({:.1} mm) exceeds 10% tolerance", cp.radius, hp.radius).into());
-            }
-        }
-        let target_dir = mul(hp.dir, -1.0);
-        let mut rot = Xf::align_dirs(cp.dir, target_dir);
-        if roll_deg.abs() > 1e-9 { rot = Xf::about([0.0; 3], hp.dir, roll_deg).after(&rot); }
-        let t = sub(hp.pos, rot.dir(cp.pos));
-        let xf = Xf { t, ..rot };
+        let xf = layout::snap_port_to(&cp, &hp, roll_deg).map_err(|e| format!("snap {n}: {e}"))?;
         place_child(m, n, c.apply(&xf));
         Ok(())
     }
@@ -1191,6 +1169,150 @@ fn engine() -> Engine {
         m.ports.push(p); Ok(())
     });
     e.register_fn("report", |m: &mut Model, k: &str, v: Dynamic| { m.report.insert(k.into(), v); });
+
+    // Universal layout & symmetry mechanics (crates/shape/src/layout.rs)
+    let circle_out = |pts: Vec<(V3, V3)>| -> Array {
+        pts.into_iter().map(|(pos, dir)| {
+            let mut m = Map::new();
+            m.insert("pos".into(), Dynamic::from_array(arr(pos)));
+            m.insert("dir".into(), Dynamic::from_array(arr(dir)));
+            Dynamic::from_map(m)
+        }).collect()
+    };
+    e.register_fn("pattern_circle", move |origin: Array, normal: Array, radius: Dynamic, count: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let c = f(&count)?.round();
+        if c < 1.0 { return Err(format!("pattern_circle: count must be >= 1 (got {c})").into()); }
+        let pts = layout::pattern_circle(v3(&origin)?, v3(&normal)?, f(&radius)?, c as usize, None)?;
+        Ok(circle_out(pts))
+    });
+    e.register_fn("pattern_circle", move |origin: Array, normal: Array, radius: Dynamic, count: Dynamic, phase_deg: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let c = f(&count)?.round();
+        if c < 1.0 { return Err(format!("pattern_circle: count must be >= 1 (got {c})").into()); }
+        let pts = layout::pattern_circle(v3(&origin)?, v3(&normal)?, f(&radius)?, c as usize, Some(f(&phase_deg)?))?;
+        Ok(circle_out(pts))
+    });
+    e.register_fn("pattern_rect", |origin: Array, normal: Array, w: Dynamic, h: Dynamic, cols: Dynamic, rows: Dynamic, inset: Dynamic, mode: &str| -> Result<Array, Box<EvalAltResult>> {
+        let n = v3(&normal)?;
+        if len(n) < 1e-6 { return Err(format!("pattern_rect: normal must be non-zero (got {n:?})").into()); }
+        let fr = Xf { t: v3(&origin)?, ..Xf::face(n) };
+        let rm = layout::RectPatternMode::parse(mode)?;
+        let cc = f(&cols)?.max(0.0).round() as usize;
+        let rr = f(&rows)?.max(0.0).round() as usize;
+        let pts = layout::pattern_rect(&fr, f(&w)?, f(&h)?, cc, rr, f(&inset)?, rm)?;
+        Ok(pts.into_iter().map(|p| Dynamic::from_array(arr(p))).collect())
+    });
+    let extract_parts = |ps: Array, who: &str| -> Result<Vec<Part>, Box<EvalAltResult>> {
+        ps.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| format!("{who}: expected Part or Array of Part").into())).collect()
+    };
+    e.register_fn("array_radial", |p: Part, origin: Array, axis: Array, count: Dynamic, phase_deg: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let c = f(&count)?.round();
+        if c < 1.0 { return Err(format!("array_radial: count must be >= 1 (got {c})").into()); }
+        let out = layout::array_radial(std::slice::from_ref(&p), v3(&origin)?, v3(&axis)?, c as usize, f(&phase_deg)?)?;
+        Ok(out.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("array_radial", move |ps: Array, origin: Array, axis: Array, count: Dynamic, phase_deg: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let c = f(&count)?.round();
+        if c < 1.0 { return Err(format!("array_radial: count must be >= 1 (got {c})").into()); }
+        let parts = extract_parts(ps, "array_radial")?;
+        let out = layout::array_radial(&parts, v3(&origin)?, v3(&axis)?, c as usize, f(&phase_deg)?)?;
+        Ok(out.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("mirror_pair", |p: Part, origin: Array, normal: Array| -> Result<Array, Box<EvalAltResult>> {
+        let n = v3(&normal)?;
+        if len(n) < 1e-6 { return Err(format!("mirror_pair: normal must be non-zero (got {n:?})").into()); }
+        let out = layout::mirror_pair(std::slice::from_ref(&p), v3(&origin)?, n);
+        Ok(out.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("mirror_pair", move |ps: Array, origin: Array, normal: Array| -> Result<Array, Box<EvalAltResult>> {
+        let n = v3(&normal)?;
+        if len(n) < 1e-6 { return Err(format!("mirror_pair: normal must be non-zero (got {n:?})").into()); }
+        let parts = extract_parts(ps, "mirror_pair")?;
+        let out = layout::mirror_pair(&parts, v3(&origin)?, n);
+        Ok(out.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("snap_port", |c: &mut Child, child_port: &str, target_pos: Array, target_dir: Array, roll_deg: Dynamic| -> Result<Child, Box<EvalAltResult>> {
+        let cp = c.ports.iter().find(|p| p.name == child_port).ok_or_else(|| {
+            format!("snap_port: child {} has no port {child_port}; ports: {:?}", c.gen, c.ports.iter().map(|p| &p.name).collect::<Vec<_>>())
+        })?.clone();
+        let xf = layout::snap_port(&cp, v3(&target_pos)?, v3(&target_dir)?, f(&roll_deg)?)?;
+        Ok(c.apply(&xf))
+    });
+    e.register_fn("snap_port", |c: &mut Child, child_port: &str, target_pos: Array, target_dir: Array, target_kind: &str, roll_deg: Dynamic| -> Result<Child, Box<EvalAltResult>> {
+        let cp = c.ports.iter().find(|p| p.name == child_port).ok_or_else(|| {
+            format!("snap_port: child {} has no port {child_port}; ports: {:?}", c.gen, c.ports.iter().map(|p| &p.name).collect::<Vec<_>>())
+        })?.clone();
+        if !cp.kind.is_empty() && !target_kind.is_empty() && cp.kind != target_kind {
+            return Err(format!("snap_port: port kind mismatch: child port '{child_port}' is '{}' but target kind is '{target_kind}'", cp.kind).into());
+        }
+        let xf = layout::snap_port(&cp, v3(&target_pos)?, v3(&target_dir)?, f(&roll_deg)?)?;
+        Ok(c.apply(&xf))
+    });
+
+    // ISO metric fastener constructors & validators (crates/shape/src/fastener.rs)
+    e.register_fn("iso_bolt_spec", |size_m: Dynamic| -> Result<Map, Box<EvalAltResult>> {
+        let s = fastener::iso_bolt_spec(f(&size_m)?)?;
+        let mut m = Map::new();
+        m.insert("m".into(), Dynamic::from_float(s.m));
+        m.insert("pitch".into(), Dynamic::from_float(s.pitch));
+        m.insert("af".into(), Dynamic::from_float(s.af));
+        m.insert("head_h".into(), Dynamic::from_float(s.head_h));
+        m.insert("nut_h".into(), Dynamic::from_float(s.nut_h));
+        m.insert("washer_od".into(), Dynamic::from_float(s.washer_od));
+        m.insert("washer_t".into(), Dynamic::from_float(s.washer_t));
+        m.insert("socket_d".into(), Dynamic::from_float(s.socket_d));
+        m.insert("socket_k".into(), Dynamic::from_float(s.socket_k));
+        m.insert("allen_s".into(), Dynamic::from_float(s.allen_s));
+        m.insert("rivet_d".into(), Dynamic::from_float(s.rivet_d));
+        m.insert("rivet_h".into(), Dynamic::from_float(s.rivet_h));
+        m.insert("min_edge".into(), Dynamic::from_float(s.min_edge));
+        m.insert("min_pitch".into(), Dynamic::from_float(s.min_pitch));
+        Ok(m)
+    });
+    e.register_fn("hex_bolt_washer", |n: &str, m: Material, origin: Array, normal: Array, size_m: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let ps = fastener::hex_bolt_washer(n, m, v3(&origin)?, v3(&normal)?, f(&size_m)?, quality::detail_level())?;
+        Ok(ps.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("hex_bolt_washer", |n: &str, m: Material, origin: Array, normal: Array, size_m: Dynamic, dl: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let ps = fastener::hex_bolt_washer(n, m, v3(&origin)?, v3(&normal)?, f(&size_m)?, f(&dl)?.round() as i64)?;
+        Ok(ps.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("anchor_stud", |n: &str, m: Material, origin: Array, normal: Array, size_m: Dynamic, stickout: Dynamic, leveling_nut: bool| -> Result<Array, Box<EvalAltResult>> {
+        let ps = fastener::anchor_stud(n, m, v3(&origin)?, v3(&normal)?, f(&size_m)?, f(&stickout)?, leveling_nut, quality::detail_level())?;
+        Ok(ps.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("anchor_stud", |n: &str, m: Material, origin: Array, normal: Array, size_m: Dynamic, stickout: Dynamic, leveling_nut: bool, dl: Dynamic| -> Result<Array, Box<EvalAltResult>> {
+        let ps = fastener::anchor_stud(n, m, v3(&origin)?, v3(&normal)?, f(&size_m)?, f(&stickout)?, leveling_nut, f(&dl)?.round() as i64)?;
+        Ok(ps.into_iter().map(Dynamic::from).collect())
+    });
+    let cap_map = |ps: Vec<Part>, cutter: Option<Part>| -> Map {
+        let mut out = Map::new();
+        out.insert("parts".into(), Dynamic::from_array(ps.into_iter().map(Dynamic::from).collect()));
+        out.insert("cutter".into(), match cutter { Some(c) => Dynamic::from(c), None => Dynamic::UNIT });
+        out
+    };
+    e.register_fn("socket_cap", move |n: &str, m: Material, origin: Array, normal: Array, size_m: Dynamic, counterbore: bool| -> Result<Map, Box<EvalAltResult>> {
+        let (ps, cb) = fastener::socket_cap(n, m, v3(&origin)?, v3(&normal)?, f(&size_m)?, counterbore, quality::detail_level())?;
+        Ok(cap_map(ps, cb))
+    });
+    e.register_fn("socket_cap", move |n: &str, m: Material, origin: Array, normal: Array, size_m: Dynamic, counterbore: bool, dl: Dynamic| -> Result<Map, Box<EvalAltResult>> {
+        let (ps, cb) = fastener::socket_cap(n, m, v3(&origin)?, v3(&normal)?, f(&size_m)?, counterbore, f(&dl)?.round() as i64)?;
+        Ok(cap_map(ps, cb))
+    });
+    e.register_fn("rivet_domed", |n: &str, m: Material, origin: Array, normal: Array, size_m: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        fastener::rivet_domed(n, m, v3(&origin)?, v3(&normal)?, f(&size_m)?, quality::detail_level()).map_err(|e| e.into())
+    });
+    e.register_fn("rivet_domed", |n: &str, m: Material, origin: Array, normal: Array, size_m: Dynamic, dl: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        fastener::rivet_domed(n, m, v3(&origin)?, v3(&normal)?, f(&size_m)?, f(&dl)?.round() as i64).map_err(|e| e.into())
+    });
+    e.register_fn("validate_fastener_pattern", |points: Array, size_m: Dynamic| -> Result<(), Box<EvalAltResult>> {
+        fastener::validate_fastener_pattern(&pts3(&points)?, f(&size_m)?, None, None).map_err(|e| e.into())
+    });
+    e.register_fn("validate_fastener_pattern_rect", |points: Array, size_m: Dynamic, hx: Dynamic, hy: Dynamic| -> Result<(), Box<EvalAltResult>> {
+        fastener::validate_fastener_pattern(&pts3(&points)?, f(&size_m)?, Some([f(&hx)?, f(&hy)?]), None).map_err(|e| e.into())
+    });
+    e.register_fn("validate_fastener_pattern_circle", |points: Array, size_m: Dynamic, radius: Dynamic| -> Result<(), Box<EvalAltResult>> {
+        fastener::validate_fastener_pattern(&pts3(&points)?, f(&size_m)?, None, Some(f(&radius)?)).map_err(|e| e.into())
+    });
     e
 }
 
