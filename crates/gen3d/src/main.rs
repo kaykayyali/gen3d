@@ -94,6 +94,12 @@ fn write(m: &shape::Made, out: &str, recipe: &Value, opts: &shape::ExportOpts) {
     for o in out.split(',') {
         let b = if o.ends_with(".glb") { shape::glb_export_regions(&m.parts, &m.ports, &scene::joins(&m.report), &o2, &regs) } else if o.ends_with(".stl") { shape::stl(&m.parts) } else { no(2, vec![format!("{o}: only .glb and .stl")]) };
         if let Err(e) = std::fs::write(o, b) { no(2, vec![format!("cannot write {o}: {e}")]) }
+        if o.ends_with(".glb") {
+            let side = std::path::Path::new(o).with_extension("json");
+            let sc = shape::collision::sidecar_json(&m.parts);
+            let txt = serde_json::to_string_pretty(&sc).unwrap() + "\n";
+            if let Err(e) = std::fs::write(&side, txt) { no(2, vec![format!("cannot write {}: {e}", side.display())]) }
+        }
     }
 }
 

@@ -21,7 +21,7 @@ fn help() {
            hoist: "switch, chain, or none (switch)",
            seed: "not used"
        },
-       example: #{ box: [2600, 250, 2700], open: 0.30, curtain: "galv", frame: "steel", hoist: "switch" } }
+       example: #{ box: [2600, 250, 2700], open: 0.0, curtain: "galv", frame: "steel", hoist: "switch" } }
 }
 
 fn make(s) {

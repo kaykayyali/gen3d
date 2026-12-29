@@ -302,3 +302,43 @@ assets:
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn collision_sidecar_written_beside_exported_glbs() {
+    let dir = std::env::temp_dir().join(format!("gen3d_col_sidecar_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    for (gen, spec) in [
+        ("work_bench", json!({})),
+        ("oil_drums", json!({})),
+        ("roller_shutter", json!({})),
+    ] {
+        let glb = dir.join(format!("{gen}.glb"));
+        let col = dir.join(format!("{gen}.json"));
+        let (c, rep) = run_gen3d(&["make", gen, "-", "--out", glb.to_str().unwrap()], Some(&spec.to_string()));
+        assert_eq!(c, 0, "{gen}: {rep}");
+        assert!(glb.is_file(), "{gen}: missing glb");
+        assert!(col.is_file(), "{gen}: missing collision sidecar JSON");
+        let sc: Value = serde_json::from_str(&std::fs::read_to_string(&col).unwrap()).unwrap();
+        assert_eq!(sc["format"], json!("gen3d.collision/1"), "{gen}: {sc}");
+        assert_eq!(sc["units"], json!("m"));
+        assert_eq!(sc["up"], json!("Y"));
+        assert_eq!(sc["origin"], json!("bbox_bottom_centre"));
+        let shapes = sc["shapes"].as_array().unwrap();
+        assert!(!shapes.is_empty(), "{gen}: empty collision shapes");
+        for s in shapes {
+            let kind = s["shape"].as_str().unwrap();
+            assert!(["box", "cylinder", "roller"].contains(&kind), "{gen}: unexpected shape {kind}");
+            assert_eq!(s["at"].as_array().unwrap().len(), 3);
+            assert_eq!(s["size"].as_array().unwrap().len(), 3);
+        }
+    }
+
+    // roller_shutter example defaults closed (open: 0.0)
+    let (pc, prep) = run_gen3d(&["params", "roller_shutter"], None);
+    assert_eq!(pc, 0, "{prep}");
+    assert_eq!(prep["example"]["open"], json!(0.0), "{prep}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
