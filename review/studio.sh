@@ -3,7 +3,7 @@
 # Review pictures (studio.py): six sides, close-ups, every join from two sides, big faces square-on
 # and on a UV grid; then sheet.png, sheet_close.png, sheet_joins.png, sheet_faces.png and sheet_uv.png. shots.json holds
 # points to see as joins and cameras of your own (studio.py says how). Every picture is stamped: BAKED and its map size, or PREVIEW. A picture more than 30% near-black
-# fails the run (HaBB's NAGER-RETRO-018/019: a dark render hides what it should show). A model is shown only once baked (bake.py marks it): --bake bakes it here first (scene for the
+# fails the run (a dark render hides what it should show). A model is shown only once baked (bake.py marks it): --bake bakes it here first (scene for the
 # finishes, or - for the defaults); --preview renders an unbaked model.
 # --exact-uv bakes with the original, slower UV packing, for a picture-perfect model; without it the bake warns.
 # --size N passes map size (1024/2048/4096) to bake.py; --worn X overrides wear (0..1); --cpu-bake sets TC_CPU_BAKE=1; --no-cache bypasses stage cache.

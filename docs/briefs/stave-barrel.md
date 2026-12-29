@@ -1,5 +1,5 @@
 ---
-purpose: Subject brief for a staved wooden barrel (`stave_barrel`), first used for the toon barrel prop
+purpose: Subject brief for a staved wooden barrel (`stave_barrel`), first used for a stylized animated scene
 owner: kaykayyali
 issue: "#1"
 last-reviewed: 2026-12-27
@@ -15,7 +15,7 @@ C [Barrel AM 614993-1](https://commons.wikimedia.org/wiki/File:Barrel_(AM_614993
 
 ## Why build it
 
-The Damascus Nutz storage barrel has to turn in a shot and still look like the drawn one. The trial export lost its planks,
+A storage barrel for a stylized animated scene has to turn in a shot and still look like the drawn one. The trial export lost its planks,
 grain and tally marks. The wooden barrel is also an open row in `docs/asset-pack-catalog.md` (section F: workshop, farm,
 medieval, survival). It is seen from about 2 m to 10 m, whole, beside line art.
 
@@ -60,11 +60,11 @@ rigid thing: one skin a material. It stands on the flat end of its staves.
 | Stave tints | a small shade step a stave, as the show draws | | `sheet.png` |
 | Hoops, clamps, tap, lid | geometry, clamps set on the stave curve | | `sheet_close.png` |
 | Grain, scratches, dirt | the `wood` material, baked (`review/bake.py`) | a chosen mark in a chosen place | `sheet_close.png` |
-| Tally marks | stamped on the baked colour, in the toon adapter | found no tool for it in the bake | toon clip |
+| Tally marks | stamped on the baked colour, in the downstream adapter | found no tool for it in the bake | stylized clip |
 
-The generator is general. The show's sizes, colours and tally marks live in toon as its spec, not here.
-toon reads one texture a model, and the bake makes one set a material, so the adapter merges them and takes the colour only;
-toon's own light and outline stay. Unproven until the first bake: whether the grain reads as drawn at show size. If it is too
+The generator is general. The scene's sizes, colours and tally marks live in the consuming project as its spec, not here.
+The consuming renderer reads one texture a model, and the bake makes one set a material, so the adapter merges them and takes the colour only;
+the renderer's own light and outline stay. Unproven until the first bake: whether the grain reads as drawn at scene scale. If it is too
 fine, it gets larger and fewer marks, not more contrast.
 
 **Ready means:** the UV and mesh gates pass; the picture is stamped BAKED; beside the drawn barrel, in the same light, the

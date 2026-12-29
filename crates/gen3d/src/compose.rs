@@ -1,4 +1,4 @@
-//! PROTOTYPE (agent/whiteboi/compose): rooms from a short ask, in two steps with a file an agent can read in between.
+//! PROTOTYPE (compose): rooms from a short ask, in two steps with a file an agent can read in between.
 //! `block`: {room, topic, seed} -> a block-out, boxes with a kind, a place and a size, laid out so that every door and every
 //! box's front can be walked to. `fill`: each box is given to a generator that declares it fits that kind (`fit`); a box no
 //! generator fits stays a gray box, with the reason. A generator declares itself in its help: `fits: {kind, min, max, clear}`.

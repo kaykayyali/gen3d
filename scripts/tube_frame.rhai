@@ -188,7 +188,7 @@ fn make(s) {
         solids.push(tube("frame", steel, line, c.r));
     }
     // a branch that butts into a tube running through the node gets a fillet weld: a bead round the curve where the
-    // two surfaces meet (a bare butt joint read as a tube stuck on, harness3d chair review 2026-12-18)
+    // two surfaces meet (a bare butt joint read as a tube stuck on, chair geometry review 2026-12-18)
     // (a part of its own laid over the joint: joined into the frame, three round surfaces crossing near one curve
     // leave the boolean open or with needles for some tube sizes)
     let welds = [];

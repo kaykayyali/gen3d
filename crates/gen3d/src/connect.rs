@@ -1,4 +1,4 @@
-//! PROTOTYPE (agent/whiteboi/pipes): the systems of a filled room. The ports of the filled boxes are joined into lines
+//! PROTOTYPE (pipes): the systems of a filled room. The ports of the filled boxes are joined into lines
 //! (supply, discharge, outlet, drains, power), every run is given a way that hits nothing, and the plan is handed to
 //! `room_systems.rhai`, which draws it with the fittings of `_conn.rhai`. Brief: crates/gen3d/tests/proto/systems.md.
 //! Rust plans and checks; the look of every fitting is in the scripts.

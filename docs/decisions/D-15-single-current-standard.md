@@ -6,7 +6,7 @@ last-reviewed: 2026-12-26
 id: D-15
 date: 2026-12-26
 status: active
-decided-by: https://git.damascusfront.net/kaykayyali/gen3d/issues/1
+decided-by: issue #1
 ---
 
 ## Decision

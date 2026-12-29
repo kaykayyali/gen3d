@@ -1,6 +1,6 @@
-# Blender with the AMD HIP runtime, so that the review pictures render on a Radeon. h3d-parts is the
-# harness3d toolbox image. Build there: docker build --network host -t h3d-parts-gpu - < Dockerfile
-FROM h3d-parts
+# Blender with the AMD HIP runtime, so that the review pictures render on a Radeon. gen3d-parts is the
+# gen3d review toolbox image. Build there: docker build --network host -t gen3d-parts-gpu - < Dockerfile
+FROM gen3d-parts
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg ca-certificates \
  && curl -fsSL https://repo.radeon.com/rocm/rocm.gpg.key | gpg --dearmor -o /usr/share/keyrings/rocm.gpg \

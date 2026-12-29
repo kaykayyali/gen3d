@@ -6,7 +6,7 @@ last-reviewed: 2026-12-16
 id: D-10
 date: 2026-12-16
 status: active
-decided-by: https://git.damascusfront.net/kaykayyali/harness3d/issues/10
+decided-by: issue #10
 ---
 
 ## Decision
@@ -23,4 +23,4 @@ Generators stack on each other. A base object offers logical places with enough 
 
 ## Context
 
-Kay saw corner posts hanging in the air on the first box Qwen designed. The check at the time only compared bounding boxes.
+Kay saw corner posts hanging in the air on the first box the small local model designed. The check at the time only compared bounding boxes.

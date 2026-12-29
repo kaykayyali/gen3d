@@ -2,14 +2,14 @@
 purpose: Where every file in gen3d goes (enforced by docs-check layout)
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-26
+last-reviewed: 2026-12-28
 ---
 
 # Layout
 
 The standard doc set (README.md, AGENTS.md, CLAUDE.md, CODEOWNERS, .gitignore, .gitattributes, .gitea/, docs/layout.md,
 docs/contract.md, docs/standing-rules.md, docs/adr/, docs/adr/reasons/, docs/adr/archive/, docs/decisions/,
-docs/runbooks/) is always allowed (agent-base ADR-0052). Declare everything else below. Kay approves changes.
+docs/runbooks/) is always allowed. Declare everything else below. Maintainer approves changes.
 
 | Path | What |
 |---|---|

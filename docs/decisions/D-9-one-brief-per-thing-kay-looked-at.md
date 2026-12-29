@@ -1,17 +1,17 @@
 ---
-purpose: The decision of 2026-12-23, handed by Kay to Fable, that a brief is written per thing Kay looked at, with every generator under a dated quote
+purpose: The decision of 2026-12-23, handed by Kay to an automated reviewer, that a brief is written per thing Kay looked at, with every generator under a dated quote
 owner: kaykayyali
 issue: "#9"
 last-reviewed: 2026-12-23
 id: D-9
 date: 2026-12-23
 status: active
-decided-by: https://git.damascusfront.net/kaykayyali/gen3d/issues/9
+decided-by: issue #9
 ---
 
 ## Decision
 
-Decided by a Fable agent, to whom Kay handed the question. It is not Kay's approval of any brief's content.
+Decided by an automated reviewer, to whom Kay handed the question. It is not Kay's approval of any brief's content.
 
 1. A brief is one file per subject: the thing Kay looked at and answered about (a plant room, a vault door). Not one
    file per generator (Kay cannot judge a bearing; 42 times seven answers would be signed unread), and not one per
@@ -29,9 +29,9 @@ Decided by a Fable agent, to whom Kay handed the question. It is not Kay's appro
 
 ## Kay's words
 
-> I'm going to defer this to Fable. I don't really understand the question.
+> I'm going to defer this to the reviewer. I don't really understand the question.
 
-(2026-12-23, relayed by the coordinator of the NAGER project. A hand-over of the question, not an approval.)
+(2026-12-23, relayed by the project coordinator. A hand-over of the question, not an approval.)
 
 ## Context
 

@@ -1,5 +1,5 @@
 ---
-purpose: Design notes of the PC session for the prototype of the steel doorset; not a brief answered by Kay in the form of docs/briefs
+purpose: Design notes for the prototype of the steel doorset; not a brief answered by Kay in the form of docs/briefs
 owner: kaykayyali
 issue: "#9"
 last-reviewed: 2026-12-23

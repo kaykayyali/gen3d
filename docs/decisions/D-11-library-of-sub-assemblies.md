@@ -6,7 +6,7 @@ last-reviewed: 2026-12-17
 id: D-11
 date: 2026-12-17
 status: active
-decided-by: https://git.damascusfront.net/kaykayyali/harness3d/issues/11
+decided-by: issue #11
 ---
 
 ## Decision

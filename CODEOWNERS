@@ -1,6 +1,5 @@
-# Kay-owned paths (agent-base ADR-0049, ADR-0052). Gitea CODEOWNERS patterns are regular expressions.
-# Branch protection (block_on_codeowner_reviews) blocks merging a change to these without Kay's approval;
-# the agent hook (hooks/docs_guard.py) asks Kay before an agent writes them. Reason docs (docs/adr/reasons/) are free.
+# Maintainer-owned paths. CODEOWNERS patterns are regular expressions.
+# Changes to ADR records, docs layout, and this file require maintainer review.
 docs/adr/[0-9][^/]*\.md @kaykayyali
 docs/layout\.md @kaykayyali
 CODEOWNERS @kaykayyali

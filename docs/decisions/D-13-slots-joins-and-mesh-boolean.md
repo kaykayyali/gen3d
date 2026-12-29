@@ -6,12 +6,12 @@ last-reviewed: 2026-12-17
 id: D-13
 date: 2026-12-17
 status: active
-decided-by: https://git.damascusfront.net/kaykayyali/harness3d/issues/11
+decided-by: issue #11
 ---
 
 ## Decision
 
-1. The engine gets slots as designed in `engine/SLOTS.md` (branch `agent/whiteboi/1-dsh`): named snap points in levels and a
+1. The engine gets slots as designed in `docs/slots.md` (originally drafted on an earlier branch): named snap points in levels and a
    row/column matrix on every face, checked against the owning item's bounds, a child sized to its slot, ports, a cable
    router, fastened joins (screws, rivets, bolts and nuts), surface detail, struts that snap or bend to their target, and
    lamps as a head on a mount. Build order as in that doc, slot addresses first.
