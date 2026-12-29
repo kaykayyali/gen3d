@@ -44,6 +44,18 @@ H = plan["room"][2] / 1000 if "room" in plan else top
 def node(t, kind): return next(n for n in t.nodes if n.type == kind)
 
 
+def _mat_grain_axis(mat_name):
+    """Detect dominant elongation axis (0=X, 1=Y, 2=Z in Blender Z-up space) for directional preview grain."""
+    pts = []
+    for o in obs:
+        if any(s.material and (s.material.name == mat_name or s.material.name.rsplit(".", 1)[0] == mat_name) for s in o.material_slots):
+            pts.extend(o.matrix_world @ Vector(c) for c in o.bound_box)
+    if not pts:
+        return 2
+    ext = [max(v[k] for v in pts) - min(v[k] for v in pts) for k in range(3)]
+    return max(range(3), key=lambda k: ext[k])
+
+
 def aged(m):
     """The material's recipe (extras.finish in the glb) as a Blender material laid through the room, so that nothing repeats:
     its grain, its layers, dirt in the corners, dust on what faces up, runs down the sides, paint knocked off the edges."""
@@ -91,7 +103,10 @@ def aged(m):
         if w == "scratches":
             a = noise(1, 2, .5, scaled((s * 9, s * 9, s * .35))); c = noise(1, 2, .5, scaled((s * .35, s * 11, s * 11)))
             return op("MAXIMUM", span(a, .66, .72, 0, 1), span(c, .67, .73, 0, 1))
-        if w in ("brushed", "woodGrain"): return span(noise(1, 5, .6, scaled((s * .12, s * 3, s * 3)), .4), .35, .65, 0, 1)
+        if w in ("brushed", "woodGrain"):
+            ax = _mat_grain_axis(m.name)
+            aniso = (s * .12, s * 3, s * 3) if ax == 0 else ((s * 3, s * .12, s * 3) if ax == 1 else (s * 3, s * 3, s * .12))
+            return span(noise(1, 5, .6, scaled(aniso), .35), .35, .65, 0, 1)
         if w in ("stripes", "weave"):
             def line(axis):
                 q = n.new("ShaderNodeTexWave"); q.bands_direction = axis; q.inputs["Scale"].default_value = s / 6.28 * 2; k.new(geo.outputs["Position"], q.inputs["Vector"]); return q.outputs[1]

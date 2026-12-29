@@ -546,6 +546,83 @@ class Milestone1B(unittest.TestCase):
         self.assertIn("normalTexture", md)
         self.assertIn("roughnessTexture", md)
 
+    def test_issue44_material_overhaul_checks(self):
+        import io, micro_detail
+        from PIL import Image
+
+        # 1. Dark cast_iron keeps authored charcoal albedo (never replaced with bright pale #a4a6a8 polish or base: cast_iron).
+        orig_layer_steps = bake.tc.layer_steps
+        try:
+            ci_mat = {"name": "M_Cast", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "cast_iron", "wear": {"crevices": 0.65, "dirt": 0.18, "rust": 0.08}}}, "pbrMetallicRoughness": {"baseColorFactor": [0.10, 0.105, 0.11, 1.0], "metallicFactor": 0.72, "roughnessFactor": 0.58}}
+            fin = bake.finishes([ci_mat], {}, 0.5)
+            self.assertIsNone(fin["M_Cast"].get("base"), "cast_iron must not set built-in base override")
+            steps = bake.grained(500.0)(fin["M_Cast"], Path("."), Path("."), {"polish": "p.png", "rust": "r.png", "dirt": "d.png"})
+            polish_fills = [p for cid, p in steps if cid == "layer.add.fill" and p.get("name") == "polish"]
+            self.assertEqual(len(polish_fills), 1)
+            self.assertIsInstance(polish_fills[0]["color"], list)
+            self.assertLess(max(polish_fills[0]["color"]), 0.25, f"dark cast_iron polish bleached: {polish_fills[0]['color']}")
+            rust_blends = [p for cid, p in steps if cid == "layer.blend"]
+            self.assertTrue(all(p["opacity"] <= 0.45 for p in rust_blends if p["opacity"] > 0), rust_blends)
+
+            # 2. Vertical pole woodGrain gets longitudinal lay rotation (no horizontal zebra stripes).
+            d = Path(self.dir.name) / "pole_lay"
+            d.mkdir(parents=True, exist_ok=True)
+            pole = multi_model(d / "pole.glb", [({"name": "M_Pole"}, [tube(0.10, 2.0, seg=12, axis=1, rows=2)])])
+            axes = bake.material_lay_axes(str(pole))
+            self.assertEqual(axes["M_Pole"]["axis"], 1)
+            self.assertTrue(axes["M_Pole"]["cylindrical"])
+            lay = bake._auto_lay({"pattern": "woodGrain", "mm": 65}, axes["M_Pole"], 1000.0)
+            self.assertEqual(lay.get("rotation"), 90)
+            self.assertEqual(lay.get("projection"), "cylindrical")
+            self.assertEqual(lay.get("axis"), 1)
+            # 2b. Horizontal elongated timber beam (axis=2) also gets longitudinal cylindrical woodGrain.
+            beam = multi_model(d / "beam.glb", [({"name": "M_Beam"}, [tube(0.06, 1.2, seg=8, axis=2, rows=2)])])
+            baxes = bake.material_lay_axes(str(beam))
+            self.assertEqual(baxes["M_Beam"]["axis"], 2)
+            blay = bake._auto_lay({"pattern": "woodGrain", "mm": 48}, baxes["M_Beam"], 1000.0)
+            self.assertEqual(blay.get("projection"), "cylindrical")
+            self.assertEqual(blay.get("axis"), 2)
+            self.assertEqual(blay.get("rotation"), 90)
+        finally:
+            bake.tc.layer_steps = orig_layer_steps
+
+        # 3. Hero finishes ALWAYS receive micro_detail even on compact 200mm plates where macro Nyquist is already met.
+        compact_fin = {
+            "M_Plate_Galv": {"made_of": "galvanized", "class": "nonferrous", "corrosion": False, "bump": {"pattern": "cells", "mm": 12.0}},
+            "M_Plate_Anodized": {"made_of": "anodized_aluminum", "class": "anodized", "corrosion": False, "bump": {"pattern": "noise", "mm": 0.6}},
+            "M_Plate_CastIron": {"made_of": "cast_iron", "class": "ferrous", "corrosion": True, "bump": {"pattern": "noise", "mm": 1.6}},
+            "M_Gasket": {"made_of": "rubber", "class": "rubber", "corrosion": False, "bump": {"pattern": "noise", "mm": 0.9}},
+            "M_Nameplate": {"made_of": "brass", "class": "nonferrous", "corrosion": False, "bump": {"pattern": "brushed", "mm": 24.0}},
+        }
+        compact_per_mm = {k: 6.0 / 2048.0 for k in compact_fin}
+        hplan = micro_detail.plan_micro_detail(compact_fin, compact_per_mm, 2048)
+        for k in compact_fin:
+            self.assertIn(k, hplan, f"hero finish {k} skipped on compact plate")
+        self.assertEqual(hplan["M_Plate_Galv"]["pattern"], "spangle")
+        self.assertEqual(hplan["M_Plate_CastIron"]["pattern"], "cast_iron")
+        self.assertEqual(hplan["M_Plate_Anodized"]["pattern"], "anodized")
+        self.assertEqual(hplan["M_Gasket"]["pattern"], "rubber")
+
+        # 4. Crystalline spangle maps show distinct flat facet roughness variation (not uniform gray plastic).
+        sn_png, sr_png = micro_detail.normal_and_roughness_pngs("spangle", tile_px=128, cycles=10)
+        sn = np.asarray(Image.open(io.BytesIO(sn_png)).convert("RGB"), dtype=np.float32)
+        sr = np.asarray(Image.open(io.BytesIO(sr_png)).convert("L"), dtype=np.float32)
+        self.assertGreater(float(sr.std()), 20.0, f"spangle roughness too flat: std={sr.std():.2f}")
+        self.assertGreater(float(sn[:, :, 0].std()), 2.0, f"spangle crystal normal tilt too weak: std={sn[:,:,0].std():.2f}")
+
+        # 5. Upgraded woodGrain & brushed run longitudinally along V (dx >> dy) and wrap seamlessly.
+        for pat in ("woodGrain", "brushed"):
+            wh = micro_detail.heightfield(pat, tile_px=128, cycles=8)
+            wdx = float(np.abs(np.diff(wh, axis=1)).mean())
+            wdy = float(np.abs(np.diff(wh, axis=0)).mean())
+            self.assertGreater(wdx, wdy * 3.0, f"{pat} not longitudinal along V: dx={wdx:.3f} dy={wdy:.3f}")
+
+        # 6. Zero rust on all non-corroding finishes even under rusted_out.
+        for name, made in [("M_G", "galvanized"), ("M_A", "anodized_aluminum"), ("M_GS", "ground_steel"),
+                           ("M_B", "brass"), ("M_R", "rubber"), ("M_W", "wood"), ("M_C", "concrete")]:
+            f = bake.finishes([{"name": name, "extras": {"finish": {"made_of": made, "corrosion": False, "wear": {"rust": 0.9, "crevices": 0.5}}}, "pbrMetallicRoughness": {"metallicFactor": 0.5, "roughnessFactor": 0.5}}], {}, 1.0)
+            self.assertEqual(f[name]["wear"].get("rust", 0.0), 0.0, f"{made} leaked rust")
+
     def test_wear_max_size_upsample_preserves_dimensions_and_shares(self):
         import os
         from PIL import Image

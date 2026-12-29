@@ -549,11 +549,11 @@ fn make(s) {
 
             let site_w = if boss_h > 0.5 { eff_boss_w } else { clear_w };
             let site_h = if boss_h > 0.5 { eff_boss_h } else { clear_h };
-            let port_d = n::lo(eff_w, eff_h);
+            let port_d = n::lo(site_w, site_h);
 
             m.site("mount_back", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [eff_w, eff_h]);
             m.site("mount_front", [0.0, 0.0, 1.0], [0.0, 0.0, thickness + boss_h], [site_w, site_h]);
-            m.port("bracket_out", [0.0, 0.0, thickness + boss_h], [0.0, 0.0, 1.0], #{ kind: "flange", size: port_d, gender: "sym", radius: port_d * 0.5 });
+            m.port("bracket_out", [0.0, 0.0, thickness + boss_h], [0.0, 0.0, 1.0], #{ kind: "bracket_mount", size: port_d, gender: "female", radius: port_d * 0.5 });
         } else {
             // gusset_bracket: perpendicular shelf OR hollow round_socket / rect_socket
             let g_t = n::hi(8.0, n::lo(14.0, eff_w * 0.045));
