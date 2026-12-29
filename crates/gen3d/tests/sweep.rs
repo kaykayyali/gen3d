@@ -13,8 +13,40 @@ impl Dice {
 }
 fn num(name: &str, default: u64) -> u64 { std::env::var(name).ok().and_then(|x| x.parse().ok()).unwrap_or(default) }
 
+fn child_sem() -> &'static (std::sync::Mutex<usize>, std::sync::Condvar) {
+    static SEM: std::sync::OnceLock<(std::sync::Mutex<usize>, std::sync::Condvar)> = std::sync::OnceLock::new();
+    SEM.get_or_init(|| {
+        let cap = std::thread::available_parallelism()
+            .map(|p| p.get())
+            .unwrap_or(4)
+            .clamp(4, 24);
+        (std::sync::Mutex::new(cap), std::sync::Condvar::new())
+    })
+}
+
+struct ChildPermit;
+impl Drop for ChildPermit {
+    fn drop(&mut self) {
+        let (lock, cv) = child_sem();
+        let mut avail = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *avail += 1;
+        cv.notify_one();
+    }
+}
+
+fn acquire_child_permit() -> ChildPermit {
+    let (lock, cv) = child_sem();
+    let mut avail = lock.lock().unwrap_or_else(|e| e.into_inner());
+    while *avail == 0 {
+        avail = cv.wait(avail).unwrap_or_else(|e| e.into_inner());
+    }
+    *avail -= 1;
+    ChildPermit
+}
+
 /// Made, or refused with a reason; an error is a mesh fault.
 fn try_one(gen: &str, spec: &Value) -> Result<bool, String> {
+    let _permit = acquire_child_permit();
     let out = std::env::temp_dir().join(format!("gen3d_sweep_{}_{:?}.glb", std::process::id(), std::thread::current().id()));
     let mut c = Command::new(env!("CARGO_BIN_EXE_gen3d")).args(["make", gen, "-", "--out"]).arg(&out).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     c.stdin.take().unwrap().write_all(spec.to_string().as_bytes()).unwrap();
@@ -31,6 +63,7 @@ fn sweep(gen: &'static str, spec: fn(&mut Dice) -> Value) {
     let lanes = std::thread::available_parallelism()
         .map(|p| p.get() as u64)
         .unwrap_or(4)
+        .min(12)
         .min(n.max(1));
     let (mut made, mut bad) = (0, vec![]);
     std::thread::scope(|s| {
@@ -189,6 +222,7 @@ swept! {
 }
 
 fn try_one_with_args(gen: &str, spec: &Value, extra_args: &[&str]) -> Result<(), String> {
+    let _permit = acquire_child_permit();
     let out = std::env::temp_dir().join(format!("gen3d_req_{}_{:?}.glb", std::process::id(), std::thread::current().id()));
     let mut c = Command::new(env!("CARGO_BIN_EXE_gen3d"))
         .args(["make", gen, "-", "--out"])
