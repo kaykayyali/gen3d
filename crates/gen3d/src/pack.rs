@@ -408,6 +408,9 @@ pub fn run(args: &[String]) {
         let model_rel = format!("models/{}.glb", a.id);
         let bytes = shape::glb_export(&m.parts, &m.ports, &scene::joins(&m.report), &opts);
         write_file(&out_root.join(&model_rel), &bytes).unwrap_or_else(|e| fail(1, e));
+        let col_rel = format!("models/{}.json", a.id);
+        let sc = shape::collision::sidecar_json(&m.parts);
+        write_file(&out_root.join(&col_rel), (serde_json::to_string_pretty(&sc).unwrap() + "\n").as_bytes()).unwrap_or_else(|e| fail(1, e));
 
         let mut lod_map = serde_json::Map::new();
         if f_lods {
@@ -420,6 +423,9 @@ pub fn run(args: &[String]) {
                 let lrel = format!("models/{}_{}.glb", a.id, lq);
                 let lb = shape::glb_export(&lm.parts, &lm.ports, &scene::joins(&lm.report), &lopts);
                 write_file(&out_root.join(&lrel), &lb).unwrap_or_else(|e| fail(1, e));
+                let lcol_rel = format!("models/{}_{}.json", a.id, lq);
+                let lsc = shape::collision::sidecar_json(&lm.parts);
+                write_file(&out_root.join(&lcol_rel), (serde_json::to_string_pretty(&lsc).unwrap() + "\n").as_bytes()).unwrap_or_else(|e| fail(1, e));
                 lod_map.insert(lq.to_string(), json!({"file": lrel, "triangles": lm.parts.iter().map(|p| p.t.len()).sum::<usize>()}));
             }
             quality::set(tol);

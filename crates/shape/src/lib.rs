@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 pub mod bvh;
+pub mod collision;
 pub mod touch;
 pub mod verify;
 pub mod render;
