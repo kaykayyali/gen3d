@@ -1,7 +1,7 @@
 //! Independent artistic style policy (separate from thematic `style` in `compose` and geometric `quality` chord tolerance).
 //! Realistic preserves exact existing gen3d behavior; Styled targets crisp faceted low-poly (Animpic/Synty);
 //! Cartoony targets smooth chunky stylized silhouettes.
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ArtStyle {
@@ -56,10 +56,12 @@ impl ArtStyle {
     }
 }
 
-static STYLE: AtomicU8 = AtomicU8::new(0);
+thread_local! {
+    static STYLE: Cell<u8> = const { Cell::new(0) };
+}
 
 pub fn get() -> ArtStyle {
-    match STYLE.load(Ordering::Relaxed) {
+    match STYLE.with(Cell::get) {
         1 => ArtStyle::Styled,
         2 => ArtStyle::Cartoony,
         _ => ArtStyle::Realistic,
@@ -67,5 +69,5 @@ pub fn get() -> ArtStyle {
 }
 
 pub fn set(s: ArtStyle) {
-    STYLE.store(s as u8, Ordering::Relaxed);
+    STYLE.with(|c| c.set(s as u8));
 }

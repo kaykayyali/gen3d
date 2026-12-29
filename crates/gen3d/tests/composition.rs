@@ -275,7 +275,6 @@ fn make(s) {
 // Milestone 5: Direct shape::touch Physical Validators, D-15 9-Cell Matrix, & Negative Regressions
 // ============================================================================
 
-static SHAPE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static HOOKS_INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
 fn test_call(gen: &str, spec: &Value) -> Result<shape::Made, Vec<String>> {
@@ -300,7 +299,6 @@ fn test_fit(_ask: &Value) -> Result<shape::Made, Vec<String>> {
 }
 
 fn make_raw(gen: &str, spec: Value, art: shape::style::ArtStyle, qual: &str) -> shape::Made {
-    let _guard = SHAPE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     HOOKS_INIT.get_or_init(|| gen_script::hooks(test_call, test_fit));
     let prev_art = shape::style::get();
     let prev_tol = shape::quality::tol();
@@ -373,7 +371,6 @@ fn parse_glb_bytes(bytes: &[u8]) -> Value {
 }
 
 fn check_non_corroding_under_rusted(mat: &shape::Material) {
-    let _guard = SHAPE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     shape::materials::condition(&json!("rusted_out")).unwrap();
     let f = shape::materials::finished(mat);
     let _ = shape::materials::condition(&Value::Null);
@@ -1100,42 +1097,64 @@ fn milestone5_d15_full_9cell_and_export_matrix() {
         ("branch_tree", json!({"style": "conifer", "height": 5800, "canopy_r": 1800, "seed": 7})),
     ];
 
-    let mut cells_checked = 0usize;
-    for (gen, spec) in &targets {
-        for art in [Realistic, Styled, Cartoony] {
-            for qual in ["draft", "game", "hero"] {
-                let m = make_raw(gen, spec.clone(), art, qual);
-                assert!(!m.parts.is_empty(), "{gen} [{}/{}]: empty parts", art.as_str(), qual);
-                let mr = shape::csg::merge_with_identity(m.parts.clone(), &m.motions, &m.separables(), &m.regions())
-                    .unwrap_or_else(|e| panic!("{gen} [{}/{}]: merge failed: {e}", art.as_str(), qual));
-                assert!(mr.not_merged.is_empty(), "{gen} [{}/{}]: not_merged={:?}", art.as_str(), qual, mr.not_merged);
-                for p in &mr.parts {
-                    assert!(p.faults().is_empty(), "{gen} [{}/{}] {}: {:?}", art.as_str(), qual, p.name, p.faults());
-                }
-                let use_atlas = !matches!(art, Realistic);
-                let opts = shape::ExportOpts {
-                    art_style: art,
-                    atlas: use_atlas,
-                    godot: true,
-                    collision: true,
-                    motions: mr.motions.clone(),
-                    ..Default::default()
-                };
-                let bytes = shape::glb_export_regions(&mr.parts, &m.ports, &[], &opts, &mr.regions);
-                let glb = parse_glb_bytes(&bytes);
-                let doc_str = glb.to_string();
-                assert!(doc_str.contains("TEXCOORD_2") && doc_str.contains("TEXCOORD_3"), "{gen} [{}/{}]: missing Godot UV channels", art.as_str(), qual);
-                if !mr.motions.is_empty() {
-                    let mot_cnt = glb["nodes"].as_array().unwrap().iter()
-                        .filter(|n| n["name"].as_str().is_some_and(|s| s.starts_with("MOTION_") && !s.ends_with("-colonly")))
-                        .count();
-                    assert_eq!(mot_cnt, mr.motions.len(), "{gen} [{}/{}]: MOTION_* node count mismatch", art.as_str(), qual);
-                }
-                cells_checked += 1;
-            }
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next_idx = AtomicUsize::new(0);
+    let cells_checked = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(targets.len());
+    std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let targets = &targets;
+                let next_idx = &next_idx;
+                let cells_checked = &cells_checked;
+                s.spawn(move || {
+                    loop {
+                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                        if idx >= targets.len() {
+                            break;
+                        }
+                        let (gen, spec) = &targets[idx];
+                        for art in [Realistic, Styled, Cartoony] {
+                            for qual in ["draft", "game", "hero"] {
+                                let m = make_raw(gen, spec.clone(), art, qual);
+                                assert!(!m.parts.is_empty(), "{gen} [{}/{}]: empty parts", art.as_str(), qual);
+                                let mr = shape::csg::merge_with_identity(m.parts.clone(), &m.motions, &m.separables(), &m.regions())
+                                    .unwrap_or_else(|e| panic!("{gen} [{}/{}]: merge failed: {e}", art.as_str(), qual));
+                                assert!(mr.not_merged.is_empty(), "{gen} [{}/{}]: not_merged={:?}", art.as_str(), qual, mr.not_merged);
+                                for p in &mr.parts {
+                                    assert!(p.faults().is_empty(), "{gen} [{}/{}] {}: {:?}", art.as_str(), qual, p.name, p.faults());
+                                }
+                                let use_atlas = !matches!(art, Realistic);
+                                let opts = shape::ExportOpts {
+                                    art_style: art,
+                                    atlas: use_atlas,
+                                    godot: true,
+                                    collision: true,
+                                    motions: mr.motions.clone(),
+                                    ..Default::default()
+                                };
+                                let bytes = shape::glb_export_regions(&mr.parts, &m.ports, &[], &opts, &mr.regions);
+                                let glb = parse_glb_bytes(&bytes);
+                                let doc_str = glb.to_string();
+                                assert!(doc_str.contains("TEXCOORD_2") && doc_str.contains("TEXCOORD_3"), "{gen} [{}/{}]: missing Godot UV channels", art.as_str(), qual);
+                                if !mr.motions.is_empty() {
+                                    let mot_cnt = glb["nodes"].as_array().unwrap().iter()
+                                        .filter(|n| n["name"].as_str().is_some_and(|s| s.starts_with("MOTION_") && !s.ends_with("-colonly")))
+                                        .count();
+                                    assert_eq!(mot_cnt, mr.motions.len(), "{gen} [{}/{}]: MOTION_* node count mismatch", art.as_str(), qual);
+                                }
+                                cells_checked.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
         }
-    }
-    assert_eq!(cells_checked, targets.len() * 9);
+    });
+    assert_eq!(cells_checked.load(Ordering::Relaxed), targets.len() * 9);
 }
 
 #[test]

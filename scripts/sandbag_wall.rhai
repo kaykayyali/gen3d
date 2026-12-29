@@ -128,13 +128,24 @@ fn make(s) {
                 let ux = th.cos();
                 let uy = th.sin();
                 let zk = nc_w[2] + (t - 0.5) * 2.0 * pitch_dz;
-                let hit_res = surface_hit(sack_part, [nc_w[0] + ux * 360.0, nc_w[1] + uy * 360.0, zk], [-ux, -uy, 0.0]);
-                let hit_r = if hit_res != () {
-                    (hit_res.pos[0] - nc_w[0]) * ux + (hit_res.pos[1] - nc_w[1]) * uy
-                } else {
-                    fall_r
-                };
-                let r_safe = (hit_r + cord_r * 0.90) * chord_margin;
+                let r_req = 0.0;
+                let any_hit = false;
+                for dth in [-half_step, -half_step * 0.5, 0.0, half_step * 0.5, half_step] {
+                    let ths = th + dth;
+                    let uxs = ths.cos();
+                    let uys = ths.sin();
+                    for dz_frac in [-0.90, -0.45, 0.0, 0.45, 0.90] {
+                        let dz = cord_r * dz_frac;
+                        let rad_dz = cord_r * (1.0 - dz_frac * dz_frac).sqrt();
+                        let hit_res = surface_hit(sack_part, [nc_w[0] + uxs * 360.0, nc_w[1] + uys * 360.0, zk + dz], [-uxs, -uys, 0.0]);
+                        if hit_res != () {
+                            let hr = (hit_res.pos[0] - nc_w[0]) * uxs + (hit_res.pos[1] - nc_w[1]) * uys;
+                            let cand = hr * chord_margin + rad_dz + 0.48;
+                            if !any_hit || cand > r_req { r_req = cand; any_hit = true; }
+                        }
+                    }
+                }
+                let r_safe = if any_hit { r_req } else { (fall_r + cord_r) * chord_margin };
                 cord_pts.push([nc_w[0] + ux * r_safe, nc_w[1] + uy * r_safe, zk]);
             }
             m.add(tube(`sack_tie_${i}`, m_tw, cord_pts, cord_r, cord_sides));
