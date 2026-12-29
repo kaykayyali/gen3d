@@ -68,6 +68,12 @@
      "work": "12-hero live BAKED 2048 benchmark with GEN3D_WEAR_MAX_SIZE=1024 (agent/whiteboi/overnight-pipeline-complete)",
      "notes": "GPU probe on barrier_block fell back/finished with ~39.6s delta vs CPU (80.1s vs 40.5s). GEN3D_WEAR_MAX_SIZE=1024 cut scrape 4.0-4.8x (pressure_vessel 132.1->29.3s, sign_fixture 217.4->45.5s, barrier_block 50.3->12.7s). 11/12 passed ok=true too_coarse={} (9 heroes <=21 sets avg 104.2s = 1.74 min/asset; median of 11 passing 103.8s = 1.73 min/asset; avg of 11 passing 257.6s = 4.29 min/asset due to 28-set vehicle_chassis 735.1s and 44-set control_console 1160.4s); 64-set tarp_canopy timed out at 1500s (3.44 GB .tcraft, 67 PNGs).",
      "tagged_by": "maintainer"
+    },
+    {
+     "date": "2026-12-29",
+     "work": "Material-split consolidation on 4 heroes + 12/12 live BAKED 2048 benchmark (agent/whiteboi/20-21-consolidate-materials)",
+     "notes": "Collapsed artificial per-panel material splits (tarp_canopy 64->7 sets, sign_fixture 21->14, vehicle_chassis 28->18, control_console 44->24). 12/12 passed ok=true no_uv=0 too_coarse={} and visually verified BAKED 2048 (tarp_canopy TIMEOUT 1501.6s -> 172.0s bake / 204.0s wall; sign_fixture 259.7 -> 154.3s; vehicle_chassis 735.1 -> 303.3s; control_console 1160.4 -> 739.8s). Cumulative 12-hero median 129.1s (2.15 min/asset), mean 170.6s (2.84 min/asset; 10 heroes <=14 sets avg 100.5s = 1.67 min/asset). Mean stays 20.6s above 150s target due to super-linear .tcraft I/O on 18-24 set heroes (control_console 739.8s, vehicle_chassis 303.3s) -> keeping verdict revised / Refs #21.",
+     "tagged_by": "maintainer"
     }
    ],
    "verdict": "revised"

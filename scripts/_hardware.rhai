@@ -403,11 +403,15 @@ fn optical_lens_module(nm, housing_m, gasket_m, lens_m, o, dir, r, depth, lit_co
         ], sides));
     }
 
-    // Internal emitter disc behind lens
+    // Internal emitter disc behind lens (keyed by color/strength so identical lamps share one texture set)
+    let cr = (lit_color[0] * 100.0).round().to_int();
+    let cg = (lit_color[1] * 100.0).round().to_int();
+    let cb = (lit_color[2] * 100.0).round().to_int();
+    let cs = (lit_strength * 10.0).round().to_int();
     let m_emit = if lit_strength > 0.01 {
-        mat_lit(`${nm}_emit_m`, lit_color, 0.0, 0.16, lit_color, lit_strength, "emissive_optic")
+        mat_lit(`M_Optic_Emit_${cr}_${cg}_${cb}_${cs}`, lit_color, 0.0, 0.16, lit_color, lit_strength, "emissive_optic")
     } else {
-        mat(`${nm}_emit_m`, [lit_color[0] * 0.18, lit_color[1] * 0.18, lit_color[2] * 0.18], 0.0, 0.22, "optical_polycarbonate")
+        mat(`M_Optic_Dark_${cr}_${cg}_${cb}`, [lit_color[0] * 0.18, lit_color[1] * 0.18, lit_color[2] * 0.18], 0.0, 0.22, "optical_polycarbonate")
     };
     ps.push(lathe(`${nm}_emitter`, m_emit, o, ud, [
         [0.0, D * 0.02], [r_bore * 0.86, D * 0.02], [r_bore * 0.86, D * 0.12], [0.0, D * 0.12]

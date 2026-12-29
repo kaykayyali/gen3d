@@ -112,17 +112,18 @@ fn make(s) {
     if axle_z < 220.0 || axle_z > 500.0 { throw `clearance must be 220..500 mm, not ${axle_z}`; }
 
     let dl = detail_level();
-    // Sub-material UV splits across distinct recipes (automotive_paint, painted_sheet_steel, tire_rubber, automotive_glass, optical_polycarbonate, chrome)
-    let m_cab = if s.contains("paint") && s.paint != () { n::paint(s.paint) } else { mat("M_Veh_Cab", [0.34, 0.42, 0.50], 0.16, 0.22, "automotive_paint") };
-    let m_hood = if s.contains("paint") && s.paint != () { n::paint(s.paint) } else { mat("M_Veh_Hood", [0.34, 0.42, 0.50], 0.16, 0.22, "automotive_paint") };
-    let m_doors_l = if s.contains("paint") && s.paint != () { n::paint(s.paint) } else { mat("M_Veh_Doors_L", [0.34, 0.42, 0.50], 0.16, 0.22, "automotive_paint") };
-    let m_doors_r = if s.contains("paint") && s.paint != () { n::paint(s.paint) } else { mat("M_Veh_Doors_R", [0.34, 0.42, 0.50], 0.16, 0.22, "automotive_paint") };
-    let m_bed_ext_l = if s.contains("paint") && s.paint != () { n::paint(s.paint) } else { mat("M_Veh_Bed_Ext_L", [0.34, 0.42, 0.50], 0.16, 0.22, "automotive_paint") };
-    let m_bed_ext_r = if s.contains("paint") && s.paint != () { n::paint(s.paint) } else { mat("M_Veh_Bed_Ext_R", [0.34, 0.42, 0.50], 0.16, 0.22, "automotive_paint") };
+    // Semantic materials (tiling micro-detail via TEXCOORD_1 removes legacy per-panel UV splits)
+    let m_body = if s.contains("paint") && s.paint != () { n::paint(s.paint) } else { mat("M_Veh_Body", [0.34, 0.42, 0.50], 0.16, 0.22, "automotive_paint") };
+    let m_cab = m_body;
+    let m_hood = m_body;
+    let m_doors_l = m_body;
+    let m_doors_r = m_body;
+    let m_bed_ext_l = m_body;
+    let m_bed_ext_r = m_body;
     let m_bed = mat("M_Veh_Bed", [0.13, 0.135, 0.145], 0.08, 0.46, "painted_sheet_steel");
-    let m_floorpan = mat("M_Veh_Floorpan", [0.14, 0.145, 0.155], 0.10, 0.48, "painted_sheet_steel");
+    let m_floorpan = m_bed;
     let m_frame = if s.contains("trim") && s.trim != () { n::paint(s.trim) } else { mat("M_Veh_Frame", [0.11, 0.115, 0.125], 0.35, 0.56, "painted_sheet_steel") };
-    let m_bumper = if s.contains("trim") && s.trim != () { n::paint(s.trim) } else { mat("M_Veh_Bumper", [0.12, 0.125, 0.135], 0.38, 0.50, "painted_sheet_steel") };
+    let m_bumper = m_frame;
     let m_coil = mat("M_Veh_Coil", [0.46, 0.10, 0.08], 0.12, 0.38, "painted_sheet_steel");
     let m_trim = mat("M_Veh_Trim", [0.06, 0.062, 0.065], 0.0, 0.80, "tire_rubber");
     let m_int = mat("M_Veh_Interior", [0.24, 0.23, 0.22], 0.0, 0.68, "plastic");
