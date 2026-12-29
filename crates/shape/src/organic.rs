@@ -733,9 +733,13 @@ pub fn crystal_cluster(
             let s_embed = (sr * 0.9).clamp(10.0, 34.0);
             let s_base = sub(add(hit_p, add(mul(fr.x, r_i * 0.78 * sa.cos()), mul(fr.y, r_i * 0.78 * sa.sin()))), mul(s_dir, s_embed));
             let sfr = Frame::at(s_base, s_dir);
-            let s_mat = if si % 2 == 0 { m_crystal } else { m_collar };
+            let (s_name, s_mat) = if si % 2 == 0 {
+                (format!("{name}_shard_{i}_{si}"), m_crystal)
+            } else {
+                (format!("{name}_collar_shard_{i}_{si}"), m_collar)
+            };
             out.push(build_prism(
-                &format!("{name}_shard_{i}_{si}"),
+                &s_name,
                 s_mat,
                 sfr,
                 sr,

@@ -1,15 +1,17 @@
 //! One quality setting for every curve. A generator knows its true circles, so a finer or coarser level is the same
 //! generator run again with another chord tolerance (how far a flat facet may stray from the true curve, mm), never a
 //! subdivision or a decimation of the mesh. Unset, every generator keeps the counts it was written with.
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::cell::Cell;
 
-static TOL: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    static TOL: Cell<u64> = const { Cell::new(0) };
+}
 
 pub const LEVELS: [(&str, f64); 3] = [("draft", 0.8), ("game", 0.2), ("hero", 0.02)];
 
 /// The chord tolerance in mm, if one is set.
-pub fn tol() -> Option<f64> { let t = f64::from_bits(TOL.load(Ordering::Relaxed)); (t > 0.0).then_some(t) }
-pub fn set(tol: Option<f64>) { TOL.store(tol.unwrap_or(0.0).to_bits(), Ordering::Relaxed) }
+pub fn tol() -> Option<f64> { let t = f64::from_bits(TOL.with(Cell::get)); (t > 0.0).then_some(t) }
+pub fn set(tol: Option<f64>) { TOL.with(|c| c.set(tol.unwrap_or(0.0).to_bits())) }
 
 /// Geometric & tertiary detail tier exposed to scripts: 0 = draft/styled low-poly, 1 = game/cartoony, 2 = hero/AAA.
 pub fn detail_level() -> i64 {

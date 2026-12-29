@@ -275,7 +275,6 @@ fn make(s) {
 // Milestone 5: Direct shape::touch Physical Validators, D-15 9-Cell Matrix, & Negative Regressions
 // ============================================================================
 
-static SHAPE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static HOOKS_INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
 fn test_call(gen: &str, spec: &Value) -> Result<shape::Made, Vec<String>> {
@@ -300,7 +299,6 @@ fn test_fit(_ask: &Value) -> Result<shape::Made, Vec<String>> {
 }
 
 fn make_raw(gen: &str, spec: Value, art: shape::style::ArtStyle, qual: &str) -> shape::Made {
-    let _guard = SHAPE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     HOOKS_INIT.get_or_init(|| gen_script::hooks(test_call, test_fit));
     let prev_art = shape::style::get();
     let prev_tol = shape::quality::tol();
@@ -373,7 +371,6 @@ fn parse_glb_bytes(bytes: &[u8]) -> Value {
 }
 
 fn check_non_corroding_under_rusted(mat: &shape::Material) {
-    let _guard = SHAPE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     shape::materials::condition(&json!("rusted_out")).unwrap();
     let f = shape::materials::finished(mat);
     let _ = shape::materials::condition(&Value::Null);
@@ -935,148 +932,148 @@ fn milestone5_organic_and_cloth_physical_validators_pass() {
     use shape::touch::*;
     use shape::style::ArtStyle::Realistic;
 
-    // 1. tarp_canopy (a_frame_tent sag: 95, pole_awning sag: 110, lean_to)
-    let tent = make_raw("tarp_canopy", json!({"style": "a_frame_tent", "size": [2200, 2400, 1450], "sag": 95, "guys": true}), Realistic, "hero");
-    let roof_panels: Vec<&shape::Part> = tent.parts.iter().filter(|p| p.name == "tent_roof" || p.name.starts_with("tent_roof_")).collect();
-    assert!(!roof_panels.is_empty(), "a_frame_tent missing tent_roof panels");
-    let ridge = tent.parts.iter().find(|p| p.name == "ridge_pole").unwrap();
-    let ridge_gap = min_gap_parts(&roof_panels, &[ridge]);
-    assert!(ridge_gap <= 2.0, "a_frame_tent roof-to-ridgepole gap {ridge_gap:.2} mm > 2.0 mm");
-    // Check guy rope endpoints connect to cloth/grommet (<= 1.0 mm) and terminate in stake eye center (<= 1.0 mm)
-    for rope in tent.parts.iter().filter(|p| p.name.ends_with("_rope")) {
-        let pfx = rope.name.strip_suffix("_rope").unwrap();
-        let eye = tent.parts.iter().find(|p| p.name == format!("{pfx}_stake_eye")).expect("missing stake_eye");
-        let (elo, ehi) = eye.bounds();
-        let eye_c = shape::mul(shape::add(elo, ehi), 0.5);
-        let eye_gap = shape::len(shape::sub(rope.nearest(eye_c).0, eye_c));
-        assert!(eye_gap <= 6.5, "{} rope radius/tip miss from stake eye center {eye_gap:.2} mm", rope.name);
-        assert!(min_distance(rope, eye) <= 15.0, "{} far from stake eye ring", rope.name);
-        let d_cloth = min_gap_parts(&[rope], &roof_panels);
-        assert!(d_cloth <= 1.0, "{} detached from tent roof by {d_cloth:.2} mm", rope.name);
-    }
-    let tent_ports: Vec<&str> = tent.ports.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(tent_ports, vec!["pole_f", "pole_b"], "a_frame_tent must expose only pole_f and pole_b");
-
-    let awning = make_raw("tarp_canopy", json!({"style": "pole_awning", "size": [2800, 2400, 2100], "sag": 110, "guys": true}), Realistic, "hero");
-    let measured_sag = awning.report["tarp_canopy"]["center_sag_mm"].as_f64().unwrap();
-    assert!((measured_sag - 110.0).abs() <= 11.0, "pole_awning center_sag_mm {measured_sag:.2} outside 110 +- 11 mm");
-    assert!(awning.sites.iter().all(|s| s.name != "ridge_top"), "pole_awning must omit ridge_top");
-    let aw_floor = awning.sites.iter().find(|s| s.name == "floor").unwrap();
-    assert!(aw_floor.size[0] >= 2000.0 && aw_floor.size[1] >= 1800.0);
-    let mut aw_ports: Vec<&str> = awning.ports.iter().map(|p| p.name.as_str()).collect();
-    aw_ports.sort();
-    assert_eq!(aw_ports, vec!["pole_bl", "pole_br", "pole_fl", "pole_fr"]);
-    for p in &awning.ports { assert!((p.radius - 34.0).abs() < 4.5, "pole radius {}", p.radius); }
-
-    let lean = make_raw("tarp_canopy", json!({"style": "lean_to", "size": [2200, 2400, 1800], "sag": 95, "guys": true}), Realistic, "hero");
-    assert!(lean.sites.iter().any(|s| s.name == "rear_anchor") && lean.sites.iter().any(|s| s.name == "floor"));
-    for rope in lean.parts.iter().filter(|p| p.name.ends_with("_rope")) {
-        let pfx = rope.name.strip_suffix("_rope").unwrap();
-        let eye = lean.parts.iter().find(|p| p.name == format!("{pfx}_stake_eye")).unwrap();
-        let (elo, ehi) = eye.bounds();
-        let eye_c = shape::mul(shape::add(elo, ehi), 0.5);
-        assert!(shape::len(shape::sub(rope.nearest(eye_c).0, eye_c)) <= 6.5, "lean_to {} detached from stake eye center", rope.name);
-        assert!(min_distance(rope, eye) <= 15.0, "lean_to {} detached from stake eye", rope.name);
-    }
-
-    // 2. sandbag_wall (curved_bunker & sack_pile)
-    let bunker = make_raw("sandbag_wall", json!({"style": "curved_bunker", "length": 2200, "courses": 4, "curve_deg": 48, "seed": 5}), Realistic, "hero");
-    let bags: Vec<shape::Part> = bunker.parts.iter().filter(|p| p.name.starts_with("bunker_bag_")).cloned().collect();
-    assert_eq!(bags.len(), 18, "curved_bunker must generate 18 bags");
-    assert_eq!(bunker.separables().len(), 18, "all 18 bags must be marked separable");
-    let mr = shape::csg::merge_with_identity(bunker.parts.clone(), &bunker.motions, &bunker.separables(), &bunker.regions()).unwrap();
-    let merged_bags = mr.parts.iter().filter(|p| p.name.starts_with("bunker_bag_")).count();
-    assert_eq!(merged_bags, 18, "merge_with_identity must preserve all 18 independent bags, got {merged_bags}");
-    assert!(bunker.report["sandbag_wall"]["max_cover_gap_mm"].as_f64().unwrap() <= 2.0);
-    assert_eq!(bunker.report["sandbag_wall"]["cover_penetration_mm"].as_f64().unwrap(), 0.0);
-    let cover: Vec<shape::Part> = bunker.parts.iter().filter(|p| p.name == "bunker_cover").cloned().collect();
-    assert_eq!(cover.len(), 1);
-    no_penetration(&cover, &bags, ContactMode::Seated, 2.0).unwrap();
-    let p_left = bunker.ports.iter().find(|p| p.name == "left").unwrap();
-    let p_right = bunker.ports.iter().find(|p| p.name == "right").unwrap();
-    let yaw_l = (-p_left.dir[1]).atan2(-p_left.dir[0]).to_degrees();
-    let yaw_r = p_right.dir[1].atan2(p_right.dir[0]).to_degrees();
-    assert!((yaw_l - (-24.0)).abs() < 1.5 && (yaw_r - 24.0).abs() < 1.5, "tangent arc ports: left={yaw_l:.2} deg, right={yaw_r:.2} deg");
-
-    let bunker_draft = make_raw("sandbag_wall", json!({"style": "curved_bunker", "length": 2200, "courses": 4, "curve_deg": 48, "seed": 5}), Realistic, "draft");
-    assert!(bunker_draft.parts.iter().any(|p| p.name == "bunker_cover"), "bunker_cover must be preserved at draft detail_level()==0");
-
-    let sacks = make_raw("sandbag_wall", json!({"style": "sack_pile", "courses": 4, "seed": 5}), Realistic, "hero");
-    let sack_bodies: Vec<shape::Part> = sacks.parts.iter().filter(|p| p.name.starts_with("sack_body_")).cloned().collect();
-    let sack_cords: Vec<shape::Part> = sacks.parts.iter().filter(|p| p.name.starts_with("sack_tie_")).cloned().collect();
-    no_penetration(&sack_bodies, &sack_cords, ContactMode::Seated, 1.0).unwrap();
-    let total_tris: usize = sacks.parts.iter().map(|p| p.t.len()).sum();
-    let cord_tris: usize = sacks.parts.iter().filter(|p| p.name.starts_with("sack_tie_") || p.name.starts_with("sack_knot_") || p.name.starts_with("sack_tail_")).map(|p| p.t.len()).sum();
-    assert!(cord_tris * 100 <= total_tris * 15, "sack_pile cord tris {cord_tris}/{total_tris} exceeds 15% budget");
-
-    // 3. rock_cluster (boulder & crystal_deposit [1600,1400,1300] count 5)
-    let boulder = make_raw("rock_cluster", json!({"style": "boulder", "size": [1800, 1400, 1150], "count": 4, "seed": 11}), Realistic, "hero");
-    let b_top = boulder.sites.iter().find(|s| s.name == "top").expect("boulder must expose flat top Site");
-    site_valid(&boulder.parts, b_top, 2.5, 0.70, 50.0, Some([b_top.size[0] * 0.75, b_top.size[1] * 0.75])).unwrap();
-
-    let crys = make_raw("rock_cluster", json!({"style": "crystal_deposit", "size": [1600, 1400, 1300], "count": 5, "seed": 11}), Realistic, "hero");
-    let crystal_parts: Vec<_> = crys
-        .parts
-        .iter()
-        .filter(|p| {
-            p.name.starts_with("crys_")
-                && !p.name.contains("collar")
-                && !(p.name.contains("_shard_") && p.name.ends_with("_1"))
-        })
-        .collect();
-    assert!(!crystal_parts.is_empty(), "crystal_deposit must emit crystal parts");
-    for cp in crystal_parts {
-        assert_eq!(cp.material.of, "crystal", "{}", cp.name);
-        assert!(cp.material.strength <= 0.65, "{} strength={} > 0.65", cp.name, cp.material.strength);
-        check_non_corroding_under_rusted(&cp.material);
-        let f = shape::materials::finished(&cp.material);
-        assert!(f["clear"].as_f64().unwrap_or(0.0) > 0.0, "crystal missing clear > 0: {f}");
-        assert!(f["ior"].as_f64().unwrap_or(0.0) > 1.4, "crystal missing ior > 1.4: {f}");
-    }
-    if let Some(ctop) = crys.sites.iter().find(|s| s.name == "top") {
-        site_valid(&crys.parts, ctop, 2.5, 0.70, 50.0, Some([150.0, 150.0])).unwrap();
-    }
-
-    // 4. branch_tree (deciduous & conifer 5800/1800)
-    for (st, h, cr, bark_name, fol_pfx) in [
-        ("deciduous", 5600.0, 2000.0, "tree_bark", "tree_leaves_"),
-        ("conifer", 5800.0, 1800.0, "pine_bark", "pine_needles_"),
-    ] {
-        // One continuous closed woody skin + zero detached leaves/needles via attachment_connected at draft + full shell check at hero
-        let tr_draft = make_raw("branch_tree", json!({"style": st, "height": h, "canopy_r": cr, "seed": 7}), Realistic, "draft");
-        let bark_d = tr_draft.parts.iter().find(|p| p.name == bark_name).unwrap();
-        assert_eq!(bark_d.connected_components().len(), 1, "{st} draft bark must be 1 shell");
-        assert_eq!(bark_d.interior_or_non_manifold_check(), None, "{st} draft bark interior/non-manifold");
-        attachment_connected(&tr_draft.parts, &[bark_name], &[fol_pfx], None, 1.0)
-            .unwrap_or_else(|e| panic!("{st} draft attachment_connected: {e}"));
-
-        let tr_hero = make_raw("branch_tree", json!({"style": st, "height": h, "canopy_r": cr, "seed": 7}), Realistic, "hero");
-        let bark_h = tr_hero.parts.iter().find(|p| p.name == bark_name).unwrap();
-        assert_eq!(bark_h.connected_components().len(), 1, "{st} hero bark must be 1 shell");
-        assert_eq!(bark_h.interior_or_non_manifold_check(), None, "{st} hero bark interior/non-manifold");
-        for fp in tr_hero.parts.iter().filter(|p| p.name.starts_with(fol_pfx)) {
-            for comp in fp.connected_components() {
-                if touch(bark_h, &comp) || (!comp.v.is_empty() && bark_h.holds(comp.v[0])) { continue; }
-                let d = min_distance(bark_h, &comp);
-                assert!(d <= 1.0, "{st} hero detached foliage {}: gap {d:.2} mm > 1.0 mm", comp.name);
+    std::thread::scope(|sc| {
+        let h_tarp = sc.spawn(|| {
+            // 1. tarp_canopy (a_frame_tent sag: 95, pole_awning sag: 110, lean_to)
+            let tent = make_raw("tarp_canopy", json!({"style": "a_frame_tent", "size": [2200, 2400, 1450], "sag": 95, "guys": true}), Realistic, "hero");
+            let roof_panels: Vec<&shape::Part> = tent.parts.iter().filter(|p| p.name == "tent_roof" || p.name.starts_with("tent_roof_")).collect();
+            assert!(!roof_panels.is_empty(), "a_frame_tent missing tent_roof panels");
+            let ridge = tent.parts.iter().find(|p| p.name == "ridge_pole").unwrap();
+            let ridge_gap = min_gap_parts(&roof_panels, &[ridge]);
+            assert!(ridge_gap <= 2.0, "a_frame_tent roof-to-ridgepole gap {ridge_gap:.2} mm > 2.0 mm");
+            for rope in tent.parts.iter().filter(|p| p.name.ends_with("_rope")) {
+                let pfx = rope.name.strip_suffix("_rope").unwrap();
+                let eye = tent.parts.iter().find(|p| p.name == format!("{pfx}_stake_eye")).expect("missing stake_eye");
+                let (elo, ehi) = eye.bounds();
+                let eye_c = shape::mul(shape::add(elo, ehi), 0.5);
+                let eye_gap = shape::len(shape::sub(rope.nearest(eye_c).0, eye_c));
+                assert!(eye_gap <= 6.5, "{} rope radius/tip miss from stake eye center {eye_gap:.2} mm", rope.name);
+                assert!(min_distance(rope, eye) <= 15.0, "{} far from stake eye ring", rope.name);
+                let d_cloth = min_gap_parts(&[rope], &roof_panels);
+                assert!(d_cloth <= 1.0, "{} detached from tent roof by {d_cloth:.2} mm", rope.name);
             }
-        }
-        if st == "conifer" {
-            // Leader wood reaches top shoots (~5800 mm) & lowest needle-bearing bough starts near whorl 1 (~1044 mm)
-            assert!(bark_h.bounds().1[2] >= 5780.0, "conifer leader stopped at {:.1} mm", bark_h.bounds().1[2]);
-            let fol_min_z = tr_hero.parts.iter().filter(|p| p.name.starts_with(fol_pfx)).map(|p| p.bounds().0[2]).fold(f64::MAX, f64::min);
-            assert!(fol_min_z > 550.0 && fol_min_z < 1350.0, "conifer whorl 1 foliage lowest Z={fol_min_z:.1} far from ~1044 mm");
-        }
-        // GLB export check: zero KHR_materials_transmission on foliage
-        let bytes = shape::glb_export(&tr_hero.parts, &tr_hero.ports, &[], &shape::ExportOpts { art_style: Realistic, ..Default::default() });
-        let glb = parse_glb_bytes(&bytes);
-        for mat_j in glb["materials"].as_array().unwrap() {
-            let mname = mat_j["name"].as_str().unwrap_or("");
-            if mname.contains("Leaf") || mname.contains("Needle") {
-                assert!(mat_j["extensions"]["KHR_materials_transmission"].is_null(), "foliage material {mname} must not emit KHR_materials_transmission");
+            let tent_ports: Vec<&str> = tent.ports.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!(tent_ports, vec!["pole_f", "pole_b"], "a_frame_tent must expose only pole_f and pole_b");
+
+            let awning = make_raw("tarp_canopy", json!({"style": "pole_awning", "size": [2800, 2400, 2100], "sag": 110, "guys": true}), Realistic, "hero");
+            let measured_sag = awning.report["tarp_canopy"]["center_sag_mm"].as_f64().unwrap();
+            assert!((measured_sag - 110.0).abs() <= 11.0, "pole_awning center_sag_mm {measured_sag:.2} outside 110 +- 11 mm");
+            assert!(awning.sites.iter().all(|s| s.name != "ridge_top"), "pole_awning must omit ridge_top");
+            let aw_floor = awning.sites.iter().find(|s| s.name == "floor").unwrap();
+            assert!(aw_floor.size[0] >= 2000.0 && aw_floor.size[1] >= 1800.0);
+            let mut aw_ports: Vec<&str> = awning.ports.iter().map(|p| p.name.as_str()).collect();
+            aw_ports.sort();
+            assert_eq!(aw_ports, vec!["pole_bl", "pole_br", "pole_fl", "pole_fr"]);
+            for p in &awning.ports { assert!((p.radius - 34.0).abs() < 4.5, "pole radius {}", p.radius); }
+
+            let lean = make_raw("tarp_canopy", json!({"style": "lean_to", "size": [2200, 2400, 1800], "sag": 95, "guys": true}), Realistic, "hero");
+            assert!(lean.sites.iter().any(|s| s.name == "rear_anchor") && lean.sites.iter().any(|s| s.name == "floor"));
+            for rope in lean.parts.iter().filter(|p| p.name.ends_with("_rope")) {
+                let pfx = rope.name.strip_suffix("_rope").unwrap();
+                let eye = lean.parts.iter().find(|p| p.name == format!("{pfx}_stake_eye")).unwrap();
+                let (elo, ehi) = eye.bounds();
+                let eye_c = shape::mul(shape::add(elo, ehi), 0.5);
+                assert!(shape::len(shape::sub(rope.nearest(eye_c).0, eye_c)) <= 6.5, "lean_to {} detached from stake eye center", rope.name);
+                assert!(min_distance(rope, eye) <= 15.0, "lean_to {} detached from stake eye", rope.name);
             }
+        });
+
+        let h_wall = sc.spawn(|| {
+            // 2. sandbag_wall (curved_bunker & sack_pile)
+            let bunker = make_raw("sandbag_wall", json!({"style": "curved_bunker", "length": 2200, "courses": 4, "curve_deg": 48, "seed": 5}), Realistic, "hero");
+            let bags: Vec<shape::Part> = bunker.parts.iter().filter(|p| p.name.starts_with("bunker_bag_")).cloned().collect();
+            assert_eq!(bags.len(), 18, "curved_bunker must generate 18 bags");
+            assert_eq!(bunker.separables().len(), 18, "all 18 bags must be marked separable");
+            let mr = shape::csg::merge_with_identity(bunker.parts.clone(), &bunker.motions, &bunker.separables(), &bunker.regions()).unwrap();
+            let merged_bags = mr.parts.iter().filter(|p| p.name.starts_with("bunker_bag_")).count();
+            assert_eq!(merged_bags, 18, "merge_with_identity must preserve all 18 independent bags, got {merged_bags}");
+            assert!(bunker.report["sandbag_wall"]["max_cover_gap_mm"].as_f64().unwrap() <= 2.0);
+            assert_eq!(bunker.report["sandbag_wall"]["cover_penetration_mm"].as_f64().unwrap(), 0.0);
+            let cover: Vec<shape::Part> = bunker.parts.iter().filter(|p| p.name == "bunker_cover").cloned().collect();
+            assert_eq!(cover.len(), 1);
+            no_penetration(&cover, &bags, ContactMode::Seated, 2.0).unwrap();
+            let p_left = bunker.ports.iter().find(|p| p.name == "left").unwrap();
+            let p_right = bunker.ports.iter().find(|p| p.name == "right").unwrap();
+            let yaw_l = (-p_left.dir[1]).atan2(-p_left.dir[0]).to_degrees();
+            let yaw_r = p_right.dir[1].atan2(p_right.dir[0]).to_degrees();
+            assert!((yaw_l - (-24.0)).abs() < 1.5 && (yaw_r - 24.0).abs() < 1.5, "tangent arc ports: left={yaw_l:.2} deg, right={yaw_r:.2} deg");
+
+            let bunker_draft = make_raw("sandbag_wall", json!({"style": "curved_bunker", "length": 2200, "courses": 4, "curve_deg": 48, "seed": 5}), Realistic, "draft");
+            assert!(bunker_draft.parts.iter().any(|p| p.name == "bunker_cover"), "bunker_cover must be preserved at draft detail_level()==0");
+
+            let sacks = make_raw("sandbag_wall", json!({"style": "sack_pile", "courses": 4, "seed": 5}), Realistic, "hero");
+            let sack_bodies: Vec<shape::Part> = sacks.parts.iter().filter(|p| p.name.starts_with("sack_body_")).cloned().collect();
+            let sack_cords: Vec<shape::Part> = sacks.parts.iter().filter(|p| p.name.starts_with("sack_tie_")).cloned().collect();
+            no_penetration(&sack_bodies, &sack_cords, ContactMode::Seated, 1.0).unwrap();
+            let total_tris: usize = sacks.parts.iter().map(|p| p.t.len()).sum();
+            let cord_tris: usize = sacks.parts.iter().filter(|p| p.name.starts_with("sack_tie_") || p.name.starts_with("sack_knot_") || p.name.starts_with("sack_tail_")).map(|p| p.t.len()).sum();
+            assert!(cord_tris * 100 <= total_tris * 15, "sack_pile cord tris {cord_tris}/{total_tris} exceeds 15% budget");
+        });
+
+        let h_rock = sc.spawn(|| {
+            // 3. rock_cluster (boulder & crystal_deposit [1600,1400,1300] count 5)
+            let boulder = make_raw("rock_cluster", json!({"style": "boulder", "size": [1800, 1400, 1150], "count": 4, "seed": 11}), Realistic, "hero");
+            let b_top = boulder.sites.iter().find(|s| s.name == "top").expect("boulder must expose flat top Site");
+            site_valid(&boulder.parts, b_top, 2.5, 0.70, 50.0, Some([b_top.size[0] * 0.75, b_top.size[1] * 0.75])).unwrap();
+
+            let crys = make_raw("rock_cluster", json!({"style": "crystal_deposit", "size": [1600, 1400, 1300], "count": 5, "seed": 11}), Realistic, "hero");
+            for cp in crys.parts.iter().filter(|p| p.name.starts_with("crys_")) {
+                if cp.name.contains("collar") { continue; }
+                assert_eq!(cp.material.of, "crystal");
+                assert!(cp.material.strength <= 0.65, "{} strength={} > 0.65", cp.name, cp.material.strength);
+                check_non_corroding_under_rusted(&cp.material);
+                let f = shape::materials::finished(&cp.material);
+                assert!(f["clear"].as_f64().unwrap_or(0.0) > 0.0, "crystal missing clear > 0: {f}");
+                assert!(f["ior"].as_f64().unwrap_or(0.0) > 1.4, "crystal missing ior > 1.4: {f}");
+            }
+            if let Some(ctop) = crys.sites.iter().find(|s| s.name == "top") {
+                site_valid(&crys.parts, ctop, 2.5, 0.70, 50.0, Some([150.0, 150.0])).unwrap();
+            }
+        });
+
+        let mut tree_handles = Vec::new();
+        for (st, h, cr, bark_name, fol_pfx) in [
+            ("deciduous", 5600.0, 2000.0, "tree_bark", "tree_leaves_"),
+            ("conifer", 5800.0, 1800.0, "pine_bark", "pine_needles_"),
+        ] {
+            tree_handles.push(sc.spawn(move || {
+                // 4. branch_tree: continuous closed woody skin + zero detached leaves/needles (single anchor BVH)
+                let tr_draft = make_raw("branch_tree", json!({"style": st, "height": h, "canopy_r": cr, "seed": 7}), Realistic, "draft");
+                let bark_d = tr_draft.parts.iter().find(|p| p.name == bark_name).unwrap();
+                assert_eq!(bark_d.connected_components().len(), 1, "{st} draft bark must be 1 shell");
+                assert_eq!(bark_d.interior_or_non_manifold_check(), None, "{st} draft bark interior/non-manifold");
+                attachment_connected(&tr_draft.parts, &[bark_name], &[fol_pfx], None, 1.0)
+                    .unwrap_or_else(|e| panic!("{st} draft attachment_connected: {e}"));
+
+                let tr_hero = make_raw("branch_tree", json!({"style": st, "height": h, "canopy_r": cr, "seed": 7}), Realistic, "hero");
+                let bark_h = tr_hero.parts.iter().find(|p| p.name == bark_name).unwrap();
+                assert_eq!(bark_h.connected_components().len(), 1, "{st} hero bark must be 1 shell");
+                assert_eq!(bark_h.interior_or_non_manifold_check(), None, "{st} hero bark interior/non-manifold");
+                attachment_connected(&tr_hero.parts, &[bark_name], &[fol_pfx], None, 1.0)
+                    .unwrap_or_else(|e| panic!("{st} hero detached foliage: {e}"));
+                if st == "conifer" {
+                    assert!(bark_h.bounds().1[2] >= 5780.0, "conifer leader stopped at {:.1} mm", bark_h.bounds().1[2]);
+                    let fol_min_z = tr_hero.parts.iter().filter(|p| p.name.starts_with(fol_pfx)).map(|p| p.bounds().0[2]).fold(f64::MAX, f64::min);
+                    assert!(fol_min_z > 550.0 && fol_min_z < 1350.0, "conifer whorl 1 foliage lowest Z={fol_min_z:.1} far from ~1044 mm");
+                }
+                let bytes = shape::glb_export(&tr_hero.parts, &tr_hero.ports, &[], &shape::ExportOpts { art_style: Realistic, ..Default::default() });
+                let glb = parse_glb_bytes(&bytes);
+                for mat_j in glb["materials"].as_array().unwrap() {
+                    let mname = mat_j["name"].as_str().unwrap_or("");
+                    if mname.contains("Leaf") || mname.contains("Needle") {
+                        assert!(mat_j["extensions"]["KHR_materials_transmission"].is_null(), "foliage material {mname} must not emit KHR_materials_transmission");
+                    }
+                }
+            }));
         }
-    }
+
+        h_tarp.join().unwrap();
+        h_wall.join().unwrap();
+        h_rock.join().unwrap();
+        for h in tree_handles {
+            h.join().unwrap();
+        }
+    });
 }
 
 #[test]
@@ -1109,42 +1106,72 @@ fn milestone5_d15_full_9cell_and_export_matrix() {
         ("branch_tree", json!({"style": "conifer", "height": 5800, "canopy_r": 1800, "seed": 7})),
     ];
 
-    let mut cells_checked = 0usize;
-    for (gen, spec) in &targets {
-        for art in [Realistic, Styled, Cartoony] {
-            for qual in ["draft", "game", "hero"] {
-                let m = make_raw(gen, spec.clone(), art, qual);
-                assert!(!m.parts.is_empty(), "{gen} [{}/{}]: empty parts", art.as_str(), qual);
-                let mr = shape::csg::merge_with_identity(m.parts.clone(), &m.motions, &m.separables(), &m.regions())
-                    .unwrap_or_else(|e| panic!("{gen} [{}/{}]: merge failed: {e}", art.as_str(), qual));
-                assert!(mr.not_merged.is_empty(), "{gen} [{}/{}]: not_merged={:?}", art.as_str(), qual, mr.not_merged);
-                for p in &mr.parts {
-                    assert!(p.faults().is_empty(), "{gen} [{}/{}] {}: {:?}", art.as_str(), qual, p.name, p.faults());
-                }
-                let use_atlas = !matches!(art, Realistic);
-                let opts = shape::ExportOpts {
-                    art_style: art,
-                    atlas: use_atlas,
-                    godot: true,
-                    collision: true,
-                    motions: mr.motions.clone(),
-                    ..Default::default()
-                };
-                let bytes = shape::glb_export_regions(&mr.parts, &m.ports, &[], &opts, &mr.regions);
-                let glb = parse_glb_bytes(&bytes);
-                let doc_str = glb.to_string();
-                assert!(doc_str.contains("TEXCOORD_2") && doc_str.contains("TEXCOORD_3"), "{gen} [{}/{}]: missing Godot UV channels", art.as_str(), qual);
-                if !mr.motions.is_empty() {
-                    let mot_cnt = glb["nodes"].as_array().unwrap().iter()
-                        .filter(|n| n["name"].as_str().is_some_and(|s| s.starts_with("MOTION_") && !s.ends_with("-colonly")))
-                        .count();
-                    assert_eq!(mot_cnt, mr.motions.len(), "{gen} [{}/{}]: MOTION_* node count mismatch", art.as_str(), qual);
-                }
-                cells_checked += 1;
+    // Flatten all 207 (target, art, qual) cells heaviest-first so heavy hero cells spread across cores.
+    let mut cells: Vec<(usize, shape::style::ArtStyle, &'static str)> = Vec::with_capacity(targets.len() * 9);
+    for qual in ["hero", "game", "draft"] {
+        for idx in (0..targets.len()).rev() {
+            for art in [Realistic, Styled, Cartoony] {
+                cells.push((idx, art, qual));
             }
         }
     }
-    assert_eq!(cells_checked, targets.len() * 9);
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next_idx = AtomicUsize::new(0);
+    let cells_checked = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(cells.len());
+    std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let targets = &targets;
+                let cells = &cells;
+                let next_idx = &next_idx;
+                let cells_checked = &cells_checked;
+                s.spawn(move || {
+                    loop {
+                        let ci = next_idx.fetch_add(1, Ordering::Relaxed);
+                        if ci >= cells.len() {
+                            break;
+                        }
+                        let (idx, art, qual) = cells[ci];
+                        let (gen, spec) = &targets[idx];
+                        let m = make_raw(gen, spec.clone(), art, qual);
+                        assert!(!m.parts.is_empty(), "{gen} [{}/{}]: empty parts", art.as_str(), qual);
+                        let mr = shape::csg::merge_with_identity(m.parts.clone(), &m.motions, &m.separables(), &m.regions())
+                            .unwrap_or_else(|e| panic!("{gen} [{}/{}]: merge failed: {e}", art.as_str(), qual));
+                        assert!(mr.not_merged.is_empty(), "{gen} [{}/{}]: not_merged={:?}", art.as_str(), qual, mr.not_merged);
+                        for p in &mr.parts {
+                            assert!(p.faults().is_empty(), "{gen} [{}/{}] {}: {:?}", art.as_str(), qual, p.name, p.faults());
+                        }
+                        let use_atlas = !matches!(art, Realistic);
+                        let opts = shape::ExportOpts {
+                            art_style: art,
+                            atlas: use_atlas,
+                            godot: true,
+                            collision: true,
+                            motions: mr.motions.clone(),
+                            ..Default::default()
+                        };
+                        let bytes = shape::glb_export_regions(&mr.parts, &m.ports, &[], &opts, &mr.regions);
+                        let glb = parse_glb_bytes(&bytes);
+                        let doc_str = glb.to_string();
+                        assert!(doc_str.contains("TEXCOORD_2") && doc_str.contains("TEXCOORD_3"), "{gen} [{}/{}]: missing Godot UV channels", art.as_str(), qual);
+                        if !mr.motions.is_empty() {
+                            let mot_cnt = glb["nodes"].as_array().unwrap().iter()
+                                .filter(|n| n["name"].as_str().is_some_and(|s| s.starts_with("MOTION_") && !s.ends_with("-colonly")))
+                                .count();
+                            assert_eq!(mot_cnt, mr.motions.len(), "{gen} [{}/{}]: MOTION_* node count mismatch", art.as_str(), qual);
+                        }
+                        cells_checked.fetch_add(1, Ordering::Relaxed);
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+    });
+    assert_eq!(cells_checked.load(Ordering::Relaxed), cells.len());
 }
 
 #[test]

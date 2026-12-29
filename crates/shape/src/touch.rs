@@ -191,7 +191,7 @@ pub fn assembly_connected(parts: &[Part], separable: &[&str], max_gap_mm: f64) -
     Ok(())
 }
 
-fn min_distance_bvh(a: &Part, ba: &crate::bvh::MeshBvh, b: &Part, bb: &crate::bvh::MeshBvh) -> f64 {
+pub(crate) fn min_distance_bvh(a: &Part, ba: &crate::bvh::MeshBvh, b: &Part, bb: &crate::bvh::MeshBvh) -> f64 {
     if a.v.is_empty() || b.v.is_empty() {
         return f64::MAX;
     }
@@ -529,19 +529,21 @@ pub fn attachment_connected(
     if dependents.is_empty() {
         return Err(format!("attachment_connected: no dependent parts matched prefixes {dependent_prefixes:?}"));
     }
+    let anc_bvhs: Vec<crate::bvh::MeshBvh> = anchors.iter().map(|a| crate::bvh::MeshBvh::from_part(a)).collect();
     for dep in dependents {
         let comps = dep.connected_components();
         if comps.is_empty() {
             return Err(format!("attachment_connected: dependent `{}` has no triangles", dep.name));
         }
         for comp in comps {
+            let comp_bvh = crate::bvh::MeshBvh::from_part(&comp);
             let mut best_gap = f64::MAX;
             let mut ok = false;
-            for &anc in &anchors {
+            for (ai, &anc) in anchors.iter().enumerate() {
                 if let Some(zone) = attachment_zone_fn {
                     if !zone(anc, &comp) { continue; }
                 }
-                let d = min_distance(anc, &comp);
+                let d = min_distance_bvh(anc, &anc_bvhs[ai], &comp, &comp_bvh);
                 best_gap = best_gap.min(d);
                 if d <= max_gap_mm {
                     ok = true;
