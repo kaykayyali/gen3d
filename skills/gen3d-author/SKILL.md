@@ -28,9 +28,12 @@ last-reviewed: 2026-12-29
    - Support `detail_level()` `0`/`1`/`2`, all three art styles (`realistic`, `styled`, `cartoony`), `--atlas`, `--godot`, and `--collision` (plus `gen3d.collision/1` sidecar `<= 0.1 m` surface-gap audit).
    - Use built-in Rust geometry kernels from Rhai when appropriate: `extrude`, `extrude_beveled`, `profile_sweep`, `loft_frames`, `faceted_solid`, `branch_skeleton`, `drape_sheet`/`drape_canopy`, and `K9` `text_mesh(name, mat, text, height_mm, depth_mm[, tracking])` for raised signage lettering.
    - Declare moving parts with `m.turns` / `m.slides` (and `moves` in `help()`) so rigid merges keep kinematic clearance intact.
+   - Keep semantic material budgets lean (`<= 5-6` materials per source part with explicit `of` substances from `materials.yaml`; never split identical paint surfaces per panel).
+   - Emit typed `Port`s (`kind`, `size`, `gender`) and clear tangent `Site`s computed from exact geometry.
+   - Make Rust validators fail loudly with actionable `Err(String)` messages naming the offending metric and limit.
    - Merge rigid same-material parts cleanly so `not_merged` is empty and assemblies pass `shape::touch` connectivity (`assembly_connected`).
 
-4. **Verify sequentially** (run one Cargo writer at a time on Windows):
+4. **Verify sequentially** (one Cargo writer at a time on Windows; set `CARGO_INCREMENTAL=0` and pass `-j 4`):
    ```sh
    cargo test --test briefs
    cargo test --test sweep -- <generator>

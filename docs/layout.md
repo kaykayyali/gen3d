@@ -23,7 +23,8 @@ docs/runbooks/) is always allowed. Declare everything else below. Maintainer app
 | `packs/` | declarative asset-pack manifests built by `gen3d pack` |
 | `docs/briefs/` | what each new generator is for, answered with Kay before it is built (#4) |
 | `docs/retro.json` | retro fixes, each with its prediction and check |
-| `skills/` | agent skills (`SKILL.md`) for using, authoring, and reviewing with `gen3d` |
+| `agents/` | cross-harness agent role definitions (`gen3d-architect`, `gen3d-coder`, `gen3d-tester`) |
+| `skills/` | agent skills (`SKILL.md`) for architecture, using, authoring, and reviewing with `gen3d` |
 
 ```docs-layout
 allow:
@@ -38,6 +39,7 @@ allow:
   - docs/asset-pack-catalog.md
   - docs/briefs/**
   - docs/retro.json
+  - agents/**
   - skills/**
 exempt-frontmatter:
 legacy-below: 0
