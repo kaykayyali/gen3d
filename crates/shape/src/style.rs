@@ -1,5 +1,5 @@
 //! Independent artistic style policy (separate from thematic `style` in `compose` and geometric `quality` chord tolerance).
-//! Realistic preserves exact existing gen3d behavior; Styled targets crisp faceted low-poly (Animpic/Synty);
+//! Realistic preserves exact existing gen3d behavior; Styled targets crisp faceted low-poly;
 //! Cartoony targets smooth chunky stylized silhouettes.
 use std::cell::Cell;
 

@@ -1,14 +1,14 @@
 ﻿---
-purpose: 18-pack Godot 4 mega polygon capability benchmark mapping real-world genres to gen3d kernels, reusable sub-assemblies, and pipeline waves
+purpose: 18-genre 3D asset capability benchmark mapping real-world genres to gen3d kernels, reusable sub-assemblies, and pipeline waves
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-28
 ---
-# Best of GODOT 4 Mega Polygon Assets Bundle — `gen3d` Capability & Decomposition Benchmark
+# 18-Genre 3D Asset Capability & Decomposition Benchmark
 
-> **Role of this document (`docs/decisions/D-14-agent-asset-pipeline-vision.md`)**: This catalog is a **requirements and decomposition benchmark**, *not* a list of 400 bespoke scripts to hand-code into `gen3d`. Its job is to surface the minimal set of **geometry kernels, reusable sub-assemblies, construction knowledge, stylization rules, and pack/export capabilities** needed so any agent can compose AAA assets across all 18 genres on demand.
+> **Role of this document (`docs/decisions/D-14-agent-asset-pipeline-vision.md`)**: This catalog is a **requirements and decomposition benchmark**, *not* a list of 400 bespoke scripts to hand-code into `gen3d`. Its job is to surface the minimal set of **geometry kernels, reusable sub-assemblies, construction knowledge, stylization rules, and genre/export capabilities** needed so any agent can compose AAA assets across all 18 genres on demand.
 
-Source: Humble Bundle **"Best of GODOT 4 Mega Polygon Assets Bundle"** (18 Animpic Studio packs, ~4,400+ low-poly models) mapped against `gen3d`.
+Scope: 18 representative game-asset genres (~4,400+ low-poly archetypes) mapped against `gen3d`.
 
 ## Summary Scoreboard
 
@@ -20,7 +20,7 @@ Source: Humble Bundle **"Best of GODOT 4 Mega Polygon Assets Bundle"** (18 Animp
 | **Shipped style & export modes** | `--art-style realistic \| styled \| cartoony`, embedded 512Ã—512 Palette Gradient Atlas, `--godot` (`TEXCOORD_2`/`TEXCOORD_3` shader masks, clean `COLOR_0`, free `TEXCOORD_1`), opt-in `--collision` (`-colonly` AABB), lossless recipe replay, pivoted `MOTION_*_turn\|slide` nodes |
 | **Shipped Wave E organic/fabric kernels (`crates/shape/src/organic.rs`)** | `K6` `faceted_solid`, `K7` `tapered_tube` / `branch_skeleton`, `K8` `drape_sheet` / `drape_canopy` (all closed manifold, exposed to Rhai) |
 | **Remaining optional kernel** | Optional `K9` `text_mesh` (extruded 3D signage glyphs) |
-| **Buildable right now (0 new Rust kernels)** | **Waves Aâ€“D** (~75â€“80% of all bundle archetypes) |
+| **Buildable right now (0 new Rust kernels)** | **Waves Aâ€“D** (~75â€“80% of all genre archetypes) |
 
 > **Status Legend**
 > - **`Built`** â€” Existing `gen3d` generator(s) already cover this archetype (exact script/crate names listed).
@@ -32,38 +32,38 @@ Source: Humble Bundle **"Best of GODOT 4 Mega Polygon Assets Bundle"** (18 Animp
 
 ---
 
-## 1. Bundle Pack Inventory (All 18 Packs)
+## 1. Genre Inventory (All 18 Genres)
 
-| # | Pack Name (Animpic Studio) | Est. Models | MSRP | Core Domain & Categories | Current `gen3d` Coverage |
-|---|---|---:|---:|---|---|
-| 1 | **POLY - Megapolis City Pack** | 800+ | \$59.99 | City props (254), landscape (89), roads (82), text/signs (62), railway depot (57), buildings (43), farm (36), vehicles (35), airport (31), fences (29), tech (29), sea (24), racing track (22), sea port (20) | **Low** (~10% â€” frontage kit & hydrants/pipes started; needs roofs, roads, rails, vehicles, signs) |
-| 2 | **POLY - Survival Subway** | 500+ | \$44.99 | Exteriors (68), addons (67), items/props (103), walls/floors (47), pipes (44), tunnels (41), doors/windows (35), train modular (20), wires (20), stairs (14), platforms (13) | **Medium-Low** (~25% â€” pipes, valves, doors, lamps, switchboards, floors, wall bays built) |
-| 3 | **POLY - Mega Sci-Fi Sandbox** | 500+ | \$29.99 | Mineral/crystal deposits (75), conveyors (43), interior (43), alien nature (40), transitions (30), lab (25), modular habitats (17), vehicles/misc (7+) | **Low** (~12% â€” kit panels, ducts, tanks, lamps exist; crystals/alien flora need `K6`/`K7`) |
-| 4 | **POLY - Mega Survival Construction Kit** | 465 | \$44.99 | Modular wood/masonry/metal building parts (321), interior/exterior furnishings (80), props (48), environment elements (16) | **Medium-Low** (~20% â€” modular warehouse bays, clerestory windows, shutters, awnings, downspouts, floors built) |
-| 5 | **POLY - New York City** | 387 | \$44.99 | Modular facades, curved/straight walls, fire escapes, trims, balconies, roofs (268); street/rooftop props, water tanks, AC, awnings, road segments (119) | **Medium-Low** (~22% â€” wall bays, windows, awnings, downspouts, water tank, hydrant built; needs brick bays, roofs, fire escapes) |
-| 6 | **POLY - Nature Pack** | 364 | \$34.99 | Rocks/boulders/cliffs (235), grass/flowers/mushrooms (64), trees (41), trunks/stumps (14), bushes (11), clouds (9) | **0%** (needs Wave E: `K6` + `K7`) |
-| 7 | **POLY - Mega Survival Kit** | 310â€“370 | \$44.99 | Survival props/camps/tents/containers/meds/comms (227+), weapon attachments (54), melee/tools (15), firearms (14) | **Low** (~10% â€” drums, cans, rag, lamps, tools started) |
-| 8 | **POLY - Farm** | 297 | \$19.99 | Barns, farmhouses, silos, greenhouses, windmills, water towers, sheds, crops, hay bales, soil tiles, fences, rural vehicles & tools | **Low** (~8% â€” tank/awning/spoked wheel foundations only) |
-| 9 | **POLY - Mega Weapons Kit Modular** | 294 | \$34.99 | Weapon attachments/rails/scopes/barrels/stocks (111), ammo/mags/boxes (102), firearms (32), armory props (29), melee (11), explosives (9) | **0%** (**Ready Now** â€” Wave C via typed `Port`s + `extrude` + `loft_frames` + `lathe`) |
-| 10 | **POLY - Mega Survival Food** | 232 | \$19.99 | Canned goods (open/closed), MREs/cartons, fruits, vegetables, meats/fish, bottles/jugs/cans, cooking pots/camp grills | **Low** (~5% â€” grease can/turned primitives; produce needs `K6`) |
-| 11 | **POLY - Mega Survival Tools** | 219 | \$29.99 | Hand & power tools (70), workshop gear/machines/generators (50), cargo/raw materials (35), utility melee/hardware/lighting (25+) | **Medium** (~35% â€” work bench, tool board, pump, dynamo, oil engine, winch, lamps, grease can, rag built) |
-| 12 | **POLY - Workshop** | 212 | \$29.99 | Modular garage/shop building shells, workbenches, tools, diesel generators, barrels, pallets, utilities, cables/pipes, living furniture | **High** (~55% â€” frontage shell, shutter, window, awning, downspout, bench, shelf, lockers, drums, lamps, pipes, radiators, fire gear built) |
-| 13 | **POLY - Mega Survival Medical Kit** | ~190 | \$19.99 | Field hospital tents, isolation room modules, hospital beds, wheelchairs, monitors, IV stands, lab equipment, first-aid kits, meds, syringes | **Low** (~8% â€” `bed_frame`, `tube_frame`, `spoked_wheel`, `kit` panels exist) |
-| 14 | **POLY - Military Shooting Range** | 168 | \$14.99 | Guard towers, range modules, modular buildings, perimeter fences/barriers, targets, planning tables, tire stacks, ladders, lighting, tactical rifles | **Low** (~12% â€” modular bay, lamps, ducts, fire gear, winch exist) |
-| 15 | **POLY - Houses** | 92 | â€” | Residential/commercial/apartment buildings (68), streets/sidewalks/lights (18), passenger/utility vehicles + helicopter (6) | **Low** (~10% â€” wall/window/awning core ready; needs pitched roofs, roads, vehicles) |
-| 16 | **POLY - Lite Halloween** | 69 | â€” | Spooky buildings/towers (18), graveyard fences/gates/paths (11), pumpkins/gravestones/trees/ghosts/props (40) | **0%** (graveyard fences/stones ready now; pumpkins/trees need `K6`/`K7`) |
-| 17 | **POLY - Medieval Camp** | 47 | â€” | Swords/spears/axes/shields/helmets/racks (19), round tents/awnings/canopies, carts/wagons, crates/barrels/chests/baskets/campfires (28) | **Low** (~5% â€” `spoked_wheel`, `tube_frame`, `rag` exist; tents need `K8`) |
-| 18 | **POLY - Survival Vehicles Kit** | 19 | \$14.99 | Tanker trucks, armored ambulance, pickups/cars/off-roaders, plus improvised timber/plate armor, window grilles, cages, spiked bumpers | **0%** (**Ready Now** â€” Wave D via `loft_frames` + `extrude` + `mirrored` + `spoked_wheel`) |
+| # | Genre | Est. Archetypes | Core Domain & Categories | Current `gen3d` Coverage |
+|---|---|---:|---|---|
+| 1 | **Megapolis City** | 800+ | City props (254), landscape (89), roads (82), text/signs (62), railway depot (57), buildings (43), farm (36), vehicles (35), airport (31), fences (29), tech (29), sea (24), racing track (22), sea port (20) | **Low** (~10% â€” frontage kit & hydrants/pipes started; needs roofs, roads, rails, vehicles, signs) |
+| 2 | **Survival Subway** | 500+ | Exteriors (68), addons (67), items/props (103), walls/floors (47), pipes (44), tunnels (41), doors/windows (35), train modular (20), wires (20), stairs (14), platforms (13) | **Medium-Low** (~25% â€” pipes, valves, doors, lamps, switchboards, floors, wall bays built) |
+| 3 | **Sci-Fi Sandbox** | 500+ | Mineral/crystal deposits (75), conveyors (43), interior (43), alien nature (40), transitions (30), lab (25), modular habitats (17), vehicles/misc (7+) | **Low** (~12% â€” kit panels, ducts, tanks, lamps exist; crystals/alien flora need `K6`/`K7`) |
+| 4 | **Survival Construction** | 465 | Modular wood/masonry/metal building parts (321), interior/exterior furnishings (80), props (48), environment elements (16) | **Medium-Low** (~20% â€” modular warehouse bays, clerestory windows, shutters, awnings, downspouts, floors built) |
+| 5 | **Urban / NYC** | 387 | Modular facades, curved/straight walls, fire escapes, trims, balconies, roofs (268); street/rooftop props, water tanks, AC, awnings, road segments (119) | **Medium-Low** (~22% â€” wall bays, windows, awnings, downspouts, water tank, hydrant built; needs brick bays, roofs, fire escapes) |
+| 6 | **Nature & Biomes** | 364 | Rocks/boulders/cliffs (235), grass/flowers/mushrooms (64), trees (41), trunks/stumps (14), bushes (11), clouds (9) | **0%** (needs Wave E: `K6` + `K7`) |
+| 7 | **Survival Camp & Gear** | 310â€“370 | Survival props/camps/tents/containers/meds/comms (227+), weapon attachments (54), melee/tools (15), firearms (14) | **Low** (~10% â€” drums, cans, rag, lamps, tools started) |
+| 8 | **Farm & Rural** | 297 | Barns, farmhouses, silos, greenhouses, windmills, water towers, sheds, crops, hay bales, soil tiles, fences, rural vehicles & tools | **Low** (~8% â€” tank/awning/spoked wheel foundations only) |
+| 9 | **Modular Weapons** | 294 | Weapon attachments/rails/scopes/barrels/stocks (111), ammo/mags/boxes (102), firearms (32), armory props (29), melee (11), explosives (9) | **0%** (**Ready Now** â€” Wave C via typed `Port`s + `extrude` + `loft_frames` + `lathe`) |
+| 10 | **Survival Food & Drink** | 232 | Canned goods (open/closed), MREs/cartons, fruits, vegetables, meats/fish, bottles/jugs/cans, cooking pots/camp grills | **Low** (~5% â€” grease can/turned primitives; produce needs `K6`) |
+| 11 | **Survival Tools** | 219 | Hand & power tools (70), workshop gear/machines/generators (50), cargo/raw materials (35), utility melee/hardware/lighting (25+) | **Medium** (~35% â€” work bench, tool board, pump, dynamo, oil engine, winch, lamps, grease can, rag built) |
+| 12 | **Industrial Workshop** | 212 | Modular garage/shop building shells, workbenches, tools, diesel generators, barrels, pallets, utilities, cables/pipes, living furniture | **High** (~55% â€” frontage shell, shutter, window, awning, downspout, bench, shelf, lockers, drums, lamps, pipes, radiators, fire gear built) |
+| 13 | **Field Medical** | ~190 | Field hospital tents, isolation room modules, hospital beds, wheelchairs, monitors, IV stands, lab equipment, first-aid kits, meds, syringes | **Low** (~8% â€” `bed_frame`, `tube_frame`, `spoked_wheel`, `kit` panels exist) |
+| 14 | **Military Shooting Range** | 168 | Guard towers, range modules, modular buildings, perimeter fences/barriers, targets, planning tables, tire stacks, ladders, lighting, tactical rifles | **Low** (~12% â€” modular bay, lamps, ducts, fire gear, winch exist) |
+| 15 | **Residential Houses** | 92 | Residential/commercial/apartment buildings (68), streets/sidewalks/lights (18), passenger/utility vehicles + helicopter (6) | **Low** (~10% â€” wall/window/awning core ready; needs pitched roofs, roads, vehicles) |
+| 16 | **Halloween / Spooky** | 69 | Spooky buildings/towers (18), graveyard fences/gates/paths (11), pumpkins/gravestones/trees/ghosts/props (40) | **0%** (graveyard fences/stones ready now; pumpkins/trees need `K6`/`K7`) |
+| 17 | **Medieval Camp** | 47 | Swords/spears/axes/shields/helmets/racks (19), round tents/awnings/canopies, carts/wagons, crates/barrels/chests/baskets/campfires (28) | **Low** (~5% â€” `spoked_wheel`, `tube_frame`, `rag` exist; tents need `K8`) |
+| 18 | **Survival Vehicles** | 19 | Tanker trucks, armored ambulance, pickups/cars/off-roaders, plus improvised timber/plate armor, window grilles, cages, spiked bumpers | **0%** (**Ready Now** â€” Wave D via `loft_frames` + `extrude` + `mirrored` + `spoked_wheel`) |
 
 ---
 
-## 2. Master Object Table (Bundle Catalog + Logical Additions)
+## 2. Master Archetype Table (18 Genres + Logical Additions)
 
 All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d`).
 
 ### A. Architecture & Modular Buildings
 
-| Object / Archetype | Pack(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
+| Object / Archetype | Genre(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
 |---|---|---|---|---|---|
 | Modular Wall (Solid / Interior / Exterior) | NYC, Construction, Workshop, Subway, Range, Med | `4000 Ã— 200â€“250 Ã— 3000â€“3600` | Straight wall bay; wood, brick, concrete, corrugated metal, tiled metro; intact + breached variants | `B1` arch_bay | **Built** (`workshop_wall_bay` â€” Panel B corrugated + concrete dado + I-beam; brick/wood/breached variants Ready Now) |
 | Wall with Window / Door / Garage Opening | NYC, Construction, Workshop, Subway, Houses | `4000 Ã— 200â€“250 Ã— 3000â€“3600` | Wall bay with framed cutout(s), sill/lintel, optional boarded/barred overlay | `B1` arch_bay | **Built** (`workshop_wall_bay`: `clerestory`, `shutter`, `door_window`) |
@@ -76,7 +76,7 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 | Prefab Multi-Story Building / Skyscraper | Megapolis, NYC, Houses, Halloween | `12000 Ã— 12000 Ã— 12000â€“60000` | Stacked modular bays + ground storefront + cornice + rooftop mechanicals | `B1`+`B2` (composed) | **Ready Now** (scene composition of bays + roofs) â€” Wave A1 |
 | Agricultural Barn / Shed / Silo / Windmill | Farm, Megapolis | `10000 Ã— 16000 Ã— 7500` (barn); `Ã˜4500 Ã— 12000` (silo) | Timber-framed barn, cylindrical grain silo + conical cap, lattice windmill + bladed rotor | `B1`+`B2`+`B6`+`B7` | **Ready Now** (`lathe` + `tube_frame` + bays) â€” Wave A1/D |
 | Guard Tower / Water Tower / Hangar | Range, Farm, NYC, Megapolis | `3000 Ã— 3000 Ã— 9000` (tower); `24000 Ã— 30000 Ã— 10000` (hangar) | Braced four-leg frame + platform cabin or elevated tank; vaulted steel hangar | `B7`+`B1`+`B6` | **Ready Now** (`riveted_tank` + `tube_frame` + roof vault) â€” Wave A1 |
-| Residential / Shop / Security / Bulkhead Door | All building packs | `900 Ã— 50 Ã— 2100` (single); `1800 Ã— 80 Ã— 2200` (double) | Hinged leaf in jamb frame, handle/bar/wheel lock, swings 0â€“180Â° | `B3` opening | **Built** (`casemate_door`, `hinged_panel`, `niche_frame`) |
+| Residential / Shop / Security / Bulkhead Door | All building genres | `900 Ã— 50 Ã— 2100` (single); `1800 Ã— 80 Ã— 2200` (double) | Hinged leaf in jamb frame, handle/bar/wheel lock, swings 0â€“180Â° | `B3` opening | **Built** (`casemate_door`, `hinged_panel`, `niche_frame`) |
 | Garage / Roll-Up / Sliding Barn Door | Workshop, Farm, Subway | `2600â€“3200 Ã— 120â€“250 Ã— 2700â€“2800` | Slatted sectional/roller shutter in tracks or sliding plank leaf on top rail | `B3` opening | **Built** (`roller_shutter` â€” sliding curtain `MOTION_0_slide`, switch/chain hoist; barn door variant Ready Now) |
 | Window (Sash / Storefront / Arched / Barred) | NYC, Houses, Construction, Subway, Halloween | `1200â€“2800 Ã— 150â€“250 Ã— 900â€“1600` | Mullioned frame, recessed glass pane, sill, shutters or iron security bars / planks | `B3` opening | **Built** (`factory_window` â€” multi-pane + `MOTION_0_turn` awning vent; arched/barred variants Ready Now) |
 | Staircase (Straight / L / U / Spiral) | NYC, Construction, Subway, Workshop | `1200 Ã— 3600 Ã— 3000â€“3600` | Stringers, risers, treads, landings, handrails; concrete, steel grate, or timber | `B4` stair_ladder | **Ready Now** (`extrude` stringer + `profile_sweep` rail + `mirrored`) â€” Wave A2 |
@@ -90,7 +90,7 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 
 ### B. Civil Infrastructure, Transit & Perimeter
 
-| Object / Archetype | Pack(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
+| Object / Archetype | Genre(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
 |---|---|---|---|---|---|
 | Road Segment (Straight / Curve / T / X / Highway) | Megapolis, NYC, Houses | `8000 Ã— 8000 Ã— 200` (2-lane) | Crowned asphalt profile, lane markings, raised concrete curbs, sidewalk aprons, crosswalks | `B5` path_segment | **Ready Now** (`profile_sweep` + `extrude`) â€” Wave A3 |
 | Racing Track Segment, Curbs & Tire Wall | Megapolis | `12000 Ã— 8000 Ã— 300` | Painted apex rumble strips, catch fencing, stacked tire barriers, overhead start/finish gantry | `B5`+`B12` | **Ready Now** (`profile_sweep` + `lathe` tires) â€” Wave A3 |
@@ -109,7 +109,7 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 
 ### C. Vehicles & Transport
 
-| Object / Archetype | Pack(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
+| Object / Archetype | Genre(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
 |---|---|---|---|---|---|
 | Passenger Car / Sedan / Hatchback / Taxi | Megapolis, Houses, Survival Vehicles | `1800 Ã— 4500 Ã— 1450` | Sculpted low-poly body shell, wheel wells, 4 wheels, cabin greenhouse, bumpers, lights | `B9` vehicle_chassis | **Ready Now** (`loft_frames` + `extrude` + `mirrored` + `spoked_wheel`) â€” Wave D |
 | Pickup Truck / Utility SUV / Off-Roader | Survival Vehicles, Farm, Houses, Megapolis | `1950 Ã— 5200 Ã— 1850` | Cab + open cargo bed (or SUV), lifted suspension, spare tire, roll bar | `B9` vehicle_chassis | **Ready Now** â€” Wave D |
@@ -127,7 +127,7 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 
 ### D. Sci-Fi, Industrial & Workshop Machinery
 
-| Object / Archetype | Pack(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
+| Object / Archetype | Genre(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
 |---|---|---|---|---|---|
 | Conveyor Belt, Roller, Curve & Splitter | Sci-Fi | `1000 Ã— 2000 Ã— 900` | Modular side rails, legs, rollers/belt bed, 90Â° curves, inclines, sorting gates | `B5`+`B8` | **Ready Now** (`profile_sweep` + `rod` arrays) â€” Wave D |
 | Diesel Generator / Compressor / Pump Set | Workshop, Tools, Subway, Sci-Fi | `1400 Ã— 800 Ã— 1100` | Skid frame, engine block, radiator, fuel tank, exhaust muffler, control panel | `B8` machine_unit | **Built** (`pump_set`, `oil_engine_set`, `borehole_pump`, `dynamo`, `silencer`, `day_tank`, `air_vessel`, `plunger_drive`, `hand_winch`) |
@@ -141,7 +141,7 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 
 ### E. Furniture, Medical & Interior Fixtures
 
-| Object / Archetype | Pack(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
+| Object / Archetype | Genre(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
 |---|---|---|---|---|---|
 | Workbench + Vise + Pegboard | Workshop, Tools, Construction | `1800 Ã— 750 Ã— 900` | Heavy timber/steel frame, lower shelf, bolted bench vise, perforated tool board | `B7`+`B8` | **Built** (`work_bench`, `tool_board`) |
 | Industrial Shelving / Weapon Rack / Locker Row | Workshop, Weapons, Med, Subway | `1200 Ã— 500 Ã— 2000` | Slotted angle/tube uprights, shelves or rifle slots; vented sheet-steel locker doors | `B7`+`B6` | **Built** (`store_shelf`, `locker_row`; gun rack Ready Now) â€” Wave B |
@@ -159,10 +159,10 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 
 ### F. Containers, Barrels, Cargo & Storage
 
-| Object / Archetype | Pack(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
+| Object / Archetype | Genre(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
 |---|---|---|---|---|---|
 | Shipping Container (20ft / 40ft) | Tools, Megapolis, Range, Subway | `2438 Ã— 6058 Ã— 2591` | Corrugated steel walls, corner castings, double end doors with locking rods (open/closed) | `B6` vessel_box | **Ready Now** (`corrugated_wall_band` + `mirrored` + `m.turns`) â€” Wave B |
-| Wooden Crate, Pallet & Banded Chest | All packs | `800 Ã— 800 Ã— 800` (crate); `1200 Ã— 800 Ã— 144` (pallet) | Corner posts, slatted/solid planks, diagonal bracing; arched/flat-lid chest + iron straps | `B6` vessel_box | **Ready Now** (`extrude` + `profile_sweep` + `m.turns`) â€” Wave B |
+| Wooden Crate, Pallet & Banded Chest | All genres | `800 Ã— 800 Ã— 800` (crate); `1200 Ã— 800 Ã— 144` (pallet) | Corner posts, slatted/solid planks, diagonal bracing; arched/flat-lid chest + iron straps | `B6` vessel_box | **Ready Now** (`extrude` + `profile_sweep` + `m.turns`) â€” Wave B |
 | Metal Drum / Oil Barrel & Wooden Barrel | Workshop, Tools, Survival, Subway, Medieval, Farm | `Ã˜580 Ã— 880` (drum); `Ã˜600 Ã— 900` (wood) | Rolled chime ribs, bung caps; bilged stave profile + iron hoops | `B6` vessel_box | **Built** (`oil_drums` steel drums + stand; wooden stave barrel Ready Now) â€” Wave B |
 | Fuel Jerrycan & Pressurized Gas Cylinder | Workshop, Tools, Survival, Sci-Fi | `340 Ã— 165 Ã— 470` (can); `Ã˜230 Ã— 1350` (cylinder) | Stamped X-rib steel can + triple handle + spout; domed tank + neck ring + valve | `B6` vessel_box | **Ready Now** (`extrude` + `lathe` + `tube`) â€” Wave B |
 | First-Aid Box, Ammo Case & Toolbox | Med, Weapons, Tools, Survival | `320 Ã— 200 Ã— 120` to `480 Ã— 240 Ã— 220` | Clamshell hinged case, carry handle, clasps, embossed cross/stencil | `B6` vessel_box | **Partial** (`hose_box`, `gen-case` built; toolbox/ammo/med variants Ready Now) â€” Wave B |
@@ -171,7 +171,7 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 
 ### G. Weapons, Attachments, Tools & Tactical Props
 
-| Object / Archetype | Pack(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
+| Object / Archetype | Genre(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
 |---|---|---|---|---|---|
 | Modular Firearms (Pistol, SMG, Shotgun, AR, LMG, Sniper, Launcher) | Weapons, Survival Kit, Range | `35 Ã— 210 Ã— 140` to `75 Ã— 1150 Ã— 240` | Receiver with typed ports (`barrel_lug`, `muzzle`, `top_rail`, `magwell`, `stock_tang`, `grip`) | `B10` modular_weapon | **Ready Now** (`extrude` + `loft_frames` + typed `Port`s) â€” Wave C |
 | Weapon Attachments (Scopes, Barrels, Stocks, Grips, Muzzles, Bipods, Lights) | Weapons, Survival Kit, Range | `40 Ã— 150 Ã— 55` (scope); `Ã˜35 Ã— 180` (suppressor) | Snap-on rail/thread modules: optics, suppressors, brakes, foregrips, laser pods | `B10` modular_weapon | **Ready Now** (`lathe` + `extrude` + `profile_sweep`) â€” Wave C |
@@ -186,7 +186,7 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 
 ### H. Food, Drink & Medical Consumables
 
-| Object / Archetype | Pack(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
+| Object / Archetype | Genre(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
 |---|---|---|---|---|---|
 | Tin Cans & Soda Cans (Closed / Open) | Food, Survival Kit | `Ã˜75 Ã— 110` (food); `Ã˜66 Ã— 122` (soda) | Ribbed/smooth turned cylinder, rolled rim, optional hinged peeled lid | `B12` small_prop | **Ready Now** (`lathe` + `extrude`) â€” Wave C |
 | Bottles, Jars, Jugs, Flasks & Beakers | Food, Med, Sci-Fi | `Ã˜75 Ã— 240` (bottle); `Ã˜110 Ã— 180` (Erlenmeyer) | Lathe-turned glass/plastic profile, screw neck/cap, liquid fill level, handle | `B12` small_prop | **Ready Now** (`lathe` + `hollow_tube`) â€” Wave C |
@@ -197,7 +197,7 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 
 ### I. Nature, Crops, Terrain & Seasonal Props
 
-| Object / Archetype | Pack(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
+| Object / Archetype | Genre(s) | Dimensions (mm) | Description & Key Features | Base Family | Status (`gen3d`) |
 |---|---|---|---|---|---|
 | Trees (Deciduous, Conifer, Dead, Alien) | Nature, Farm, Sci-Fi, Range, Halloween, Megapolis | `Ã˜3500â€“7000 Ã— 5000â€“14000` | Tapered branching trunk + faceted low-poly leaf canopy clusters or conifer cones | `B14` flora_plant | **Needs Kernel** (`K7` `branch_skeleton` + `K6` canopy blobs) â€” Wave E |
 | Fallen Logs, Stumps & Timber Piles | Nature, Farm, Tools, Range | `Ã˜350 Ã— 2500` (log); `Ã˜600 Ã— 500` (stump) | Tapered/flared root-butt cylinders with jagged split ends and bark ridges | `B14` flora_plant | **Needs Kernel** (`K7` + `K6`) â€” Wave E |
@@ -238,12 +238,12 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 
 ## 4. Recommended Remake Waves
 
-| Wave | New Rust Kernels | Subject Brief(s) to Run | Packs Unlocked Most |
+| Wave | New Rust Kernels | Subject Brief(s) to Run | Genres Unlocked Most |
 |---|---|---|---|
 | **Wave A1 â€” Roofs & Rooftop Gear** | **0** | Parapet flat roof, gabled/shed corrugated roof, skylight/hatch, rooftop AC unit, wooden rooftop water tank, eaves gutter (`4000 mm` bay snap) | Workshop, NYC, Construction, Houses |
 | **Wave A2 â€” Stairs, Fire Escapes & Ladders** | **0** | Straight/L industrial steel stair, NYC fire escape landing + drop ladder, caged wall ladder | NYC, Workshop, Subway, Military Range |
 | **Wave A3 â€” Streets, Transit & Perimeter** | **0** | Road straight/curve/T/X with curb & sidewalk, railway/subway track, chain-link/iron fence + Jersey barrier, street lamp + traffic signal, pillar hydrant + manhole, blank post/wall signs | Megapolis, NYC, Subway, Houses, Range |
 | **Wave B â€” Cargo, Containers & Furniture/Medical** | **0** | 20ft/40ft shipping container (open/closed doors), wooden crate + Euro pallet + chest, jerrycan + gas cylinder + dumpster + IBC tote, rolling tool cart, table/chair/desk, hospital bed + wheelchair + IV stand, scaffolding | Workshop, Tools, Survival, Medical, Megapolis, Range |
-| **Wave C â€” Modular Weapons, Hand Tools & Consumables** | **0** | Typed-port modular firearm receiver + scopes/suppressors/mags/stocks/grips, hand & power tools (hammer/wrench/axe/saw/drill/chainsaw/sword/shield), cans/bottles/flasks/syringes/grenades | Mega Weapons Kit, Survival Tools, Survival Food (non-produce), Medical, Medieval melee |
+| **Wave C â€” Modular Weapons, Hand Tools & Consumables** | **0** | Typed-port modular firearm receiver + scopes/suppressors/mags/stocks/grips, hand & power tools (hammer/wrench/axe/saw/drill/chainsaw/sword/shield), cans/bottles/flasks/syringes/grenades | Modular Weapons, Survival Tools, Survival Food (non-produce), Medical, Medieval melee |
 | **Wave D â€” Low-Poly Vehicles & Sci-Fi Sandbox** | **0** | Sedan/pickup/van/semi-tanker/subway car/forklift/cart + bolt-on armor grilles & plow rams; modular conveyors, angled sci-fi consoles, server racks, cryo pods | Survival Vehicles, Megapolis, Subway, Sci-Fi Sandbox |
-| **Wave E â€” Nature, Geology, Soft Forms & 3D Text** | **3â€“4 small kernels** (`K6`, `K7`, `K8`, optional `K9`) | Plane-clipped boulders/cliffs/crystals/terrain tiles/clouds, branching trees/stumps/crops, catenary tents/tarps/sandbags/sacks, produce/pumpkins, extruded 3D text signs | Nature Pack, Farm, Medieval tents, Food produce, Halloween, Sci-Fi crystals |
+| **Wave E â€” Nature, Geology, Soft Forms & 3D Text** | **3â€“4 small kernels** (`K6`, `K7`, `K8`, optional `K9`) | Plane-clipped boulders/cliffs/crystals/terrain tiles/clouds, branching trees/stumps/crops, catenary tents/tarps/sandbags/sacks, produce/pumpkins, extruded 3D text signs | Nature & Biomes, Farm, Medieval tents, Food produce, Halloween, Sci-Fi crystals |
