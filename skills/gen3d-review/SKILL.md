@@ -23,7 +23,7 @@ Run fast CPU proofs and previews before spending time on 2048px PBR bakes, follo
    ```
    Or preview in Blender via `review/studio.sh --preview [--room pale|dark|auto|studio|night] <model.glb> <out_dir>`.
    - For universal source parts, render a **4-genre `PREVIEW (unbaked)` contact sheet** showing real neighbor `Site`/`Port` snaps before baking.
-   - Use `dark`, `studio`, or `night` lighting when inspecting bare metal and glass (`pale` is default).
+   - Use `dark`, `studio`, or `night` lighting when inspecting bare metal and glass (`auto` is default in `review/studio.sh`, picking `dark` for metallic/glass models and `pale` otherwise).
    - Write to a stable `<out_dir>`: `gen3d render` and `review/studio.sh` rotate only the previous run into `prev/` (or `.prev.png`).
    - Run `review/blender.sh` for GPU Blender renders (set `LOOK_HOST` only when offloading to a remote host).
 

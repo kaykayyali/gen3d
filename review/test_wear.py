@@ -623,6 +623,55 @@ class Milestone1B(unittest.TestCase):
             f = bake.finishes([{"name": name, "extras": {"finish": {"made_of": made, "corrosion": False, "wear": {"rust": 0.9, "crevices": 0.5}}}, "pbrMetallicRoughness": {"metallicFactor": 0.5, "roughnessFactor": 0.5}}], {}, 1.0)
             self.assertEqual(f[name]["wear"].get("rust", 0.0), 0.0, f"{made} leaked rust")
 
+        # 7. AO crevices and grime stay active in marks with dark deposit colors (never 'under' silver steel),
+        #    while bare-metal crevices/grime cap metallic channel blend opacity to preserve metalness.
+        orig_layer_steps = bake.tc.layer_steps
+        try:
+            g_mat = {"name": "M_Galv", "extras": {"finish": {"class": "nonferrous", "corrosion": False, "made_of": "galvanized", "bump": {"pattern": "cells", "mm": 16, "amount": 0.14}, "vary": [{"pattern": "cells", "mm": 18, "shade": 1.13, "amount": 0.42}], "wear": {"crevices": 0.58, "grime": 0.25}}}, "pbrMetallicRoughness": {"baseColorFactor": [0.48, 0.50, 0.52, 1.0], "metallicFactor": 0.90, "roughnessFactor": 0.40}}
+            ci_mat2 = {"name": "M_CI", "extras": {"finish": {"class": "ferrous", "corrosion": True, "made_of": "cast_iron", "bump": {"pattern": "noise", "mm": 2.2, "amount": 0.55}, "wear": {"crevices": 0.75, "grime": 0.32}}}, "pbrMetallicRoughness": {"baseColorFactor": [0.10, 0.105, 0.11, 1.0], "metallicFactor": 0.72, "roughnessFactor": 0.58}}
+            fm = bake.finishes([g_mat, ci_mat2], {}, 0.5)
+            self.assertIn("crevices", fm["M_Galv"]["marks"])
+            self.assertIn("grime", fm["M_Galv"]["marks"])
+            g_steps = bake.grained(500.0)(fm["M_Galv"], Path("."), Path("."), {})
+            ci_steps = bake.grained(500.0)(fm["M_CI"], Path("."), Path("."), {})
+            # Galvanized maps 'cells' -> 'Voronoi'; cast_iron maps 'noise' height bump -> 'Pores'.
+            self.assertTrue(any(cid == "layer.fill.set" and p.get("procedural") == "Voronoi" for cid, p in g_steps), g_steps)
+            self.assertTrue(any(cid == "layer.fill.set" and p.get("channel") == "height" and p.get("procedural") == "Pores" for cid, p in ci_steps), ci_steps)
+            crev_fills = [p for cid, p in g_steps if cid == "layer.add.fill" and p.get("name") == "crevices"]
+            self.assertEqual(len(crev_fills), 1)
+            self.assertEqual(crev_fills[0]["color"], "#221b14")
+            self.assertEqual(crev_fills[0]["metallic"], 0.0)
+            met_caps = [p for cid, p in g_steps if cid == "layer.blending.set" and "metallic" in p.get("channels", {})]
+            self.assertTrue(len(met_caps) >= 2 and all(p["channels"]["metallic"]["opacity"] <= 0.25 for p in met_caps))
+        finally:
+            bake.tc.layer_steps = orig_layer_steps
+
+        # 8. Multi-primitive timber (horizontal beam + 45 deg diagonal brace) flags multi_angle and uses triplanar,
+        #    and micro_detail._prim_axis_info aligns TEXCOORD_1 along the 45 deg brace's SVD axis.
+        d2 = Path(self.dir.name) / "multi_timber"
+        d2.mkdir(parents=True, exist_ok=True)
+        horiz = box((-0.04, 0.0, 0.0), (0.04, 0.08, 0.90), n=1)
+        brace_raw = box((-0.035, -0.035, 0.0), (0.035, 0.035, 0.55), n=1)
+        c45, s45 = np.cos(np.pi / 4.0), np.sin(np.pi / 4.0)
+        R45 = np.array([[1.0, 0.0, 0.0], [0.0, c45, -s45], [0.0, s45, c45]])
+        diag = (brace_raw[0] @ R45.T + np.array([0.0, -0.20, 0.10]), brace_raw[1] @ R45.T)
+        mt_glb = multi_model(d2 / "arm.glb", [({"name": "M_Arm_Timber"}, [horiz]), ({"name": "M_Arm_Timber"}, [diag])])
+        # Put both nodes under same material name explicitly
+        taxes = bake.material_lay_axes(str(mt_glb))
+        self.assertTrue(taxes["M_Arm_Timber"]["multi_angle"])
+        self.assertFalse(taxes["M_Arm_Timber"]["cylindrical"])
+        tlay = bake._auto_lay({"pattern": "woodGrain", "mm": 42}, taxes["M_Arm_Timber"], 800.0)
+        self.assertEqual(tlay.get("projection"), "triplanar")
+        diag_pts = diag[0].reshape(-1, 3)
+        _, _, d_ctr, _, d_svd = micro_detail._prim_axis_info([tuple(p) for p in diag_pts])
+        self.assertIsNotNone(d_svd, "45 deg diagonal brace should produce SVD frame")
+        self.assertGreater(abs(np.dot(d_svd[0], np.array([0.0, -s45, c45]))), 0.98)
+        # Verify TEXCOORD_1 V follows diagonal brace axis cleanly (not world Y/Z).
+        b_tri = (tuple(diag[0][0][0]), tuple(diag[0][0][1]), tuple(diag[0][0][2]))
+        b_uvs, axis_id = micro_detail._metric_box_uv(b_tri, center=d_ctr, svd_frame=d_svd)
+        self.assertGreaterEqual(axis_id, 20)
+        self.assertEqual(len(b_uvs), 3)
+
     def test_wear_max_size_upsample_preserves_dimensions_and_shares(self):
         import os
         from PIL import Image

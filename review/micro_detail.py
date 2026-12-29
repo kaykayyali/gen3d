@@ -19,19 +19,19 @@ DEFAULT_TILE_PX = 512
 # Hero close-up finishes always receive crisp physical-scale micro-normal and micro-roughness detail even on
 # compact 150-300 mm plates, collars, and fittings where macro 2048 atlas Nyquist is already satisfied.
 HERO_DETAIL_SPECS = {
-    "galvanized":          {"pattern": "spangle",     "tile_mm": 38.0,  "cycles": 15, "strength": 0.22, "rough_delta": 0.09},
-    "cast_iron":           {"pattern": "cast_iron",   "tile_mm": 40.0,  "cycles": 12, "strength": 0.64, "rough_delta": 0.16},
+    "galvanized":          {"pattern": "spangle",     "tile_mm": 52.0,  "cycles": 11, "strength": 0.36, "rough_delta": 0.14},
+    "cast_iron":           {"pattern": "cast_iron",   "tile_mm": 44.0,  "cycles": 12, "strength": 0.72, "rough_delta": 0.18},
     "forged_steel":        {"pattern": "hammered",    "tile_mm": 48.0,  "cycles": 10, "strength": 0.52, "rough_delta": 0.14},
-    "anodized_aluminum":   {"pattern": "anodized",    "tile_mm": 32.0,  "cycles": 10, "strength": 0.30, "rough_delta": 0.09},
-    "powder_coat":         {"pattern": "orange_peel", "tile_mm": 24.0,  "cycles": 12, "strength": 0.30, "rough_delta": 0.08},
+    "anodized_aluminum":   {"pattern": "anodized",    "tile_mm": 36.0,  "cycles": 10, "strength": 0.34, "rough_delta": 0.11},
+    "powder_coat":         {"pattern": "orange_peel", "tile_mm": 28.0,  "cycles": 11, "strength": 0.32, "rough_delta": 0.09},
     "painted_sheet_steel": {"pattern": "orange_peel", "tile_mm": 28.0,  "cycles": 10, "strength": 0.24, "rough_delta": 0.07},
     "enamel":              {"pattern": "orange_peel", "tile_mm": 32.0,  "cycles": 10, "strength": 0.28, "rough_delta": 0.08},
     "safety_paint":        {"pattern": "orange_peel", "tile_mm": 28.0,  "cycles": 10, "strength": 0.28, "rough_delta": 0.08},
-    "wood":                {"pattern": "woodGrain",   "tile_mm": 120.0, "cycles": 10, "strength": 0.68, "rough_delta": 0.16},
+    "wood":                {"pattern": "woodGrain",   "tile_mm": 135.0, "cycles": 9,  "strength": 0.76, "rough_delta": 0.18},
     "sealed_hardwood":     {"pattern": "woodGrain",   "tile_mm": 120.0, "cycles": 8,  "strength": 0.48, "rough_delta": 0.12},
     "brushed_steel":       {"pattern": "brushed",     "tile_mm": 56.0,  "cycles": 10, "strength": 0.32, "rough_delta": 0.10},
     "ground_steel":        {"pattern": "brushed",     "tile_mm": 40.0,  "cycles": 12, "strength": 0.26, "rough_delta": 0.08},
-    "steel":               {"pattern": "brushed",     "tile_mm": 64.0,  "cycles": 10, "strength": 0.32, "rough_delta": 0.10},
+    "steel":               {"pattern": "brushed",     "tile_mm": 64.0,  "cycles": 10, "strength": 0.30, "rough_delta": 0.10},
     "brass":               {"pattern": "brushed",     "tile_mm": 48.0,  "cycles": 10, "strength": 0.28, "rough_delta": 0.10},
     "copper":              {"pattern": "brushed",     "tile_mm": 48.0,  "cycles": 10, "strength": 0.28, "rough_delta": 0.10},
     "rubber":              {"pattern": "rubber",      "tile_mm": 28.0,  "cycles": 10, "strength": 0.46, "rough_delta": 0.07},
@@ -107,7 +107,7 @@ def _spangle_maps(tile_px=DEFAULT_TILE_PX, cycles=10, slope_scale=1.0, seed=1337
     cid2, _ = _periodic_voronoi(n, rng, count=count * 2)
     # Each crystal gets a subtle constant tilted surface normal (flat facet!) so grazing light shimmers
     # gently across zinc crystals without reading as high-contrast camouflage.
-    tilt_amp = 0.048 * min(1.3, max(0.6, slope_scale * 0.65))
+    tilt_amp = 0.064 * min(1.3, max(0.6, slope_scale * 0.65))
     tx_tbl = rng.uniform(-tilt_amp, tilt_amp, size=count)
     ty_tbl = rng.uniform(-tilt_amp, tilt_amp, size=count)
     tx2_tbl = rng.uniform(-tilt_amp * 0.35, tilt_amp * 0.35, size=count * 2)
@@ -130,7 +130,7 @@ def _spangle_maps(tile_px=DEFAULT_TILE_PX, cycles=10, slope_scale=1.0, seed=1337
     nimg = Image.fromarray(np.clip(np.round(nrgb * 255.0), 0, 255).astype(np.uint8), mode="RGB")
 
     # Refined alternating crystalline roughness: subtle shimmering satin-vs-matte zinc facets.
-    r_tbl = rng.uniform(-0.48, 0.48, size=count)
+    r_tbl = rng.uniform(-0.58, 0.58, size=count)
     r2_tbl = rng.uniform(-0.14, 0.14, size=count * 2)
     r_raw = 0.5 + 0.36 * (r_tbl[cid] + r2_tbl[cid2]) + 0.08 * boundary
     rd = np.clip(np.round(r_raw * 255.0), 0, 255).astype(np.uint8)
@@ -334,9 +334,11 @@ def plan_micro_detail(finishes_map, per_mm, size, tile_px=DEFAULT_TILE_PX, macro
 
 
 def _prim_axis_info(W):
-    """Detect a primitive's principal elongation axis and cross-section roundness in glTF world space (Y-up)."""
+    """Detect a primitive's principal elongation axis, roundness, and optional orthonormal SVD frame for off-axis members.
+    Returns `(axis, cylindrical, center, radius, svd_frame)` where `svd_frame` is `(u_long, u_side1, u_side2)` for
+    diagonal elongated members (e.g. 45 deg knee braces), else `None`."""
     if not W:
-        return 1, False, (0.0, 0.0, 0.0), 0.1
+        return 1, False, (0.0, 0.0, 0.0), 0.1, None
     lo = [min(p[k] for p in W) for k in range(3)]
     hi = [max(p[k] for p in W) for k in range(3)]
     ext = [max(hi[k] - lo[k], 1e-6) for k in range(3)]
@@ -347,12 +349,58 @@ def _prim_axis_info(W):
     elongated = (e_max / max(e_mid, 1e-6)) >= 1.5
     cylindrical = elongated and ((e_mid / max(e_min, 1e-6)) <= 1.35)
     radius = 0.25 * (e_mid + e_min)
-    return axis, cylindrical, ctr, max(radius, 1e-4)
+    svd_frame = None
+    if len(W) >= 4:
+        pts = np.asarray(W, dtype=np.float64)
+        mean = pts.mean(axis=0)
+        centered = pts - mean
+        _, svals, vt = np.linalg.svd(centered, full_matrices=False)
+        if len(svals) == 3 and (svals[0] / max(float(svals[1]), 1e-6)) >= 1.5:
+            u_long = vt[0]
+            if float(np.max(np.abs(u_long))) < 0.94:
+                u_s1, u_s2 = vt[1], vt[2]
+                # Ensure right-handed orthonormal frame.
+                if float(np.dot(np.cross(u_s1, u_s2), u_long)) < 0.0:
+                    u_s2 = -u_s2
+                svd_frame = (tuple(float(x) for x in u_long), tuple(float(x) for x in u_s1), tuple(float(x) for x in u_s2))
+                cylindrical = (float(svals[1]) / max(float(svals[2]), 1e-6)) <= 1.35
+                proj_s1 = centered @ np.asarray(u_s1)
+                proj_s2 = centered @ np.asarray(u_s2)
+                radius = max(0.25 * (float(np.ptp(proj_s1)) + float(np.ptp(proj_s2))), 1e-4)
+                ctr = tuple(float(x) for x in mean)
+    return axis, cylindrical, ctr, max(radius, 1e-4), svd_frame
 
 
-def _metric_box_uv(pts_world, nrm_hint=None, axis=1, cylindrical=False, center=(0.0, 0.0, 0.0), radius=0.1):
-    """Metric UV in metres (1.0 UV = 1.0 m) aligned so V follows the primitive's elongation axis `axis`.
-    Round/polygonal vertical poles unwrap cylindrically (with ±π seam continuity) so grain wraps cleanly."""
+def _metric_box_uv(pts_world, nrm_hint=None, axis=1, cylindrical=False, center=(0.0, 0.0, 0.0), radius=0.1, svd_frame=None):
+    """Metric UV in metres (1.0 UV = 1.0 m) aligned so V follows the primitive's elongation axis `axis`
+    (or its orthonormal SVD principal axis `svd_frame` for off-axis diagonal beams/braces).
+    Round/polygonal axis-aligned poles unwrap cylindrically (with ±π seam continuity) so grain wraps cleanly."""
+    if svd_frame is not None:
+        u_long, u_s1, u_s2 = svd_frame
+        cx, cy, cz = center
+        a, b, c = pts_world
+        e1 = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+        e2 = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+        nx = e1[1] * e2[2] - e1[2] * e2[1]
+        ny = e1[2] * e2[0] - e1[0] * e2[2]
+        nz = e1[0] * e2[1] - e1[1] * e2[0]
+        if abs(nx) + abs(ny) + abs(nz) < 1e-18 and nrm_hint is not None:
+            nx, ny, nz = nrm_hint
+        d1 = abs(nx * u_s1[0] + ny * u_s1[1] + nz * u_s1[2])
+        d2 = abs(nx * u_s2[0] + ny * u_s2[1] + nz * u_s2[2])
+        dl = abs(nx * u_long[0] + ny * u_long[1] + nz * u_long[2])
+        if dl >= d1 and dl >= d2:
+            # End-cap face: project onto cross-section plane (u_s1, u_s2).
+            return tuple((
+                (p[0] - cx) * u_s1[0] + (p[1] - cy) * u_s1[1] + (p[2] - cz) * u_s1[2],
+                (p[0] - cx) * u_s2[0] + (p[1] - cy) * u_s2[1] + (p[2] - cz) * u_s2[2],
+            ) for p in pts_world), 20
+        u_vec = u_s2 if d1 >= d2 else u_s1
+        axis_id = 21 if d1 >= d2 else 22
+        return tuple((
+            (p[0] - cx) * u_vec[0] + (p[1] - cy) * u_vec[1] + (p[2] - cz) * u_vec[2],
+            (p[0] - cx) * u_long[0] + (p[1] - cy) * u_long[1] + (p[2] - cz) * u_long[2],
+        ) for p in pts_world), axis_id
     if cylindrical and axis == 1:
         cx, _, cz = center
         ang = [math.atan2(p[2] - cz, p[0] - cx) for p in pts_world]
@@ -486,8 +534,8 @@ def inject_micro_detail(glb_path, plan, glb_mod):
             extra_vals = {k: glb_mod.get(j, b, attrs[k]) for k in extra_names}
             extra_types = {k: j["accessors"][attrs[k]]["type"] for k in extra_names}
             W = [tuple(sum(m[r][c] * v[c] for c in range(3)) + m[r][3] for r in range(3)) for v in P]
-            p_axis, p_cyl, p_ctr, p_rad = _prim_axis_info(W)
-            use_cyl = p_cyl and plan[mat_name]["pattern"] in ("woodGrain", "brushed")
+            p_axis, p_cyl, p_ctr, p_rad, p_svd = _prim_axis_info(W)
+            use_cyl = p_cyl and (p_svd is None) and plan[mat_name]["pattern"] in ("woodGrain", "brushed")
 
             verts = []
             new_idx = []
@@ -496,7 +544,7 @@ def inject_micro_detail(glb_path, plan, glb_mod):
                 ia, ib, ic = I[t], I[t + 1], I[t + 2]
                 uvs, axis_id = _metric_box_uv(
                     (W[ia], W[ib], W[ic]),
-                    axis=p_axis, cylindrical=use_cyl, center=p_ctr, radius=p_rad,
+                    axis=p_axis, cylindrical=use_cyl, center=p_ctr, radius=p_rad, svd_frame=p_svd,
                 )
                 for k, vi in enumerate((ia, ib, ic)):
                     # For cylindrical seams where ±π wraps, split vertices when UV differs between triangles.

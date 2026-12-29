@@ -35,7 +35,16 @@ import glb, tc  # noqa: E402
 import scrape, wear  # noqa: E402  (numpy and scipy, as the skill's own scrape.py)
 import micro_detail, uv_dedup  # noqa: E402
 
-KEPT = ("scratches", "oil", "dust", "stains", "watermarks")   # marks of the material, not of the shape
+KEPT = ("scratches", "crevices", "grime", "oil", "dust", "stains", "watermarks")   # material + AO cavity marks
+MARK_DEFAULTS = {
+    "crevices": ("#221b14", 0.92),
+    "grime": ("#1f1a14", 0.68),
+    "dirt": ("#3a3024", 0.92),
+    "dust": ("#8f8676", 0.97),
+    "stains": ("#4a3d2c", 0.80),
+    "watermarks": ("#8d8672", 0.75),
+    "oil": ("#100d0a", 0.18),
+}
 NONFERROUS_NAMES = {"brass", "copper", "galvanized", "zinc", "chrome", "brushed_steel", "aluminium", "aluminum", "anodized_aluminum", "anodized"}
 FERROUS_NAMES = {"steel", "cast_iron", "iron", "forged_steel", "ground_steel", "brake_disc"}
 OPTICAL_NAMES = {"glass", "automotive_glass", "optical_polycarbonate", "retroreflector"}
@@ -221,12 +230,33 @@ LAYERS = {"paint": {"stain": STAIN, "rim": ("#6e7276", 0.72, 0.1, 0.75, -0.002),
           "other": {"dirt": DIRT}}
 
 
+def _prim_ext_axis(W):
+    lo = [min(p[k] for p in W) for k in range(3)]
+    hi = [max(p[k] for p in W) for k in range(3)]
+    ext = [max(hi[k] - lo[k], 1e-6) * 1000.0 for k in range(3)]  # mm
+    order = sorted(range(3), key=lambda k: ext[k], reverse=True)
+    axis = order[0]
+    e_max, e_mid, e_min = ext[order[0]], ext[order[1]], ext[order[2]]
+    elongated = (e_max / max(e_mid, 1e-3)) >= 1.5
+    cylindrical = elongated and ((e_mid / max(e_min, 1e-3)) <= 1.35)
+    return {
+        "axis": axis,
+        "cylindrical": cylindrical,
+        "radius_mm": 0.5 * 0.5 * (e_mid + e_min),
+        "length_mm": e_max,
+        "elongated": elongated,
+        "center_mm": [0.5 * (lo[k] + hi[k]) * 1000.0 for k in range(3)],
+        "span_mm": e_max,
+    }
+
+
 def material_lay_axes(glb_path):
     """Detect each material's dominant elongation axis in glTF world space (Y-up) for directional grain alignment.
-    Returns {material_name: {"axis": 0|1|2, "cylindrical": bool, "radius_mm": float, "length_mm": float, "elongated": bool}}."""
+    For multi-primitive materials whose elongated members point along different axes (e.g. horizontal timber beam +
+    45 deg knee brace), derives the projection from the dominant member and flags `multi_angle: True`."""
     j, b = glb.read(glb_path)
     w = glb.world(j)
-    bounds = {}
+    per_prim = {}
     for ni, nd in enumerate(j.get("nodes", [])):
         if "mesh" not in nd:
             continue
@@ -237,27 +267,41 @@ def material_lay_axes(glb_path):
                 continue
             name = j["materials"][mi]["name"]
             P = glb.get(j, b, p["attributes"]["POSITION"])
-            lo, hi = bounds.get(name, ([1e9, 1e9, 1e9], [-1e9, -1e9, -1e9]))
-            for v in P:
-                q = [sum(m[r][c] * v[c] for c in range(3)) + m[r][3] for r in range(3)]
-                for k in range(3):
-                    if q[k] < lo[k]: lo[k] = q[k]
-                    if q[k] > hi[k]: hi[k] = q[k]
-            bounds[name] = (lo, hi)
+            W = [tuple(sum(m[r][c] * v[c] for c in range(3)) + m[r][3] for r in range(3)) for v in P]
+            if not W:
+                continue
+            info = _prim_ext_axis(W)
+            # Detect strongly diagonal (off-axis) members via simple endpoint covariance proxy.
+            cx, cy, cz = (sum(q[k] for q in W) / len(W) for k in range(3))
+            cov = [[0.0] * 3 for _ in range(3)]
+            for q in W:
+                d = (q[0] - cx, q[1] - cy, q[2] - cz)
+                for r in range(3):
+                    for c in range(3):
+                        cov[r][c] += d[r] * d[c]
+            # Check if dominant off-diagonal component implies ~45 deg tilt between two axes.
+            diag_vals = [cov[0][0], cov[1][1], cov[2][2]]
+            d_ord = sorted(range(3), key=lambda k: diag_vals[k], reverse=True)
+            a0, a1 = d_ord[0], d_ord[1]
+            denom = max((diag_vals[a0] * diag_vals[a1]) ** 0.5, 1e-12)
+            info["diagonal"] = abs(cov[a0][a1]) / denom > 0.35 and diag_vals[a1] > 0.20 * max(diag_vals[a0], 1e-12)
+            per_prim.setdefault(name, []).append(info)
     out = {}
-    for name, (lo, hi) in bounds.items():
-        ext = [max(hi[k] - lo[k], 1e-6) * 1000.0 for k in range(3)]  # mm
-        order = sorted(range(3), key=lambda k: ext[k], reverse=True)
-        axis = order[0]
-        e_max, e_mid, e_min = ext[order[0]], ext[order[1]], ext[order[2]]
-        elongated = (e_max / max(e_mid, 1e-3)) >= 1.5
-        cylindrical = elongated and ((e_mid / max(e_min, 1e-3)) <= 1.35)
+    for name, prims in per_prim.items():
+        dom = max(prims, key=lambda d: d["span_mm"])
+        # Multi-angle if any secondary substantial primitive has a different axis or is strongly diagonal
+        # (a 45 deg diagonal brace has a roughly square world AABB, so include `diagonal` explicitly).
+        sig = [pr for pr in prims if (pr["elongated"] or pr.get("diagonal")) and pr["span_mm"] >= 0.25 * dom["span_mm"]]
+        axes_set = {pr["axis"] for pr in sig}
+        multi_angle = len(axes_set) > 1 or any(pr.get("diagonal") for pr in sig)
         out[name] = {
-            "axis": axis,
-            "cylindrical": cylindrical,
-            "radius_mm": 0.5 * 0.5 * (e_mid + e_min),
-            "length_mm": e_max,
-            "elongated": elongated,
+            "axis": dom["axis"],
+            "cylindrical": dom["cylindrical"] and not multi_angle,
+            "radius_mm": dom["radius_mm"],
+            "length_mm": dom["length_mm"],
+            "elongated": dom["elongated"],
+            "center_mm": dom["center_mm"],
+            "multi_angle": multi_angle,
         }
     return out
 
@@ -268,14 +312,18 @@ def _auto_lay(p, mat_info, reach):
         return dict(p["lay"])
     if p.get("pattern") not in ("woodGrain", "brushed") or not mat_info:
         return {}
+    if mat_info.get("multi_angle") and p.get("pattern") == "woodGrain":
+        ax = mat_info["axis"]
+        rot = 90 if ax != 1 else 0
+        return {"projection": "triplanar", "sharpness": 12.0, "rotation": rot}
     if mat_info["elongated"]:
         ax = mat_info["axis"]
         if p.get("pattern") == "woodGrain":
-            # Align woodGrain longitudinally along any elongated member axis (vertical poles OR horizontal beams).
+            # Align woodGrain longitudinally along any single-axis elongated member (vertical pole OR horizontal beam).
             circ = max(2.0 * 3.14159265 * mat_info["radius_mm"], 20.0)
             mm = max(float(p.get("mm", 48.0)), 10.0)
             u_tile = max(2, round(circ / (mm * 1.1)))
-            v_tile = max(1, round(mat_info["length_mm"] / (mm * 18.0)))
+            v_tile = max(2, round(mat_info["length_mm"] / (mm * 7.5)))
             return {"projection": "cylindrical", "axis": ax, "rotation": 90, "tiling": [u_tile, v_tile]}
         if ax == 1:
             return {"projection": "triplanar", "rotation": 90}
@@ -309,13 +357,42 @@ def grained(reach, lay_by_mat=None):
         bare = {k: v for k, v in f.items() if k != "wear"}
         out = plain(bare, base_dir, work)
         mat_info = lay_by_mat.get(f.get("_mat_name", ""))
-        def pattern(p, floor=2.0): return {"procedural": p["pattern"], "scale": round(reach / max(p["mm"], floor), 3)}
+        made_l = (f.get("made_of") or "").lower()
+        cls_l = (f.get("class") or "").lower()
+
+        def tc_proc_name(pat, channel="color"):
+            if made_l == "galvanized" and pat == "cells":
+                return "Voronoi"
+            if made_l == "cast_iron" and pat == "noise" and channel == "height":
+                return "Pores"
+            return pat
+
+        def pattern(p, floor=2.0, channel="color"):
+            sc = max(1.0, min(1000.0, round(reach / max(p["mm"], floor), 3)))
+            return {"procedural": tc_proc_name(p["pattern"], channel=channel), "scale": sc}
+
         b = f.get("bump")
-        if b:
-            a = b.get("amount", 0.2) * 0.02
+        is_wood_base = (not f.get("base")) and (cls_l == "wood" or made_l in ("wood", "sealed_hardwood"))
+        if is_wood_base:
+            w_mm = (b or {}).get("mm", 42)
+            wlay = _auto_lay({"pattern": "woodGrain", "mm": w_mm}, mat_info, reach)
+            wpat = {"procedural": "Wood grain", "scale": 1.0} if wlay.get("projection") == "cylindrical" else pattern({"pattern": "woodGrain", "mm": w_mm})
+            c_lo = [round(max(0.0, x * 0.48), 4) for x in f["color"]]
+            c_hi = [round(min(1.0, x * 1.24), 4) for x in f["color"]]
+            r_lo = round(min(1.0, f["roughness"] + 0.10), 4)
+            r_hi = round(max(0.20, f["roughness"] - 0.12), 4)
+            out.append(("layer.fill.set", {"channel": "baseColor", **wpat, "low": c_lo, "high": c_hi, "contrast": 0.82}))
+            out.append(("layer.fill.set", {"channel": "roughness", **wpat, "low": r_lo, "high": r_hi, "contrast": 0.78}))
+            out.append(("layer.fill.set", {"channel": "height", **wpat, "low": -0.016, "high": 0.0, "contrast": 0.75}))
+            out.append(("layer.fill.projection", {"projection": "triplanar", **wlay}))
+        elif b:
+            a = min(0.035, b.get("amount", 0.2) * 0.036)
             blay = _auto_lay(b, mat_info, reach)
-            bpat = {"procedural": b["pattern"], "scale": 1.0} if blay.get("projection") == "cylindrical" else pattern(b)
-            out.append(("layer.fill.set", {"channel": "height", **bpat, "low": -a, "high": a}))
+            bpat = {"procedural": tc_proc_name(b["pattern"], channel="height"), "scale": 1.0} if blay.get("projection") == "cylindrical" else pattern(b, channel="height")
+            if bpat["procedural"] == "Pores":
+                out.append(("layer.fill.set", {"channel": "height", **bpat, "low": round(-a * 1.6, 5), "high": 0.0}))
+            else:
+                out.append(("layer.fill.set", {"channel": "height", **bpat, "low": round(-a, 5), "high": round(a, 5)}))
             out.append(("layer.fill.projection", {"projection": "triplanar", **blay}))
         min_rough = max(0.88, f["roughness"] - 0.04) if _is_textile(f) else 0.04
         for i, p in enumerate(f.get("vary") or []):
@@ -323,18 +400,17 @@ def grained(reach, lay_by_mat=None):
             r = max(min_rough, min(1.0, f["roughness"] + p.get("rough", 0.0)))
             play = _auto_lay(p, mat_info, reach)
             # Cylindrical projection takes explicit `tiling`; keep `scale: 1.0` so scale never multiplies tiling into Moire.
-            ppat = {"procedural": p["pattern"], "scale": 1.0} if play.get("projection") == "cylindrical" else pattern(p)
-            mask_contrast = 0.78 if p["pattern"] == "woodGrain" else 0.35
+            ppat = {"procedural": tc_proc_name(p["pattern"]), "scale": 1.0} if play.get("projection") == "cylindrical" else pattern(p)
+            mask_contrast = 0.78 if p["pattern"] == "woodGrain" else (0.58 if ppat["procedural"] == "Voronoi" else 0.35)
             auto_scan = ([("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": 0.50, "contrast": 0.52})]
                          if p["pattern"] == "woodGrain" and not p.get("patchy") else [])
             out += [("layer.add.fill", {"name": f"{p['pattern']} {i + 1}", "color": c, "roughness": r, "metallic": f["metallic"]}),
                     ("_mask", [("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": mask_contrast, **ppat}),
                                *([("layer.fill.projection", {"effect": "@last", **play})] if play else []),
                                *auto_scan,
-                               *([("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": 0.6, "contrast": p["patchy"]})] if p.get("patchy") else [])]),
+                               *([("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": 0.58, "contrast": p["patchy"]})] if p.get("patchy") else [])]),
                     ("layer.blend", {"channel": "all", "opacity": p.get("amount", 0.3)})]
         st = stuff(f)
-        made_l = (f.get("made_of") or "").lower()
         dark_casting = made_l in ("cast_iron", "forged_steel") or (st == "steel" and _luminance(f["color"]) < 0.22)
         for kind, (color, rough, metal, opacity, step) in LAYERS[st].items():      # wear.py's pictures
             w_amt = float((f.get("wear") or {}).get(kind, 0.0))
@@ -362,25 +438,41 @@ def grained(reach, lay_by_mat=None):
             out += [("layer.add.fill", {"name": kind, "color": color, "roughness": max(min_rough, rough), "metallic": metal}),
                     *([("layer.fill.set", {"channel": "height", "value": step})] if step else []),
                     ("_mask", [("effect.add.fill", {"target": "mask", "image": scraped[kind]})]), ("layer.blend", {"channel": "all", "opacity": round(eff_opacity, 3)})]
-        ao = {"generator": "ambientOcclusion", "sectionInvert": True}
+        is_metal = f["metallic"] > 0.5
         def cut(at): return ("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": at, "contrast": 0.7})
         for kind, w in (f.get("marks") or {}).items():
             a = w["amount"]
             if a <= 0.0: continue
-            def grain(p, mm=None): return ("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.3, **pattern({"pattern": p, "mm": mm or w["mm"]})})
+            def grain(p, mm=None): return ("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.3, **pattern({"pattern": p, "mm": mm or w.get("mm", 180)})})
             mask = {"scratches": [grain("scratches")],
-                    "crevices": [("effect.add.generator", {**ao, "sectionContrast": 0.5})],
-                    "grime": [("effect.add.generator", {**ao, "sectionContrast": 0.15})],
+                    "crevices": [("effect.add.generator", {"generator": "dirt", "level": 0.46, "softness": 0.20, "noise": 0.36, "contrast": 0.25})],
+                    "grime": [("effect.add.generator", {"generator": "dirt", "level": 0.36, "softness": 0.38, "noise": 0.48})],
                     "dirt": [grain("grunge"), cut(0.35 + 0.3 * a)],
                     "dust": [("effect.add.generator", {"generator": "direction"})],
                     "stains": [("effect.add.generator", {"generator": "drippingRust", "dripsAxis": "y", "rustSpreading": 0.15, "dripsIntensity": 0.8})],
                     "rust": [("effect.add.generator", {"generator": "drippingRust", "dripsAxis": "y", "rustSpreading": round(0.15 + 0.4 * a, 3), "dripsIntensity": 1.0})],
                     "watermarks": [grain("clouds"), cut(0.5), ("effect.add.filter", {"target": "mask", "filter": "edgeDetect"})],
                     "oil": [grain("clouds"), cut(0.15 + 0.25 * a)]}[kind]
-            c = w.get("color", "under")
-            col, rough, met = (tc.METALS.get(f.get("under", "steel"), (f.get("under"), 0.5, 0.0))) if c == "under" else (c, w.get("rough", 0.8), f["metallic"] if kind == "scratches" else 0.0)
+            if kind == "scratches":
+                c = w.get("color", "under")
+                col, rough, met = (tc.METALS.get(f.get("under", "steel"), (f.get("under"), 0.5, 0.0))) if c == "under" else (c, w.get("rough", 0.35), f["metallic"])
+            else:
+                def_col, def_rough = MARK_DEFAULTS.get(kind, ("#241c13", 0.85))
+                c = w.get("color", def_col)
+                if c == "under":
+                    col, rough, met = tc.METALS.get(f.get("under", "steel"), (def_col, def_rough, 0.0))
+                else:
+                    col, rough, met = c, w.get("rough", def_rough), 0.0
+            if kind == "crevices":
+                op = min(0.42, a * 0.60) if is_metal else min(0.88, a * 0.85)
+            elif kind == "grime":
+                op = min(0.28, a * 0.45) if is_metal else min(0.65, a * 0.70)
+            else:
+                op = min(1.0, a * (1.0 if kind in ("rust", "oil", "scratches") else 0.85))
             out += [("layer.add.fill", {"name": kind, "color": col, "roughness": max(min_rough, rough), "metallic": met}), ("_mask", mask),
-                    ("layer.blend", {"channel": "all", "opacity": round(min(1.0, a * (1.0 if kind in ("rust", "oil", "scratches") else 0.85)), 3)})]
+                    ("layer.blend", {"channel": "all", "opacity": round(op, 3)})]
+            if is_metal and kind in ("crevices", "grime", "dust"):
+                out.append(("layer.blending.set", {"channels": {"metallic": {"opacity": round(min(0.25, a * 0.30), 3)}}}))
         return out
     return steps
 
