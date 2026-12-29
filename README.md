@@ -2,7 +2,7 @@
 purpose: What gen3d is and how to run it
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-29
 ---
 
 # gen3d
@@ -22,8 +22,8 @@ generators are Rhai scripts, loaded on every call, so a construction rule change
 
 - **Validated procedural geometry**: watertight, outward-facing meshes with UV checks and physical clearance validation.
 - **Composable construction**: reusable `Site`/`Slot`/`Port` mounts, fasteners, kinematics, and shared `scripts/_*.rhai` kits.
-- **Multi-style export**: `realistic`, `styled`, and `cartoony` modes with PBR bakes, shared palette atlases, LODs, and collision shapes.
-- **Pack builds**: declarative YAML manifests (`packs/*.yaml`) built into organized output directories for engines like Godot.
+- **Multi-style export**: `realistic`, `styled`, and `cartoony` modes with PBR bakes, shared palette atlases, LODs, and exact `gen3d.collision/1` sidecar JSON (`box`/`cylinder`/`roller` + optional Euler `turn`) written beside every exported `.glb`.
+- **Pack builds**: 4 curated declarative YAML manifests (`packs/workshop.yaml`, `civil-street.yaml`, `cargo-logistics.yaml`, `field-outpost.yaml`) built into organized output directories with `catalog.json` and collision sidecars for engines like Godot.
 - **Live script iteration**: Rhai generators are read at runtime with no Rust recompilation required.
 
 ## Quickstart
@@ -61,13 +61,13 @@ Symlink or copy the folders into your agent's skills directory (for example `.cl
 
 | Path | What |
 |---|---|
-| `crates/shape` | meshes, booleans, polygon extrude/profile sweep/loft/mirror and organic/fabric kernels (`K6`–`K8`), UVs, style/palette-atlas export, checks, glTF and STL |
+| `crates/shape` | meshes, booleans, polygon extrude/profile sweep/loft/mirror, organic/fabric kernels (`K6`–`K8`), extruded 3D signage glyphs (`K9` `text_mesh`), oriented `gen3d.collision/1` sidecars, UVs, style/palette-atlas export, checks, glTF and STL |
 | `crates/gen-*` | Rust generators; `gen-script` runs the Rhai ones |
 | `crates/gen3d` | CLI program, scenes, slots, and cuts |
 | `scripts/` | Rhai generators and private `_*.rhai` construction kits |
 | `packs/` | declarative asset-pack manifests built by `gen3d pack` |
 | `crates/gen3d/tests/proto/` | stand-in fixtures used only by compose tests (not public generators) |
-| `review/` | bake a model and render review sheets (`BAKED <size>` for realistic PBR, `ATLAS <size>` for palette-atlas styled/cartoony). Includes content-addressed stage cache (`--no-cache`), scoped hardware UV reuse (`uv_dedup.py`, `--no-hardware-uv-reuse`), and tiling `TEXCOORD_1` micro-detail PBR (`micro_detail.py`, `--no-micro-detail`). `studio.sh --room pale|dark|auto|studio|night` (`studio` HDRI softboxes, `night` HDRI with warm amber key / cool cyan fill / magenta rim). `test_metal.py` checks metal and glass through the bake |
+| `review/` | bake a model and render review sheets (`BAKED <size>` for realistic PBR, `ATLAS <size>` for palette-atlas styled/cartoony). Includes content-addressed stage cache (`--no-cache`), scoped hardware UV reuse (`uv_dedup.py`, `--no-hardware-uv-reuse`), `GEN3D_WEAR_MAX_SIZE` (default `1024`) gutter-padded wear acceleration, and tiling `TEXCOORD_1` micro-detail PBR (`micro_detail.py`, `--no-micro-detail`). `studio.sh --room pale|dark|auto|studio|night` (`studio` HDRI softboxes, `night` HDRI with warm amber key / cool cyan fill / magenta rim). `test_metal.py` checks metal and glass through the bake |
 | `docs/slots.md` | design of slots, joins, runs, and struts |
 | `docs/standing-rules.md` | project conventions and verification rules |
 | `skills/` | agent skills (`gen3d-use`, `gen3d-author`, `gen3d-review`) for coding agents |

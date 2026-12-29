@@ -21,6 +21,7 @@ pub mod poly;
 pub mod organic;
 pub mod cloth;
 pub mod foliage;
+pub mod text;
 pub type V3 = [f64; 3];
 /// One UV unit is this many millimetres on the surface, on every part (standard panel tile is 150 cm).
 pub const UV_TILE_MM: f64 = 1500.0;

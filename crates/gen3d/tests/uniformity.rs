@@ -64,13 +64,25 @@ fn make(s) { model() }"#,
 
 #[test]
 fn all_packs_stay_in_sync_with_generators() {
-    let out = Command::new(env!("CARGO_BIN_EXE_gen3d"))
-        .current_dir(repo_root())
-        .args(["pack", "check", "packs/workshop.yaml"])
-        .output()
-        .unwrap();
-    let v: Value = serde_json::from_slice(&out.stdout)
-        .unwrap_or_else(|_| panic!("pack check failed: {}", String::from_utf8_lossy(&out.stderr)));
-    assert_eq!(out.status.code(), Some(0), "{v}");
-    assert_eq!(v["ok"], json!(true), "{v}");
+    let pack_dir = repo_root().join("packs");
+    let mut packs: Vec<_> = std::fs::read_dir(&pack_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()).is_some_and(|x| x == "yaml" || x == "yml"))
+        .collect();
+    packs.sort();
+    assert!(packs.len() >= 4, "expected >=4 curated packs in packs/, found {}", packs.len());
+    for pack in packs {
+        let rel = format!("packs/{}", pack.file_name().unwrap().to_string_lossy());
+        let out = Command::new(env!("CARGO_BIN_EXE_gen3d"))
+            .current_dir(repo_root())
+            .args(["pack", "check", &rel])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("pack check {rel} failed: {}", String::from_utf8_lossy(&out.stderr)));
+        assert_eq!(out.status.code(), Some(0), "{rel}: {v}");
+        assert_eq!(v["ok"], json!(true), "{rel}: {v}");
+    }
 }

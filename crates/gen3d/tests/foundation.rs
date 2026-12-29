@@ -342,3 +342,53 @@ fn collision_sidecar_written_beside_exported_glbs() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sign_fixture_extrudes_3d_text_across_art_styles() {
+    let dir = std::env::temp_dir().join(format!("gen3d_k9_sign_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Verify exact failing CI rain_downspout spec stays merged & clean
+    let (rc, rrep) = run_gen3d(
+        &["check", "rain_downspout", "-"],
+        Some(&json!({"height":3865.2,"offset":255.9,"paint":"steel","radius":49.8,"section":"round","shoe":"drain"}).to_string()),
+    );
+    assert_eq!(rc, 0, "rain_downspout CI repro failed: {rrep}");
+    assert_eq!(rrep["ok"], json!(true), "{rrep}");
+    assert!(rrep["not_merged"].as_array().is_none_or(|a| a.is_empty()), "{rrep}");
+
+    for (label, base_spec, text_spec) in [
+        (
+            "stop_octagon",
+            json!({"style": "road_sign", "shape": "octagon", "size": [600, 600], "bracket": "pole"}),
+            json!({"style": "road_sign", "shape": "octagon", "size": [600, 600], "bracket": "pole", "text": "STOP"}),
+        ),
+        (
+            "exit_lightbox",
+            json!({"style": "lightbox", "shape": "rect", "size": [800, 320], "bracket": "wall", "state": "green"}),
+            json!({"style": "lightbox", "shape": "rect", "size": [800, 320], "bracket": "wall", "state": "green", "text": "EXIT 01"}),
+        ),
+    ] {
+        for style in ["realistic", "styled", "cartoony"] {
+            let (bc, brep) = run_gen3d(&["check", "sign_fixture", "-", "--art-style", style], Some(&base_spec.to_string()));
+            assert_eq!(bc, 0, "{label}/{style} base: {brep}");
+            let base_tris = brep["triangles"].as_u64().unwrap();
+
+            let glb = dir.join(format!("{label}_{style}.glb"));
+            let col = dir.join(format!("{label}_{style}.json"));
+            let (tc, trep) = run_gen3d(
+                &["make", "sign_fixture", "-", "--art-style", style, "--out", glb.to_str().unwrap()],
+                Some(&text_spec.to_string()),
+            );
+            assert_eq!(tc, 0, "{label}/{style}: {trep}");
+            assert_eq!(trep["ok"], json!(true), "{label}/{style}: {trep}");
+            assert!(trep["not_merged"].as_array().is_none_or(|a| a.is_empty()), "{label}/{style}: {trep}");
+            let text_tris = trep["triangles"].as_u64().unwrap();
+            assert!(text_tris > base_tris, "{label}/{style}: expected lettering to add triangles ({text_tris} <= {base_tris})");
+            assert!(col.is_file(), "{label}/{style}: missing collision sidecar");
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

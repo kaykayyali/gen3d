@@ -2,7 +2,7 @@
 purpose: 18-genre 3D asset capability benchmark mapping real-world genres to gen3d kernels, reusable sub-assemblies, and pipeline waves
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-29
 ---
 # 18-Genre 3D Asset Capability & Decomposition Benchmark
 
@@ -14,12 +14,12 @@ Scope: 18 representative game-asset genres (~4,400+ low-poly archetypes) mapped 
 
 | Metric | Current State |
 |---|---|
-| **Public Rhai scripts (`scripts/*.rhai`, excluding `_*.rhai`)** | **93** generators (plus 6 private helper libraries: `_arch`, `_conn`, `_hardware`, `_lib`, `_standards`, `_works`) |
+| **Public Rhai scripts (`scripts/*.rhai`, excluding `_*.rhai`)** | **94** generators (plus 7 private helper libraries: `_arch`, `_conn`, `_hardware`, `_lib`, `_rigging`, `_standards`, `_works`) |
 | **Rust core generators (`crates/gen-*`)** | **8** (`run`, `plate`, `turned`, `case`, `body`, `lamp`, `kit`, `mount`) |
 | **Shipped Phase 2 geometry kernels (`crates/shape/src/poly.rs`)** | `extrude` (concave + inner holes), `profile_sweep` (open/closed mitered), `loft_frames` (arbitrary 3D frames), `hollow_tube`, `mirrored` (winding/UV/Site/Port/Motion safe) |
 | **Shipped style & export modes** | `--art-style realistic \| styled \| cartoony`, embedded 512Ã—512 Palette Gradient Atlas, `--godot` (`TEXCOORD_2`/`TEXCOORD_3` shader masks, clean `COLOR_0`, free `TEXCOORD_1`), opt-in `--collision` (`-colonly` AABB), lossless recipe replay, pivoted `MOTION_*_turn\|slide` nodes |
 | **Shipped Wave E organic/fabric kernels (`crates/shape/src/organic.rs`)** | `K6` `faceted_solid`, `K7` `tapered_tube` / `branch_skeleton`, `K8` `drape_sheet` / `drape_canopy` (all closed manifold, exposed to Rhai) |
-| **Remaining optional kernel** | Optional `K9` `text_mesh` (extruded 3D signage glyphs) |
+| **Shipped K9 signage kernel (`crates/shape/src/text.rs`)** | `K9` `text_mesh` (extruded 3D ASCII uppercase/digit/punctuation signage glyphs with true inner holes, exposed to Rhai and wired into `sign_fixture` via `text`) |
 | **Buildable right now (0 new Rust kernels)** | **Waves Aâ€“D** (~75â€“80% of all genre archetypes) |
 
 > **Status Legend**
@@ -102,7 +102,7 @@ All dimensions are real-world `W Ã— D Ã— H` in `mm` (Z-up, matching `gen3d
 | Street Lamp / Traffic Light / Utility Pole | NYC, Megapolis, Houses, Range | `400 Ã— 1200 Ã— 5500â€“8000` | Tapered mast, cantilevered arm, lamp head or 3-lens signal box, cross-arms + insulators + wires | `B13`+`B5` | **Partial** (`caged_lamp`, `bulb_row`, `gen-lamp` built; tall street pole & signal box Ready Now) â€” Wave A3 |
 | Fire Hydrant / Manhole / Storm Grate | NYC, Megapolis, Subway | `Ã˜350 Ã— 800` (hydrant); `Ã˜700 Ã— 40` (manhole) | Turned/flanged hydrant body + side nozzles + cap; recessed cast-iron grate/cover | `B12` small_prop | **Partial** (`hydrant` wall hydrant built; street pillar hydrant & manhole Ready Now) â€” Wave A3 |
 | Overhead Pipe Run, HVAC Duct & Cable Bundle | Subway, Workshop, Sci-Fi | `Ã˜50â€“300 Ã— 4000` | Straight/elbow/T runs, flanges, valves, rectangular sheet-metal ducts, hanging cables | `B5` path_segment | **Built** (`service_run`, `gen-run`, `gate_valve`, `valve_tag`) |
-| Road Sign / Shop Sign / Billboard / 3D Text | Megapolis, NYC, Subway, Range | `600 Ã— 50 Ã— 2400` to `8000 Ã— 600 Ã— 4500` | Post-mounted signs, projecting shop signs, lit rooftop billboards; extruded 3D lettering needs `K9` | `B13` sign_fixture | **Partial** (blank/panel boards Ready Now; extruded glyphs **Needs Kernel** `K9`) â€” Wave A3 / E |
+| Road Sign / Shop Sign / Billboard / 3D Text | Megapolis, NYC, Subway, Range | `600 Ã— 50 Ã— 2400` to `8000 Ã— 600 Ã— 4500` | Post-mounted signs, projecting shop signs, lit rooftop lightboxes, extruded 3D lettering (`K9` `text_mesh`) | `B13` sign_fixture | **Built** (`sign_fixture` with optional `text` via `K9` `text_mesh`) |
 | `[Logical]` Modular Bridge / Overpass & Culvert | â€” | `10000 Ã— 12000 Ã— 6000` | Pier bents, box girders, bridge deck, guardrails, arched drainage culvert | `B1`+`B5` | **Ready Now** â€” Wave A3 |
 | `[Logical]` Bus Shelter, Parking Meter & EV Charger | â€” | `3600 Ã— 1600 Ã— 2400` (shelter) | Glazed frame shelter + bench + ad box; post meter; pedestal charger + coiled cable | `B7`+`B8`+`B5` | **Ready Now** â€” Wave A3 |
 | `[Logical]` Sewer / Utility Tunnel System | â€” | `3000 Ã— 4000 Ã— 3000` | Circular brick/concrete bore, walkways, drainage channel, iron grates, ladder shaft | `B2`+`B5` | **Ready Now** â€” Wave A1/A3 |

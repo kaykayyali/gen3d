@@ -111,14 +111,18 @@ fn make(s) {
     // Dark leaf-screen recess plate inside hopper rim
     m.add(n::crate("hopper_screen", ir, [0.0, y_eave, h + 2.0], hop_top_w - 28.0, hop_top_d - 28.0, 6.0));
     // Hopper rear wall-mounting bracket strap back to facade Y = 0
+    let stay_y_front = y_eave + 12.0;
+    let stay_y_back = -5.0;
+    let stay_d = stay_y_back - stay_y_front;
+    let stay_cy = 0.5 * (stay_y_front + stay_y_back);
     if dl >= 1 {
-        m.add(hw::bevel_box("hopper_stay", mb, [0.0, y_eave / 2.0, h - 55.0], 38.0, -y_eave, 28.0, 2.5));
+        m.add(hw::bevel_box("hopper_stay", mb, [0.0, stay_cy, h - 55.0], 38.0, stay_d, 28.0, 2.5));
         m.add(hw::bevel_box("hopper_wall_plate", mb, [0.0, -7.0, h - 55.0], 100.0, 14.0, 68.0, 2.5));
         for gx in [-1.0, 1.0] {
             m.add(hw::bolt_washer(`hopper_bolt_${gx}`, bs, [gx * 34.0, -14.0, h - 55.0], [0.0, -1.0, 0.0], 14.0, 8.0));
         }
     } else {
-        m.add(n::crate("hopper_stay", mb, [0.0, y_eave / 2.0, h - 55.0], 36.0, -y_eave, 28.0));
+        m.add(n::crate("hopper_stay", mb, [0.0, stay_cy, h - 55.0], 36.0, stay_d, 28.0));
         m.add(n::crate("hopper_wall_plate", mb, [0.0, -6.0, h - 55.0], 96.0, 12.0, 64.0));
     }
 
@@ -139,14 +143,18 @@ fn make(s) {
             m.add(n::crate(`strap_ring_${i}`, mb, [0.0, y_run, bz], r * 1.85 + 16.0, r * 1.85 + 16.0, 32.0));
         }
         // Standoff shank + wall backing ear plate + twin hex bolts (mirrored left->right)
+        let stem_y_front = if sec_kind == "round" { y_run + r + 3.0 } else { y_run + r * 0.925 + 3.0 };
+        let stem_y_back = -5.0;
+        let stem_d = stem_y_back - stem_y_front;
+        let stem_cy = 0.5 * (stem_y_front + stem_y_back);
         if dl >= 1 {
-            m.add(hw::bevel_box(`strap_stem_${i}`, mb, [0.0, y_run / 2.0 + r * 0.45, bz], 28.0, standoff - r * 0.85, 28.0, 2.2));
+            m.add(hw::bevel_box(`strap_stem_${i}`, mb, [0.0, stem_cy, bz], 28.0, stem_d, 28.0, 2.2));
             m.add(hw::bevel_box(`strap_plate_${i}`, mb, [0.0, -7.0, bz], r * 2.8 + 46.0, 14.0, 48.0, 2.5));
             for gx in [-1.0, 1.0] {
                 m.add(hw::bolt_washer(`strap_bolt_${i}_${gx}`, bs, [gx * (r * 1.1 + 14.0), -14.0, bz], [0.0, -1.0, 0.0], 14.0, 8.0));
             }
         } else {
-            m.add(n::crate(`strap_stem_${i}`, mb, [0.0, y_run / 2.0 + r * 0.45, bz], 26.0, standoff - r * 0.85, 28.0));
+            m.add(n::crate(`strap_stem_${i}`, mb, [0.0, stem_cy, bz], 26.0, stem_d, 28.0));
             m.add(n::crate(`strap_plate_${i}`, mb, [0.0, -7.0, bz], r * 2.8 + 44.0, 14.0, 44.0));
             let bl = n::hex(`strap_bolt_l_${i}`, bs, [-(r * 1.1 + 14.0), -14.0, bz], [0.0, -1.0, 0.0], 16.0, 9.0);
             m.add(bl);

@@ -1,0 +1,127 @@
+name: civil-street
+version: "1.0.0"
+grid_mm: [4000, 4000, 3600]
+atlas_size: 512
+default_theme: municipal
+
+themes:
+  municipal:
+    saturation: 1.0
+    brightness: 1.0
+  weathered_urban:
+    saturation: 0.90
+    brightness: 0.88
+    overrides:
+      M_NIND_Concrete: [0.38, 0.37, 0.34]
+      M_NIND_Galvanised: [0.40, 0.41, 0.39]
+  clean_toon:
+    saturation: 1.25
+    brightness: 1.10
+    overrides:
+      M_NIND_DarkSteel: [0.18, 0.22, 0.28]
+      M_NIND_Concrete: [0.54, 0.52, 0.48]
+
+assets:
+  - id: path_deck
+    category: transit
+    gen: path_deck
+    variants:
+      road_2lane: { mode: road_2lane, length: 4000, turn_deg: 0, curbs: true, markings: true }
+      rail_straight: { mode: rail_track, length: 4000, turn_deg: 0 }
+
+  - id: railing_fence
+    category: perimeter
+    gen: railing_fence
+    base_spec:
+      length: 2000
+      height: 1020
+      paint: steel
+      trim: galv
+    variants:
+      industrial_tube: { style: industrial_tube, toe_kick: true }
+      mesh_frame: { style: mesh_frame, toe_kick: false }
+
+  - id: pole_mast
+    category: lighting
+    gen: pole_mast
+    variants:
+      cantilever: { height: 6000, base_r: 120, material: galv, base: octagon, arm: cantilever, access_hatch: true }
+      straight: { height: 5000, base_r: 110, material: steel, base: octagon, arm: none, access_hatch: true }
+
+  - id: sign_fixture
+    category: signage
+    gen: sign_fixture
+    variants:
+      traffic_signal: { style: traffic_signal, shape: octagon, size: [340, 960], bracket: pole, state: green }
+      stop_sign: { style: road_sign, shape: octagon, size: [600, 600], bracket: pole, text: "STOP" }
+      warning_sign: { style: road_sign, shape: diamond, size: [650, 650], bracket: pole, text: "SLOW" }
+      exit_lightbox: { style: lightbox, shape: rect, size: [800, 320], bracket: wall, state: green, text: "EXIT" }
+
+  - id: barrier_block
+    category: perimeter
+    gen: barrier_block
+    variants:
+      jersey_striped: { style: jersey, length: 2400, height: 850, stripes: true }
+      jersey_plain: { style: jersey, length: 2400, height: 850, stripes: false }
+
+  - id: stair_flight
+    category: circulation
+    gen: stair_flight
+    spec:
+      width: 1000
+      steps: 10
+      rise: 175
+      run: 270
+      material: steel
+      stringer: channel
+      landing_bot: true
+      landing_top: true
+
+  - id: hydrant
+    category: street
+    gen: hydrant
+    spec:
+      pipe: 80
+
+  - id: street_awning
+    category: facade
+    gen: street_awning
+    spec:
+      width: 2800
+      depth: 1050
+      pitch: 12
+      support: brackets
+      roof: galv
+      frame: steel
+
+  - id: rain_downspout
+    category: facade
+    gen: rain_downspout
+    variants:
+      round_kickout: { height: 3400, radius: 48, offset: 180, section: round, shoe: kickout, paint: galv }
+      square_drain: { height: 3400, radius: 48, offset: 180, section: square, shoe: drain, paint: steel }
+
+  - id: eaves_gutter
+    category: facade
+    gen: eaves_gutter
+    spec:
+      length: 4000
+      width: 160
+      depth: 130
+      section: box
+      outlet: left
+      paint: galv
+      brackets: steel
+
+  - id: structural_column
+    category: structure
+    gen: structural_column
+    spec:
+      height: 3440
+      section: ibeam
+      width: 180
+      depth: 240
+      baseplate: true
+      cap: false
+      bolts: true
+      paint: steel

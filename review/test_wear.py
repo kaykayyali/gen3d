@@ -546,6 +546,33 @@ class Milestone1B(unittest.TestCase):
         self.assertIn("normalTexture", md)
         self.assertIn("roughnessTexture", md)
 
+    def test_wear_max_size_upsample_preserves_dimensions_and_shares(self):
+        import os
+        from PIL import Image
+        d = Path(self.dir.name) / "max_size_test"
+        d_full = d / "full"
+        d_half = d / "half"
+        d_full.mkdir(parents=True, exist_ok=True)
+        d_half.mkdir(parents=True, exist_ok=True)
+        gpath = multi_model(d / "box.glb", [({"name": "M_Paint"}, [box((0, 0, 0), (0.6, 0.4, 0.3), n=1)])])
+        prev = os.environ.get("GEN3D_WEAR_MAX_SIZE")
+        try:
+            os.environ["GEN3D_WEAR_MAX_SIZE"] = "0"
+            full = wear.masks(gpath, d_full, size=512, worn=0.5, only_kinds={"M_Paint": {"dirt", "bare"}})
+            os.environ["GEN3D_WEAR_MAX_SIZE"] = "256"
+            half = wear.masks(gpath, d_half, size=512, worn=0.5, only_kinds={"M_Paint": {"dirt", "bare"}})
+        finally:
+            if prev is None:
+                os.environ.pop("GEN3D_WEAR_MAX_SIZE", None)
+            else:
+                os.environ["GEN3D_WEAR_MAX_SIZE"] = prev
+        for k in ("dirt", "bare"):
+            fp, fshare = full[k]["M_Paint"]
+            hp, hshare = half[k]["M_Paint"]
+            self.assertEqual(Image.open(fp).size, (512, 512))
+            self.assertEqual(Image.open(hp).size, (512, 512))
+            self.assertAlmostEqual(fshare, hshare, delta=0.04, msg=f"{k}: full={fshare:.4f} half={hshare:.4f}")
+
 
 if __name__ == "__main__":
     unittest.main()

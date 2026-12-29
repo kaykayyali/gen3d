@@ -62,8 +62,15 @@
    "predicted": "2048 batch bake throughput: 8m54s/asset -> <=2m30s/asset; dead GPU stall waits: 90 s -> <=35 s (0 s with --cpu-bake)",
    "check": "python -m py_compile review/bake.py review/wear.py; bash -n review/studio.sh; review/studio.sh --bake - --size 2048 --cpu-bake on next asset batch and compare seconds in bake.json",
    "date": "2026-12-28",
-   "observed": [],
-   "verdict": "pending"
+   "observed": [
+    {
+     "date": "2026-12-29",
+     "work": "12-hero live BAKED 2048 benchmark with GEN3D_WEAR_MAX_SIZE=1024 (agent/whiteboi/overnight-pipeline-complete)",
+     "notes": "GPU probe on barrier_block fell back/finished with ~39.6s delta vs CPU (80.1s vs 40.5s). GEN3D_WEAR_MAX_SIZE=1024 cut scrape 4.0-4.8x (pressure_vessel 132.1->29.3s, sign_fixture 217.4->45.5s, barrier_block 50.3->12.7s). 11/12 passed ok=true too_coarse={} (9 heroes <=21 sets avg 104.2s = 1.74 min/asset; median of 11 passing 103.8s = 1.73 min/asset; avg of 11 passing 257.6s = 4.29 min/asset due to 28-set vehicle_chassis 735.1s and 44-set control_console 1160.4s); 64-set tarp_canopy timed out at 1500s (3.44 GB .tcraft, 67 PNGs).",
+     "tagged_by": "maintainer"
+    }
+   ],
+   "verdict": "revised"
   },
   {
    "id": "g3d-05",
@@ -84,8 +91,15 @@
    "predicted": "unexpected rust on non-corroding/passivated parts: 3+ materials -> 0; disconnected multi-material parts reaching GPU bake: 7/8 -> 0",
    "check": "cargo test -p shape assembly_connected; python review/test_wear.py; check next wave's tracking issues and pre-bake preview sheets",
    "date": "2026-12-28",
-   "observed": [],
-   "verdict": "pending"
+   "observed": [
+    {
+     "date": "2026-12-29",
+     "work": "11/12 Phase C/E live BAKED 2048 visual sheets + global uniformity collision audit",
+     "notes": "Visual inspection of barrier_block, branch_tree, vehicle_wheel, pressure_vessel, sign_fixture, sandbag_wall, vehicle_chassis, and control_console showed clean assembly connectivity and expected wear placement; review/test_wear.py checks passivated rust stripping.",
+     "tagged_by": "maintainer"
+    }
+   ],
+   "verdict": "held"
   }
  ]
 }
