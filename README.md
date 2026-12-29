@@ -47,6 +47,16 @@ gen3d lod thing.glb --out thing               # thing_hero.glb, thing_game.glb, 
 gen3d measure thing.glb [--against fine.glb] [--proof] [--strict] [--uv-packed] [--size 2048] [--png dir|file] [--env studio|night] [--renderer auto|cpu|gpu]  # triangles, size, walls, sharp edges, error in mm
 ```
 
+## Agent skills
+
+Reusable `SKILL.md` guides for coding agents live in `skills/`:
+
+- [`skills/gen3d-use/SKILL.md`](skills/gen3d-use/SKILL.md) — discover generators, compose scenes/packs, export across styles, and verify outputs.
+- [`skills/gen3d-author/SKILL.md`](skills/gen3d-author/SKILL.md) — author reusable Rhai generators, `_*.rhai` kits, and Rust kernels under D-10/D-11/D-14/D-15.
+- [`skills/gen3d-review/SKILL.md`](skills/gen3d-review/SKILL.md) — run CPU proofs, Rust PBR previews, TextureCraft bakes, and contact-sheet audits.
+
+Symlink or copy the folders into your agent's skills directory (for example `.claude/skills/` or `~/.agents/skills/`) to load them automatically.
+
 ## Repository layout
 
 | Path | What |
@@ -60,3 +70,4 @@ gen3d measure thing.glb [--against fine.glb] [--proof] [--strict] [--uv-packed] 
 | `review/` | bake a model and render review sheets (`BAKED <size>` for realistic PBR, `ATLAS <size>` for palette-atlas styled/cartoony). Includes content-addressed stage cache (`--no-cache`), scoped hardware UV reuse (`uv_dedup.py`, `--no-hardware-uv-reuse`), and tiling `TEXCOORD_1` micro-detail PBR (`micro_detail.py`, `--no-micro-detail`). `studio.sh --room pale|dark|auto|studio|night` (`studio` HDRI softboxes, `night` HDRI with warm amber key / cool cyan fill / magenta rim). `test_metal.py` checks metal and glass through the bake |
 | `docs/slots.md` | design of slots, joins, runs, and struts |
 | `docs/standing-rules.md` | project conventions and verification rules |
+| `skills/` | agent skills (`gen3d-use`, `gen3d-author`, `gen3d-review`) for coding agents |
