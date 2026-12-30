@@ -47,6 +47,20 @@ gen3d lod thing.glb --out thing               # thing_hero.glb, thing_game.glb, 
 gen3d measure thing.glb [--against fine.glb] [--proof] [--strict] [--uv-packed] [--size 2048] [--png dir|file] [--env studio|night] [--renderer auto|cpu|gpu]  # triangles, size, walls, sharp edges, error in mm
 ```
 
+## Jointed basalt cliffs
+
+Use the `basalt_rib` style of `rock_cluster` for a volcanic outcrop, quarry face or eroded coastal stack.
+The broad foot stays solid while the six joints lean apart and chip more near their summits.
+The `base` site sits at Z = 0. The uneven crown has no top mount.
+
+```sh
+echo '{"style":"basalt_rib","size":[4000,3000,5000],"seed":23}' | gen3d make rock_cluster - --art-style styled --quality game --no-atlas --out rib.glb
+```
+
+Sizes are width, depth and height in millimetres. Omit size and seed for the example above.
+Try seeds 23, 42 and 71 for three different cliff profiles at the same size.
+Use `paint` for the base and joints, and `trim` for the weathered crest.
+
 ## Agent roles and skills
 
 Cross-harness role definitions live in `agents/` (`gen3d-architect`, `gen3d-coder`, `gen3d-tester`), and reusable `SKILL.md` guides live in `skills/`:

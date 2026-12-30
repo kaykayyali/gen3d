@@ -310,6 +310,7 @@ swept! {
     hand_tool "hand_tool" |d| json!({"style": d.of(&["hammer", "wrench", "axe", "crowbar", "shovel", "pickaxe"]), "length": d.of(&[0.0, 420.0, 680.0])});
     rail_mount "rail_mount" |d| json!({"style": d.of(&["rail_section", "scope_optic", "suppressor", "foregrip"]), "length": 0, "slots": d.n(6, 20)});
     // Wave E organic & fabric pilots using pure-Rust K6/K7/K8 kernels
+    rock_cluster_basalt_rib "rock_cluster" |d| json!({"style": "basalt_rib", "size": [d.f(1200.0, 6000.0), d.f(1200.0, 6000.0), d.f(1800.0, 6000.0)], "seed": d.n(1, 999)});
     rock_cluster "rock_cluster" |d| json!({"style": d.of(&["boulder", "cliff", "crystal_deposit"]), "size": [d.f(800.0, 3200.0), d.f(700.0, 2800.0), d.f(600.0, 2400.0)], "count": d.n(1, 6), "seed": d.n(1, 200)});
     branch_tree "branch_tree" |d| { let st = d.of(&["deciduous", "conifer", "dead_stump"]); json!({"style": st, "height": if st == "dead_stump" { d.f(650.0, 1400.0) } else { d.f(3200.0, 9000.0) }, "canopy_r": d.f(1000.0, 3000.0), "seed": d.n(1, 200)}) };
     tarp_canopy "tarp_canopy" |d| json!({"style": d.of(&["a_frame_tent", "pole_awning", "lean_to"]), "size": [d.f(1500.0, 4200.0), d.f(1500.0, 4200.0), d.f(1100.0, 2800.0)], "sag": d.f(25.0, 140.0), "guys": d.of(&[true, false])});

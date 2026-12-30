@@ -1,23 +1,23 @@
-// Planar-faceted stone boulder cluster, stratified cliff outcrop, or basalt-hosted crystal deposit.
+// Planar-faceted stone boulder cluster, stratified cliff outcrop, jointed basalt rib, or basalt-hosted crystal deposit.
 // Uses pure-Rust K6 `faceted_solid_ex`, `fracture_cluster`, `crystal_cluster`, and `top_ledge_site`.
-// Rests flat on Z = 0 with embeddable base and verified contiguous flat-ledge top Site (omitted on pointed crystals).
+// Rests flat on Z = 0 with embeddable base and verified contiguous flat-ledge top Site (omitted on jointed basalt ribs and pointed crystals).
 import "_works" as n;
 import "_standards" as std;
 
 fn help() {
     #{ role: "sub_assembly",
-       makes: "a fractured stone boulder cluster, stratified cliff outcrop, or basalt-hosted hexagonal crystal deposit",
-       fits: #{ kind: "rock", min: [400, 400, 250], max: [6000, 6000, 5000], styles: ["industrial", "old works"], ports: [] },
+       makes: "a fractured stone boulder cluster, stratified cliff outcrop, jointed basalt rib, or basalt-hosted hexagonal crystal deposit",
+       fits: #{ kind: "rock", min: [400, 400, 250], max: [6000, 6000, 6000], styles: ["industrial", "old works"], ports: [] },
        units: "mm",
        fields: #{
-           style: "boulder, cliff, or crystal_deposit (boulder)",
-           size: "[width, depth, height] in mm, 400..6000 x 400..6000 x 250..5000 ([1800, 1400, 1150])",
-           count: "number of boulder/crystal cluster members, 1 to 6 (4)",
-           seed: "deterministic layout seed, 1 to 999 (11)",
+           style: "boulder, cliff, basalt_rib, or crystal_deposit (boulder)",
+           size: "[width, depth, height] in mm, 400..6000 x 400..6000 x 250..5000 ([1800, 1400, 1150]); basalt_rib: 1200..6000 x 1200..6000 x 1800..6000 ([4000, 3000, 5000])",
+           count: "number of boulder/crystal cluster members, 1 to 6 (4); omit for basalt_rib",
+           seed: "deterministic layout seed, 1 to 999 (11, basalt_rib 23)",
            paint: "optional rock paint override",
-           trim: "optional crystal/strata accent override"
+           trim: "optional crystal/strata/basalt crest accent override"
        },
-       places: #{ base: "embeddable flat bottom site at Z = 0", top: "highest verified contiguous flat ledge site (omitted on pointed crystal spires)" },
+       places: #{ base: "embeddable flat bottom site at Z = 0", top: "highest verified contiguous flat ledge site (omitted on basalt ribs and pointed crystal spires)" },
        example: #{ style: "boulder", size: [1800, 1400, 1150], count: 4, seed: 11 } }
 }
 
@@ -46,11 +46,12 @@ fn toe_scree(m, mats, w, d, h, n_chips, seed, dl, z_base) {
 fn make(s) {
     n::fields(s, ["style", "size", "count", "seed", "paint", "trim"]);
     let st = n::opt(s, "style", "boulder");
+    if st == "basalt_rib" { return basalt_rib(s); }
     let sz = n::opt(s, "size", [1800.0, 1400.0, 1150.0]);
     let cnt = n::opt(s, "count", 4.0).round().to_int();
     let seed = n::opt(s, "seed", 11.0).round().to_int();
     if st != "boulder" && st != "cliff" && st != "crystal_deposit" {
-        throw `style must be boulder, cliff, or crystal_deposit; not ${st}`;
+        throw `style must be boulder, cliff, basalt_rib, or crystal_deposit; not ${st}`;
     }
     let w = sz[0]; let d = sz[1]; let h = sz[2];
     if w < 400.0 || w > 6000.0 || d < 400.0 || d > 6000.0 || h < 250.0 || h > 5000.0 {
@@ -192,5 +193,106 @@ fn make(s) {
     }
 
     m.report("rock_cluster", #{ style: st, size: sz, count: cnt, seed: seed });
+    m
+}
+
+// Superellipse-like cross section. Reuse the major fracture directions up
+// the face so the fine breakage cannot turn a single joint into rubble noise.
+fn basalt_layer(key, level, z, cx, cy, rx, ry, wear, sides) {
+    let outline = [];
+    for j in 0..sides {
+        let a = (j.to_float() + 0.12 + 0.24 * dice(key, j+10)) * 2.0 * PI() / sides.to_float();
+        let x = a.cos();
+        let y = a.sin();
+        let edge = 1.0 / (x*x*x*x + y*y*y*y).sqrt().sqrt();
+        let chip = dice(key, 100+level*31+j);
+        let r = edge * (1.0 - 0.08*dice(key, 10+j) - wear*chip*chip);
+        outline.push([cx + rx*r*x, cy + ry*r*y]);
+    }
+    [outline, z]
+}
+
+// A single buttress has a continuous bearing surface and six interlocked
+// joints. Its chipped summit makes no promise of a flat upper mount.
+fn basalt_rib(s) {
+    n::fields(s, ["style", "size", "seed", "paint", "trim"]);
+    let sz = n::opt(s, "size", [4000.0, 3000.0, 5000.0]);
+    if type_of(sz) != "array" || sz.len() != 3 {
+        throw "basalt_rib size must be [width, depth, height] in mm";
+    }
+    let value = n::opt(s, "seed", 23.0);
+    if value < 1.0 || value > 999.0 || value != value.round() {
+        throw "basalt_rib seed must be an integer from 1 to 999";
+    }
+    let seed = value.to_int();
+    let w = sz[0].to_float(); let d = sz[1].to_float(); let h = sz[2].to_float();
+    if w<1200.0 || d<1200.0 || h<1800.0 || w>6000.0 || d>6000.0 || h>6000.0 {
+        throw "size outside [1200,1200,1800]..[6000,6000,6000] mm";
+    }
+    let m = model();
+    let paint = n::opt(s, "paint", ());
+    let trim = n::opt(s, "trim", ());
+    let foot = if paint != () { n::paint(paint) } else { mat("M_Basalt_Heart", [0.14,0.14,0.18], 0.0,0.91,"basalt") };
+    let joint = if paint != () { n::paint(paint) } else { mat("M_Basalt_Joint", [0.20,0.20,0.24], 0.0,0.88,"basalt") };
+    let cap = if trim != () { n::paint(trim) } else { mat("M_Basalt_Crest", [0.25,0.24,0.28], 0.0,0.85,"basalt") };
+    let dl = detail_level();
+    let lean = 0.12 * (dice(seed,4)-0.5);
+    let rings = [];
+    let steps = [[0.0,1.0],[0.32,0.985],[0.39,0.93],[0.43,0.955],[0.57,0.82],[0.68,0.48]];
+    let i = 0;
+    for pair in steps {
+        let t = pair[0]; let r = pair[1];
+        rings.push(basalt_layer(seed,i,t*h,lean*t*w,0.0,0.5*w*r,0.5*d*r,0.025+t*0.21,10+2*dl));
+        i += 1;
+    }
+    m.add(loft("basalt_root", foot, rings));
+    // Columnar joints begin inside the unbroken substrate. Different
+    // recession rates along the fault leave stepped, offset summits.
+    // Stagger the main fracture line. A thick central slab and two
+    // narrower shoulders survive; thin ribs terminate well below its peak.
+    let sign = if seed%2==0 { -1.0 } else { 1.0 };
+    let fault = 0.09*(dice(seed,11)-0.5);
+    let blocks = [
+        [sign*0.07, fault, 0.278,0.42,1.0],
+        [-sign*0.231,0.06,0.218,0.36,0.74+0.208*dice(seed,19)],
+        [sign*0.297,0.10,0.153,0.295,0.60+0.245*dice(seed,22)],
+        [-sign*0.18,-0.29,0.208,0.177,0.58+0.208*dice(seed,25)],
+        [sign*0.198,-0.266,0.169,0.19,0.58+0.278*dice(seed,26)],
+        [-sign*0.029,0.29,0.196,0.16,0.64+0.215*dice(seed,27)]];
+    let j = 0;
+    for block in blocks {
+        let key = seed*37 + j*17;
+        let top = block[4];
+        let z0 = 0.12 + 0.032*j.to_float();
+        let dx = lean + (dice(key,1)-0.5)*0.13;
+        let dy = (dice(key,2)-0.5)*0.12;
+        let split = [];
+        let k = 0;
+        let broken = 0.41 + 0.39*dice(key,15);
+        for cross in [[0.0,1.0],[0.44,1.055],[0.71,0.916],[0.81,0.96],[0.94,0.81],[1.0,broken]] {
+            let f = cross[0]; let t = z0+(top-z0)*f;
+            let breakage = t*t;
+            let cx = (block[0] + dx*t + 0.045*breakage*(dice(key,76+k)-0.5))*w;
+            let cy = (block[1] + dy*t + 0.061*breakage*(dice(key,83+k)-0.5))*d;
+            let r = cross[1];
+            split.push(basalt_layer(key,k,t*h,cx,cy,w*block[2]*r,d*block[3]*r,0.045+0.47*breakage,7+2*dl));
+            k+=1;
+        }
+        m.add(loft("joint_"+j, if j%2==0 { joint } else { cap }, split));
+        j+=1;
+    }
+    // Near-surface spalls rest against the crown. Their embedded toes
+    // carry the sharp ends; rake and chip depth increase with exposure.
+    for v in 0..(dl+1) {
+        let key = seed*71+v*17;
+        let side = if v%2==0 { -1.0 } else { 1.0 };
+        let rise = 0.77 + 0.08*dice(key,19);
+        let sliver = faceted_solid_ex("spall_"+v, cap, [0.071*w,0.11*d,0.133*h],
+            10+dl*2,key,true,dl,2.0+2.0*dl.to_float());
+        m.add(sliver.turned([0.0,0.0,0.0],[1.0,0.0,0.0], -side*12.0).moved(
+            [(sign*0.063+lean*rise)*w, side*0.282*d, h*(rise-0.145)]));
+    }
+    m.site("base",[0.0,0.0,-1.0],[0.0,0.0,0.0],[0.54*w,0.54*d]);
+    m.report("rock_cluster", #{ style: "basalt_rib", size: sz, seed: seed });
     m
 }
