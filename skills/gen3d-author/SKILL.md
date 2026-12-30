@@ -3,8 +3,8 @@ name: gen3d-author
 description: Create or modify gen3d Rhai generators (scripts/*.rhai), private kits (scripts/_*.rhai), Rust kernels/mounts, Site/Slot/Port contracts, kinematics (m.turns/m.slides), or pack manifests under D-10/D-11/D-14/D-15.
 purpose: Agent skill for authoring reusable gen3d generators, kits, and sub-assemblies
 owner: kaykayyali
-issue: "#1"
-last-reviewed: 2026-12-29
+issue: "#47"
+last-reviewed: 2026-12-30
 ---
 
 # Authoring gen3d generators and kits
@@ -16,7 +16,7 @@ last-reviewed: 2026-12-29
 1. **Decompose first** (`D-10`, `D-11`, `D-14`):
    - Check `gen3d catalog` and `scripts/_*.rhai` before creating a new generator.
    - Extract repeated hardware and structure (hinges, brackets, louvers, frames, fasteners) into `scripts/_*.rhai` kits or reusable `sub_assembly` generators exposing `Site`s and `Port`s.
-   - Consult `docs/slots.md` for snap-point and connector rules.
+   - Consult `docs/slots.md` (§19) and `docs/decisions/D-47-affinity-system-and-draft1-economics.md` for snap-point, 2D port backing, canonical `Port.kind`, and Draft-1 token-efficiency rules.
 
 2. **Write the brief before code** (`docs/briefs/README.md`):
    - Answer all 9 sections for any new public generator (what it is for, how it is held, where it wears, proportions) and record the dated approval quote and `For:` line under `## Kay's answer`.
