@@ -293,6 +293,52 @@ swept! {
             "material_kind": mat
         })
     };
+    luminaire_head "luminaire_head" |d| {
+        let body = d.of(&["cobra_aero", "bell_cage", "flood_pod", "carriage_lantern"]);
+        let mount = match body {
+            "cobra_aero" => d.of(&["side_slip", "post_top"]),
+            "bell_cage" => d.of(&["pendant_thread", "post_top"]),
+            "flood_pod" => d.of(&["flange_yoke", "post_top"]),
+            _ => d.of(&["bail_eye", "post_top"]),
+        };
+        let optic = match body {
+            "cobra_aero" => "refractor_dome",
+            "bell_cage" => "well_glass",
+            "flood_pod" => "multi_lens",
+            _ => "paned_glass",
+        };
+        let guard = match body {
+            "bell_cage" => d.of(&["wire_cage", "none"]),
+            "flood_pod" => d.of(&["visor_hood", "none"]),
+            "carriage_lantern" => "mullion_frame",
+            _ => "none",
+        };
+        let fins = match body {
+            "cobra_aero" => d.n(0, 10),
+            "flood_pod" => d.n(0, 12),
+            _ => 0,
+        };
+        let tilt = if mount == "flange_yoke" { d.f(-35.0, 20.0) } else { 0.0 };
+        let pc = if body == "cobra_aero" { d.of(&[true, false]) } else { false };
+        let (w, l, h) = match body {
+            "cobra_aero" => (d.f(220.0, 340.0), d.f(460.0, 680.0), d.f(110.0, 180.0)),
+            "bell_cage" => (d.f(250.0, 380.0), d.f(250.0, 380.0), d.f(340.0, 480.0)),
+            "flood_pod" => (d.f(280.0, 440.0), d.f(155.0, 240.0), d.f(190.0, 300.0)),
+            _ => (d.f(200.0, 320.0), d.f(200.0, 320.0), d.f(380.0, 520.0)),
+        };
+        let md = match mount {
+            "flange_yoke" => d.f(100.0, 150.0),
+            "pendant_thread" | "bail_eye" => d.f(36.0, 60.0),
+            _ => d.f(48.0, 76.0),
+        };
+        json!({
+            "body_kind": body, "mount_kind": mount, "optic_kind": optic, "guard_kind": guard,
+            "fin_count": fins, "tilt_deg": tilt, "lit": d.of(&[true, false]), "photocell": pc,
+            "width": w, "length": l, "height": h, "mount_d": md,
+            "fastener_m": d.of(&[6, 8, 10, 12]),
+            "material_kind": d.of(&["galv_steel", "cast_iron", "anodized_alu", "powder_coat"])
+        })
+    };
     // Phase B2 cargo, mobility & frame sub-assemblies (D-14, D-15, D-10, D-11)
     caster_wheel "caster_wheel" |d| json!({"wheel_d": d.f(70.0, 280.0), "wheel_w": d.f(26.0, 74.0), "swivel_deg": d.f(0.0, 360.0), "brake": d.of(&[true, false]), "mount": d.of(&["plate", "stem"]), "wheel": d.of(&["spoked", "solid"])});
     pallet_skid "pallet_skid" |d| json!({"size": [d.f(650.0, 2200.0), d.f(650.0, 1500.0)], "height": d.f(115.0, 195.0), "material": d.of(&["timber", "steel"]), "runner": d.of(&["block", "stringer"])});

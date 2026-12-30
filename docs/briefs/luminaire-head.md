@@ -119,7 +119,7 @@ Upgraded from baseline `e04ed81` to leverage the 5 new `crates/shape/src/poly.rs
 - **Lean semantic materials (`<= 4` total):** housing (`galvanized` / `cast_iron` / `anodized_aluminum` / `powder_coat`), trim/cage/yoke/mullions (`galvanized` / `brass` / `ground_steel`), optical shell (`glass` / `optical_polycarbonate`), and emitter (`emissive_optic` when `lit: true`).
 - **D-15 single current standard:** zero version forks; supports `realistic`, `styled`, and `cartoony`; `detail_level()` `0`/`1`/`2` scales curve/bevel/fastener segments (`hero_tris > styled_tris`); passes `--atlas`, `--godot`, `--collision`, `sweep.rs`, `composition.rs`, `uniformity.rs`, and `briefs.rs`.
 - **Known limits:** cannot simulate photometric IES beam distribution, refractive caustics, or flexible wiring inside the yoke hinge.
-- **Verification pictures:** `sheet.png`, `sheet_close.png`, `sheet_joins.png`, `sheet_faces.png`, and `sheet_uv.png` (plus provenance-bannered `sys4_luminaire_head_4genres_preview.png`, `sys4_luminaire_head_closeups_preview.png`, and `sys4_lamppost_full_4genres_preview.png`).
+- **Verification pictures:** `sys4_luminaire_head_baked_4genres.png`, `sys4_luminaire_head_baked_joins.png`, `sys4_v3_lamppost_full_4genres_preview.png`, and `sys4_v3_lamppost_affinity_map.png` (Step 3 `BAKED 2048` TextureCraft PBR across all 4 genres: `ok: true`, `triangles_without_uv: 0`, `mesh_gate: pass (rust-bvh)`, `too_coarse: {}`, `overhang_failures: 0`).
 
 ## What it covers
 
@@ -130,5 +130,7 @@ Universal optical enclosure and luminaire head (`role: "sub_assembly"`) supporti
 ## Kay's answer
 
 > "proceed" (2026-12-30, with sys4_luminaire_head_ref.png)
+>
+> "Yeah, let's do the polish and then let's merge up. This looks great. This is a huge improvement and it's a lot more logical." (2026-12-30, approving Step 2 geometry polish and Step 3 `BAKED 2048` PBR pass)
 
 For: luminaire_head

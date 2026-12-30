@@ -377,14 +377,14 @@ fn make(s) {
         let sp_sub = if dl >= 2 { 4 } else if dl == 1 { 3 } else { 1 };
         m.add(loft_spline_beveled("cobra_shell", m_primary, loft_rings, sp_sub, true, 1.5));
 
-        // Transverse arched wrap-over dorsal cooling ribs on forward crown (t = 0.46..0.88)
+        // Transverse arched wrap-over dorsal cooling ribs with 5-station flared cast roots on forward crown (t = 0.46..0.88)
         let f_n = fin_count.to_int();
         if f_n > 0 {
             let t_f0 = 0.46;
             let t_f1 = 0.87;
             let y_span_f = length * (t_f1 - t_f0);
             let y_pitch = if f_n == 1 { y_span_f } else { y_span_f / (f_n - 1).to_float() };
-            let rib_hy = n::lo(0.32 * y_pitch, n::hi(2.4, n::lo(6.5, length * 0.012)));
+            let rib_hy = n::lo(0.28 * y_pitch, n::hi(2.2, n::lo(5.8, length * 0.011)));
             let arch_n = if dl >= 2 { 10 } else if dl == 1 { 8 } else { 6 };
             for fi in 0..f_n {
                 let ft = if f_n == 1 { 0.5 * (t_f0 + t_f1) } else { t_f0 + (t_f1 - t_f0) * fi.to_float() / (f_n - 1).to_float() };
@@ -397,19 +397,17 @@ fn make(s) {
                 let arch_h = zt_i - z_ch_i;
                 let rib_h_c = n::hi(4.0, n::lo(9.0, height * 0.062));
                 if arch_h > 6.0 {
-                    // Build 3-station drafted crescent arch section (Frame::at [0,1,0]: local y = -world z)
-                    let make_rib_poly = |proud_drop| {
+                    // Build 5-station root-flared cast arch section (Frame::at [0,1,0]: local y = -world z)
+                    let make_rib_poly = |h_scale| {
                         let poly = [];
-                        // Outer proud arc from right (a = 0.14*PI) to left (a = 0.86*PI)
                         for ai in 0..=arch_n {
                             let a = PI() * (0.14 + 0.72 * ai.to_float() / arch_n.to_float());
                             let ca = a.cos();
                             let sa = a.sin();
                             let z_surf = z_ch_i + arch_h * (n::hi(0.0, sa) ** 0.86);
-                            let h_proud = n::hi(1.2, rib_h_c * (0.35 + 0.65 * sa) - proud_drop);
+                            let h_proud = n::hi(0.9, rib_h_c * (0.32 + 0.68 * sa) * h_scale);
                             poly.push([hx_i * ca, -(z_surf + h_proud)]);
                         }
-                        // Inner return arc embedded -4.5 mm into shell crown
                         for ai in 0..=arch_n {
                             let k = arch_n - ai;
                             let a = PI() * (0.14 + 0.72 * k.to_float() / arch_n.to_float());
@@ -418,22 +416,36 @@ fn make(s) {
                         }
                         poly
                     };
-                    let r_mid = make_rib_poly.call(0.0);
-                    let r_end = make_rib_poly.call(1.2);
+                    let r_root = make_rib_poly.call(0.32);
+                    let r_shld = make_rib_poly.call(0.88);
+                    let r_mid = make_rib_poly.call(1.0);
                     m.add(loft_frames(`fin_${fi}`, m_primary, [
-                        [[0.0, fy + rib_hy, 0.0], [0.0, 1.0, 0.0], r_end],
+                        [[0.0, fy + rib_hy * 1.65, 0.0], [0.0, 1.0, 0.0], r_root],
+                        [[0.0, fy + rib_hy * 0.85, 0.0], [0.0, 1.0, 0.0], r_shld],
                         [[0.0, fy, 0.0], [0.0, 1.0, 0.0], r_mid],
-                        [[0.0, fy - rib_hy, 0.0], [0.0, 1.0, 0.0], r_end]
+                        [[0.0, fy - rib_hy * 0.85, 0.0], [0.0, 1.0, 0.0], r_shld],
+                        [[0.0, fy - rib_hy * 1.65, 0.0], [0.0, 1.0, 0.0], r_root]
                     ], true));
                 }
             }
         }
 
-        // Articulated 2-part rear service toggle latch clip + hinge barrel at t = 0.21
-        let latch_y = y_shift - length * 0.21;
-        m.add(rod("rear_latch_pin", m_hw, [-18.0, latch_y, z_belly - 2.0], [18.0, latch_y, z_belly - 2.0], 3.8, 8));
+        // Underside hinged cast driver/service door panel (t = 0.09..0.29) + twin rear hinge barrels + toggle latch
+        let sd_t0 = 0.09;
+        let sd_t1 = 0.29;
+        let sd_yc = y_shift - length * 0.5 * (sd_t0 + sd_t1);
+        let sd_l = n::hi(32.0, length * (sd_t1 - sd_t0));
+        let sd_w = n::hi(42.0, width * 0.44);
+        m.add(extrude_beveled("service_door", m_primary, chamfer_rect_2d(sd_w * 0.5, sd_l * 0.5, 10.0), 6.2, 1.0)
+            .moved([0.0, sd_yc, z_belly - 2.2]));
+        let sd_hinge_y = y_shift - length * sd_t0;
+        for hx_s in [-1.0, 1.0] {
+            m.add(rod(`sd_hinge_${hx_s.round().to_int()}`, m_hw, [hx_s * sd_w * 0.28 - 9.0, sd_hinge_y, z_belly - 2.4], [hx_s * sd_w * 0.28 + 9.0, sd_hinge_y, z_belly - 2.4], 3.4, 8));
+        }
+        let latch_y = y_shift - length * 0.28;
+        m.add(rod("rear_latch_pin", m_hw, [-18.0, latch_y, z_belly - 2.8], [18.0, latch_y, z_belly - 2.8], 3.8, 8));
         m.add(extrude_beveled("rear_latch", m_hw, chamfer_rect_2d(16.0, 11.0, 2.5), 8.0, 1.0)
-            .moved([0.0, latch_y, z_belly - 8.5]));
+            .moved([0.0, latch_y, z_belly - 9.0]));
 
         // Stepped ANSI C136.10 NEMA photocell or clear photocell_top Site on crown (at t = 0.30)
         let pc_t = 0.30;
@@ -510,63 +522,64 @@ fn make(s) {
             m.port("mount_in", [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], #{ kind: "pendant_mount", size: mount_d, gender: "female", radius: mount_d * 0.5 });
         }
 
-        // Fluted sand-cast neck gallery (+10 mm upward overlap onto nozzle)
+        // Fluted sand-cast neck gallery with proud vertical collar flange ABOVE bell_dome (+10 mm upward overlap onto nozzle)
         let gal_r_top = mount_d * 0.5 + 12.0;
         let gal_r_bot = n::hi(gal_r_top + 18.0, width * 0.21);
         m.add(lathe("bell_gallery", m_primary, [0.0, 0.0, z_off], [0.0, 0.0, 1.0], [
-            [0.0, -76.0],
-            [gal_r_bot + 10.0, -76.0],
-            [gal_r_bot + 10.0, -64.0],
-            [gal_r_bot, -56.0],
+            [0.0, -64.0],
+            [gal_r_bot + 4.0, -64.0],
+            [gal_r_bot + 9.0, -58.0],
+            [gal_r_bot + 9.0, -46.0],
+            [gal_r_bot, -44.0],
             [gal_r_top + 4.0, -14.0],
             [gal_r_top + 4.0, 10.0],
             [0.0, 10.0]
         ], s_sides));
 
-        // 8 (6 at dl==0) full-height tapered proud vertical flutes tracking the exact cone angle
+        // 8 (6 at dl==0) integral drafted sand-cast vertical flutes blending widely into gallery cone
         // Frame::at(o, [0, 0, 1]) maps local +x -> world +Y, local +y -> world -X.
         let g_r_top = gal_r_top + 4.0;
         let g_r_bot = gal_r_bot;
-        let rib_bot = [[g_r_bot - 4.0, -6.2], [g_r_bot + 5.8, -3.8], [g_r_bot + 5.8, 3.8], [g_r_bot - 4.0, 6.2]];
-        let rib_top = [[g_r_top - 4.0, -5.2], [g_r_top + 5.2, -3.2], [g_r_top + 5.2, 3.2], [g_r_top - 4.0, 5.2]];
+        let rib_bot = [[g_r_bot - 4.0, -8.5], [g_r_bot + 4.4, -2.4], [g_r_bot + 4.4, 2.4], [g_r_bot - 4.0, 8.5]];
+        let rib_top = [[g_r_top - 4.0, -6.5], [g_r_top + 3.8, -2.0], [g_r_top + 3.8, 2.0], [g_r_top - 4.0, 6.5]];
         let g_rib = loft_frames("gal_rib", m_primary, [
-            [[0.0, 0.0, z_off - 58.0], [0.0, 0.0, 1.0], rib_bot],
+            [[0.0, 0.0, z_off - 47.0], [0.0, 0.0, 1.0], rib_bot],
             [[0.0, 0.0, z_off - 12.0], [0.0, 0.0, 1.0], rib_top]
         ], true);
         let flute_n = if dl >= 1 { 8 } else { 6 };
         m.add(array_radial(g_rib, [0.0, 0.0, z_off], [0.0, 0.0, 1.0], flute_n, 0.0));
 
-        // 4 radial M6 rim set-screws around gallery collar flange
+        // 4 radial M6 rim set-screws seated cleanly on the vertical collar rim ABOVE bell_dome
         if dl >= 1 {
             for ri in 0..4 {
                 let a = (22.5 + 90.0 * ri.to_float()) * PI() / 180.0;
                 let rn = [a.cos(), a.sin(), 0.0];
-                let rp = [(gal_r_bot + 10.0) * a.cos(), (gal_r_bot + 10.0) * a.sin(), z_off - 70.0];
+                let rp = [(gal_r_bot + 9.0) * a.cos(), (gal_r_bot + 9.0) * a.sin(), z_off - 52.0];
                 m.add(hex_bolt_washer(`gal_screw_${ri}`, m_hw, rp, rn, n::lo(6.0, fastener_m), dl));
             }
         }
 
-        // Thick-walled (6 mm) hollow RLM bell reflector dome
+        // Thick-walled (6 mm) hollow RLM bell reflector dome starting cleanly BELOW collar flange
         let bell_r = width * 0.5;
         let r_g = n::lo(68.0, width * 0.24);
         let wall_t = 6.0;
-        let bell_z_top = z_off - 64.0;
+        let bell_z_top = z_off - 58.0;
         let bell_z_bot = z_off - n::hi(140.0, height * 0.44);
         let b_mid_z = 0.5 * (bell_z_top + bell_z_bot);
         m.add(lathe("bell_dome", m_primary, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [
-            [gal_r_bot, bell_z_top + 6.0],
-            [gal_r_bot + 12.0, bell_z_top],
-            [bell_r * 0.72, b_mid_z + 18.0],
+            [gal_r_bot, bell_z_top + 4.0],
+            [gal_r_bot + 4.0, bell_z_top - 2.0],
+            [bell_r * 0.72, b_mid_z + 16.0],
             [bell_r, bell_z_bot + 10.0],
             [bell_r + 3.0, bell_z_bot + 2.0],
             [bell_r, bell_z_bot],
             [bell_r - wall_t, bell_z_bot + 4.0],
-            [bell_r * 0.72 - wall_t, b_mid_z + 14.0],
-            [gal_r_bot - wall_t, bell_z_top - 4.0],
-            [gal_r_bot - wall_t, bell_z_top + 6.0]
+            [bell_r * 0.72 - wall_t, b_mid_z + 12.0],
+            [gal_r_bot - wall_t, bell_z_top - 6.0],
+            [gal_r_bot - wall_t, bell_z_top + 4.0]
         ], s_sides));
 
-        // Hollow double-walled well_glass jar with vertical prismatic flutes (P4 lathe_fluted)
+        // Hollow rounded-bottom well_glass jar with crisp vertical prismatic ribs (P4 lathe_fluted)
         let j_z_top = z_off - 70.0;
         let j_z_bot = z_off - n::hi(260.0, height * 0.76);
         let j_wall = 5.0;
@@ -579,21 +592,25 @@ fn make(s) {
         let g_prof = [
             [r_in, j_z_top + 4.0],
             [r_g, j_z_top + 4.0],
-            [r_g, j_z_bot + 18.0],
-            [r_g * 0.64, j_z_bot + 4.0],
+            [r_g, j_z_bot + 42.0],
+            [r_g * 0.94, j_z_bot + 26.0],
+            [r_g * 0.78, j_z_bot + 13.0],
+            [r_g * 0.50, j_z_bot + 4.0],
             [0.0, j_z_bot],
             [0.0, j_z_bot + j_wall + 1.0],
-            [r_in * 0.62, j_z_bot + j_wall + 4.0],
-            [r_in - 1.5, j_z_bot + 20.0]
+            [r_in * 0.48, j_z_bot + j_wall + 4.0],
+            [r_in * 0.76, j_z_bot + j_wall + 12.0],
+            [r_in * 0.92, j_z_bot + j_wall + 24.0],
+            [r_in, j_z_bot + 42.0]
         ];
-        let g_flutes = if dl >= 2 { 18 } else if dl == 1 { 16 } else { 10 };
-        let g_sides = if dl >= 2 { 108 } else if dl == 1 { 96 } else { 60 };
+        let g_flutes = if dl >= 2 { 20 } else if dl == 1 { 16 } else { 10 };
+        let g_sides = if dl >= 2 { 120 } else if dl == 1 { 96 } else { 60 };
         let well_glass = lathe_fluted("well_glass", m_optic, g_prof, g_sides, #{
             flutes: g_flutes,
-            depth: 1.6,
-            mode: "sine",
-            z_range: [j_z_bot + 20.0, j_z_top - 10.0],
-            fade: 8.0
+            depth: 2.5,
+            mode: "rib",
+            z_range: [j_z_bot + 38.0, j_z_top - 8.0],
+            fade: 9.0
         });
         m.add(well_glass);
 
@@ -620,9 +637,9 @@ fn make(s) {
             [f_r * 0.88, b_z1 + 16.0], [0.0, b_z1 + 13.0]
         ], if dl >= 2 { 12 } else { 8 }));
 
-        // Heavy wire_cage guard (true >= 8 mm 3D clearance outside fluted glass shell, anchored cleanly outside dome collar)
+        // Heavy wire_cage guard (true >= 8 mm 3D clearance outside ribbed fluted glass shell, anchored cleanly outside dome collar)
         if guard_kind == "wire_cage" {
-            let cage_clear = 18.0;
+            let cage_clear = 20.0;
             if cage_clear < 8.0 {
                 throw `luminaire_head: wire_cage radial inner clearance (${cage_clear} mm) < 8.0 mm`;
             }
@@ -653,11 +670,29 @@ fn make(s) {
             ], 12);
             cage_parts.push(hub);
             let r_cnt = if dl >= 1 { 8 } else { 6 };
-            // Anchor top of each rib vertically inside the outer bell_dome rim skirt, keeping >= 10 mm radial clearance from well_glass!
+            // Compute outer bell_dome slope Z at r_wire_out so rib top embeds into the 6mm underside wall
+            // without ever poking through the sloped outer dome skin!
             let rib_top_r = n::hi(r_g + 16.0, n::lo(bell_r * 0.72 - 3.0, cage_r));
+            let r_w_out = rib_top_r + wr + 1.5;
+            let dome_r0 = gal_r_bot + 4.0;
+            let dome_z0 = bell_z_top - 2.0;
+            let dome_r1 = bell_r * 0.72;
+            let dome_z1 = b_mid_z + 16.0;
+            let dome_r2 = bell_r;
+            let dome_z2 = bell_z_bot + 10.0;
+            let z_outer = if r_w_out <= dome_r0 {
+                dome_z0
+            } else if r_w_out <= dome_r1 {
+                dome_z0 + (dome_z1 - dome_z0) * ((r_w_out - dome_r0) / n::hi(1.0, dome_r1 - dome_r0))
+            } else {
+                let u_d = n::lo(1.0, (r_w_out - dome_r1) / n::hi(1.0, dome_r2 - dome_r1));
+                dome_z1 + (dome_z2 - dome_z1) * u_d
+            };
+            let z_rib_top = n::lo(z_outer - 2.5, j_z_top - 6.0);
+            let z_rib_w1 = n::lo(z_rib_top - 10.0, j_z_top - j_span * 0.22);
             let rib_wp = [
-                [rib_top_r, 0.0, j_z_top - 4.0],
-                [cage_r, 0.0, j_z_top - j_span * 0.16],
+                [rib_top_r, 0.0, z_rib_top],
+                [cage_r, 0.0, z_rib_w1],
                 [cage_r + 1.5, 0.0, j_mid],
                 [cage_r * 0.94, 0.0, j_z_bot + 10.0],
                 [cage_r * 0.72, 0.0, j_z_bot - 22.0],
@@ -769,13 +804,24 @@ fn make(s) {
             let y_arms = mirror_pair(ya, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
             yoke_chk_parts.append(y_arms);
             m.add(y_arms);
-            // Stepped cylindrical pivot boss collars under hex pivot bolts
-            let p_boss = lathe("yoke_boss", m_hw, [y_x_in + y_t - 0.5, yoke_pivot_y, 0.0], [1.0, 0.0, 0.0], [
-                [0.0, 0.0], [18.0, 0.0], [18.0, 4.5], [15.5, 6.0], [0.0, 6.0]
+            // Stepped cylindrical pivot boss collars + CNC degree-index disc & locking set-screws
+            let p_idx = lathe("yoke_index_disc", m_hw, [y_x_in + y_t - 0.5, yoke_pivot_y, 0.0], [1.0, 0.0, 0.0], [
+                [0.0, 0.0], [21.0, 0.0], [21.0, 3.2], [19.0, 4.4], [0.0, 4.4]
+            ], 24);
+            m.add(mirror_pair(p_idx, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+            let p_boss = lathe("yoke_boss", m_hw, [y_x_in + y_t + 3.5, yoke_pivot_y, 0.0], [1.0, 0.0, 0.0], [
+                [0.0, 0.0], [14.5, 0.0], [14.5, 4.0], [12.5, 5.2], [0.0, 5.2]
             ], 20);
             m.add(mirror_pair(p_boss, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-            let p_bolt = hex_bolt_washer("yoke_pivot", m_hw, [y_x_in + y_t + 5.5, yoke_pivot_y, 0.0], [1.0, 0.0, 0.0], n::lo(10.0, fastener_m), dl);
+            let p_bolt = hex_bolt_washer("yoke_pivot", m_hw, [y_x_in + y_t + 8.5, yoke_pivot_y, 0.0], [1.0, 0.0, 0.0], n::lo(10.0, fastener_m), dl);
             m.add(mirror_pair(p_bolt, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+            if dl >= 1 {
+                for l_ang in [0.0, 180.0] {
+                    let la = l_ang * PI() / 180.0;
+                    let ls = socket_cap(`yoke_lock_${l_ang.round().to_int()}`, m_hw, [y_x_in + y_t + 3.2, yoke_pivot_y + 17.5 * la.cos(), 17.5 * la.sin()], [1.0, 0.0, 0.0], 6.0, false, dl);
+                    m.add(mirror_pair(ls.parts, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+                }
+            }
             let p_stub = rod("yoke_axle", m_hw, [-(y_x_in + 4.0), yoke_pivot_y, 0.0], [y_x_in + 4.0, yoke_pivot_y, 0.0], 10.0, 10);
             m.add(p_stub);
             m.port("mount_in", [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], #{ kind: "flange", size: mount_d, gender: "sym", radius: fr });
@@ -787,38 +833,38 @@ fn make(s) {
         let phw = pod_w * 0.5;
         let phl = pod_l * 0.5;
         let phh = pod_h * 0.5;
-        let bez_rim = 22.0;
+        let bez_rim = n::hi(18.0, n::lo(26.0, n::lo(pod_w, pod_h) * 0.15));
 
-        let body_d = pod_l - 22.0;
+        let body_d = pod_l - 26.0;
         let body_out = chamfer_rect_2d(phw, phh, n::lo(pod_w, pod_h) * 0.08);
         let p_body = extrude_beveled("pod_body", m_primary, body_out, body_d, 3.0)
             .turned([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 90.0)
             .moved([0.0, phl, 0.0]);
         pod_parts.push(p_body);
 
-        // Front recessed perimeter bezel frame (22 mm flat rim for corner/edge M6 SHCS screws)
+        // Substantial recessed perimeter cast bezel frame (28 mm deep) with counterbored M6 SHCS screws
         let bez_in = chamfer_rect_2d(phw - bez_rim, phh - bez_rim, n::lo(pod_w, pod_h) * 0.05);
-        let p_bez = extrude_beveled("pod_bezel", m_primary, body_out, [bez_in], 24.0, 2.0)
+        let p_bez = extrude_beveled("pod_bezel", m_primary, body_out, [bez_in], 28.0, 2.5)
             .turned([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 90.0)
-            .moved([0.0, -phl + 24.0, 0.0]);
+            .moved([0.0, -phl + 28.0, 0.0]);
         pod_parts.push(p_bez);
 
-        // 8 perimeter M6 socket_cap screws on front bezel frame (4 corners at dl>=0, +4 mid-edges at dl>=1)
+        // 8 perimeter counterbored M6 socket_cap screws on front bezel frame (4 corners at dl>=0, +4 mid-edges at dl>=1)
         let b_sc_m = 6.0;
-        let cx_off = phw - 16.5;
-        let cz_off = phh - 16.5;
+        let cx_off = phw - bez_rim * 0.62;
+        let cz_off = phh - bez_rim * 0.62;
         for sx in [-1.0, 1.0] {
             for sz in [-1.0, 1.0] {
-                let sc = socket_cap(`bez_c_${sx.round().to_int()}_${sz.round().to_int()}`, m_hw, [sx * cx_off, -phl, sz * cz_off], [0.0, -1.0, 0.0], b_sc_m, false, dl);
+                let sc = socket_cap(`bez_c_${sx.round().to_int()}_${sz.round().to_int()}`, m_hw, [sx * cx_off, -phl, sz * cz_off], [0.0, -1.0, 0.0], b_sc_m, true, dl);
                 pod_parts.append(sc.parts);
             }
         }
         if dl >= 1 {
             for mz in [-1.0, 1.0] {
-                pod_parts.append(socket_cap(`bez_mz_${mz.round().to_int()}`, m_hw, [0.0, -phl, mz * (phh - 11.0)], [0.0, -1.0, 0.0], b_sc_m, false, dl).parts);
+                pod_parts.append(socket_cap(`bez_mz_${mz.round().to_int()}`, m_hw, [0.0, -phl, mz * (phh - bez_rim * 0.5)], [0.0, -1.0, 0.0], b_sc_m, true, dl).parts);
             }
             for mx in [-1.0, 1.0] {
-                pod_parts.append(socket_cap(`bez_mx_${mx.round().to_int()}`, m_hw, [mx * (phw - 11.0), -phl, 0.0], [0.0, -1.0, 0.0], b_sc_m, false, dl).parts);
+                pod_parts.append(socket_cap(`bez_mx_${mx.round().to_int()}`, m_hw, [mx * (phw - bez_rim * 0.5), -phl, 0.0], [0.0, -1.0, 0.0], b_sc_m, true, dl).parts);
             }
         }
 
@@ -880,10 +926,10 @@ fn make(s) {
         let rx_off = inner_hw * 0.49;
         let rz_off = inner_hh * 0.50;
         let cup_r = n::lo(inner_hw * 0.46, inner_hh * 0.47);
-        let y_back_cup = -phl + 24.0;
-        let y_cup_front = -phl + 9.0;
-        let y_glass_back = -phl + 7.0;  // 2.0 mm gap in front of reflector cups!
-        let y_glass_front = -phl + 3.5; // 3.5 mm recessed behind bezel lip -phl!
+        let y_back_cup = -phl + 29.5;
+        let y_cup_front = -phl + 13.5;
+        let y_glass_back = -phl + 11.0;  // 2.5 mm gap in front of reflector cups
+        let y_glass_front = -phl + 7.5;  // 7.5 mm deep recess behind bezel lip -phl
         if y_cup_front - y_glass_back < 1.8 || y_glass_front - (-phl) < 2.0 {
             throw `luminaire_head: flood_pod optical glass separation < 1.8 mm`;
         }
@@ -893,11 +939,11 @@ fn make(s) {
                 let cz = gz * rz_off;
                 pod_parts.push(lathe(`cup_${gx.round().to_int()}_${gz.round().to_int()}`, m_hw, [cx, y_back_cup, cz], [0.0, -1.0, 0.0], [
                     [cup_r * 0.30, 0.0],
-                    [cup_r * 0.56, 4.5],
-                    [cup_r * 0.80, 9.5],
-                    [cup_r, 14.0],
+                    [cup_r * 0.56, 4.8],
+                    [cup_r * 0.80, 10.2],
                     [cup_r, 15.0],
-                    [cup_r * 0.88, 15.0],
+                    [cup_r, 16.0],
+                    [cup_r * 0.88, 16.0],
                     [cup_r * 0.30, 1.5]
                 ], if dl >= 2 { 24 } else { 14 }));
                 pod_parts.push(lathe(`led_${gx.round().to_int()}_${gz.round().to_int()}`, m_emit, [cx, y_back_cup + 1.0, cz], [0.0, -1.0, 0.0], [
@@ -905,25 +951,24 @@ fn make(s) {
                 ], if dl >= 2 { 16 } else { 10 }));
             }
         }
-        pod_parts.push(block("pod_glass", m_optic, [-(phw - 19.5), y_glass_front, -(phh - 19.5)], [phw - 19.5, y_glass_back, phh - 19.5]));
+        pod_parts.push(block("pod_glass", m_optic, [-(phw - bez_rim + 2.5), y_glass_front, -(phh - bez_rim + 2.5)], [phw - bez_rim + 2.5, y_glass_back, phh - bez_rim + 2.5]));
 
-        // Integrated mitered 3-sided faceted glare visor_hood (no notch gap)
+        // Substantial cast-alloy 3-sided glare visor_hood (7.0 mm wall, 1.6 mm bevel)
         if guard_kind == "visor_hood" {
-            let vt = 5.5;
-            let v_top = extrude_beveled("visor_top", m_primary, chamfer_rect_2d(phw + 1.5, visor_proj * 0.5 + 8.0, 6.0), vt, 1.0)
-                .moved([0.0, -phl - visor_proj * 0.5 + 4.0, phh - vt + 0.5]);
+            let vt = 7.0;
+            let v_top = extrude_beveled("visor_top", m_primary, chamfer_rect_2d(phw + 2.0, visor_proj * 0.5 + 9.0, 7.0), vt, 1.6)
+                .moved([0.0, -phl - visor_proj * 0.5 + 4.5, phh - vt + 0.5]);
             pod_parts.push(v_top);
-            // Tapered trapezoidal side wings in YZ plane meeting visor_top flush
             let wing_pts = [
                 [-phl - visor_proj + 1.0, phh - 1.5],
-                [-phl + 10.0, phh - 1.5],
-                [-phl + 10.0, -phh * 0.25],
-                [-phl - 4.0, -phh * 0.25]
+                [-phl + 11.0, phh - 1.5],
+                [-phl + 11.0, -phh * 0.28],
+                [-phl - 5.0, -phh * 0.28]
             ];
-            let wing = extrude_beveled("visor_side", m_primary, wing_pts, vt, 1.0)
+            let wing = extrude_beveled("visor_side", m_primary, wing_pts, vt, 1.6)
                 .turned([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 90.0)
                 .turned([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 90.0)
-                .moved([phw - vt + 1.5, 0.0, 0.0]);
+                .moved([phw - vt + 2.0, 0.0, 0.0]);
             pod_parts.append(mirror_pair(wing, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
         }
 
@@ -967,13 +1012,20 @@ fn make(s) {
                 ring_pts.push([0.0, ry * a.cos(), cy_z + rz * a.sin()]);
             }
             m.add(loop_tube("bail_eye", m_primary, ring_pts, rw, if dl >= 2 { 10 } else { 8 }));
-            // Forged crown staple boss anchoring bottom of oval ring solidly into cupola neck
+            // Forged crown saddle collar + twin opposing M6 rivets anchoring bail_eye into cupola neck
             let neck_bot = -(cupola_top_off - 16.0);
             let neck_top = n::lo(-18.5, neck_bot + 12.0);
             if neck_top > cy_z - rz - 4.0 {
-                m.add(lathe("bail_staple", m_primary, [0.0, 0.0, cy_z - rz - 5.5], [0.0, 0.0, 1.0], [
-                    [0.0, 0.0], [10.0, 0.0], [10.5, 5.0], [8.5, 8.5], [0.0, 8.5]
-                ], 14));
+                m.add(lathe("bail_staple", m_primary, [0.0, 0.0, cy_z - rz - 6.0], [0.0, 0.0, 1.0], [
+                    [0.0, 0.0], [11.5, 0.0], [12.0, 5.2], [9.5, 9.0], [0.0, 9.0]
+                ], 16));
+                m.add(lathe("bail_collar", m_primary, [0.0, 0.0, cy_z - rz - 8.5], [0.0, 0.0, 1.0], [
+                    [0.0, 0.0], [16.0, 0.0], [16.0, 4.5], [13.5, 6.2], [0.0, 6.2]
+                ], 16));
+                if dl >= 1 {
+                    let brv = rivet_domed("bail_riv", m_hw, [15.5, 0.0, cy_z - rz - 6.2], [1.0, 0.0, 0.0], 6.0, dl);
+                    m.add(mirror_pair(brv, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+                }
                 m.add(lathe("bail_neck", m_primary, [0.0, 0.0, neck_bot], [0.0, 0.0, 1.0], [
                     [0.0, 0.0], [26.0, 0.0], [22.0, (neck_top - neck_bot) * 0.45], [10.0, neck_top - neck_bot], [0.0, neck_top - neck_bot]
                 ], s_sides));
@@ -1023,44 +1075,45 @@ fn make(s) {
             arched: true
         }).moved([0.0, 0.0, roof_z_top - 2.0]));
 
-        // Gently flared concave ogee/bell 4-sided cupola roof + overhanging cornice eaves
+        // Balanced curved ogee/bell 4-sided cupola roof (P4 loft_spline) + modest cornice eaves
         let roof_rise = roof_z_top - eaves_z;
-        let eaves_h = n::lo(12.0, roof_rise * 0.22);
+        let eaves_h = n::lo(10.0, roof_rise * 0.20);
         let z_ogee = eaves_z + roof_rise * 0.48;
-        let hw_eaves = width * 0.54;
-        let hw_ogee = 44.0 + (hw_eaves - 44.0) * 0.46;
-        m.add(loft_frames("cupola_roof", m_primary, [
-            [[0.0, 0.0, eaves_z - 10.0], [0.0, 0.0, 1.0], rect_2d(top_hw + 8.0, top_hw + 8.0)],
+        let hw_eaves = top_hw + 11.0;
+        let hw_ogee = 44.0 + (hw_eaves - 44.0) * 0.44;
+        m.add(loft_spline("cupola_roof", m_primary, [
+            [[0.0, 0.0, eaves_z - 10.0], [0.0, 0.0, 1.0], rect_2d(top_hw + 6.0, top_hw + 6.0)],
             [[0.0, 0.0, eaves_z], [0.0, 0.0, 1.0], rect_2d(hw_eaves, hw_eaves)],
             [[0.0, 0.0, eaves_z + eaves_h], [0.0, 0.0, 1.0], rect_2d(hw_eaves, hw_eaves)],
             [[0.0, 0.0, z_ogee], [0.0, 0.0, 1.0], rect_2d(hw_ogee, hw_ogee)],
             [[0.0, 0.0, roof_z_top + 4.0], [0.0, 0.0, 1.0], rect_2d(45.0, 45.0)]
-        ], true));
+        ], if dl >= 1 { 2 } else { 1 }, true));
         // 4 subtle corner cornice rivet bosses along eaves edge
         if dl >= 1 {
-            let rv = rivet_domed("eave_riv", m_hw, [hw_eaves - 10.0, hw_eaves - 10.0, eaves_z + eaves_h * 0.5], [1.0, 1.0, 0.0], 6.0, dl);
+            let rv = rivet_domed("eave_riv", m_hw, [hw_eaves - 9.0, hw_eaves - 9.0, eaves_z + eaves_h * 0.5], [1.0, 1.0, 0.0], 6.0, dl);
             m.add(array_radial(rv, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 4, 0.0));
         }
 
-        // Tapered 4-sided mullion frame (+4 mm overlap into cornice & sill -> 1 merged iron skin!)
-        let m_rad = 6.5;
+        // Sturdy chamfered square cast-iron corner mullions (+4 mm overlap into cornice & sill -> 1 merged iron skin!)
+        let mul_hw = 7.5;
+        let m_sec = chamfer_rect_2d(mul_hw, mul_hw, 1.8);
         let mc = [
             [top_hw, top_hw, eaves_z + 4.0],
             [bot_hw, bot_hw, sill_z - 4.0]
         ];
-        let one_mul = tapered_sweep("mullion", m_primary, circle_2d(m_rad, 8), circle_2d(m_rad, 8), mc, [1.0, 0.0, 0.0]);
+        let one_mul = tapered_sweep("mullion", m_primary, m_sec, m_sec, mc, [1.0, 0.0, 0.0]);
         m.add(array_radial(one_mul, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 4, 0.0));
 
-        // Planar-mitered rebate upper & lower iron glazing frames (P4 mitered_frame) + solid sill floor pan
-        let er = top_hw + 1.0;
-        let sr = bot_hw + 1.0;
-        m.add(mitered_frame("eaves_ring", m_primary, "rebate", [14.0, 14.0, 3.5, 4.5], [
-            [-er, -er, eaves_z - 8.0], [er, -er, eaves_z - 8.0],
-            [er, er, eaves_z - 8.0], [-er, er, eaves_z - 8.0]
+        // Planar-mitered rebate upper & lower iron glazing frames (15 mm P4 mitered_frame) + solid sill floor pan
+        let er = top_hw + 1.5;
+        let sr = bot_hw + 1.5;
+        m.add(mitered_frame("eaves_ring", m_primary, "rebate", [15.0, 15.0, 3.8, 4.8], [
+            [-er, -er, eaves_z - 8.5], [er, -er, eaves_z - 8.5],
+            [er, er, eaves_z - 8.5], [-er, er, eaves_z - 8.5]
         ], true));
-        m.add(mitered_frame("sill_frame", m_primary, "rebate", [14.0, 14.0, 3.5, 4.5], [
-            [-sr, -sr, sill_z - 4.0], [sr, -sr, sill_z - 4.0],
-            [sr, sr, sill_z - 4.0], [-sr, sr, sill_z - 4.0]
+        m.add(mitered_frame("sill_frame", m_primary, "rebate", [15.0, 15.0, 3.8, 4.8], [
+            [-sr, -sr, sill_z - 4.5], [sr, -sr, sill_z - 4.5],
+            [sr, sr, sill_z - 4.5], [-sr, sr, sill_z - 4.5]
         ], true));
         m.add(extrude("sill_plate", m_primary, rect_2d(bot_hw + 6.0, bot_hw + 6.0), 10.0)
             .moved([0.0, 0.0, sill_z - 10.0]));

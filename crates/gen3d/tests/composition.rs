@@ -1441,8 +1441,8 @@ fn make(s) {
 fn help() { #{ role: "scene", makes: "g2 industrial lamppost v2", units: "mm", fields: #{}, example: #{} } }
 fn make(s) {
     let m = model();
-    let post = gen("structural_post", #{ height: 4600, base_r: 120, section: "round", profile: "straight", base_kind: "pedestal_plinth", material_kind: "cast_iron", handhole: "recessed_oval", top_kind: "cap" });
-    let mount = gen("fastened_plate", #{ form: "gusset_bracket", shape: "rect_chamfered", width: 190, height: 320, thickness: 18, fastener_kind: "rivet_domed", fastener_m: 12, pattern: "perimeter", cols: 4, rows: 4, receiver_kind: "round_socket", receiver_d: 60, shelf_d: 190, gussets: 2, material_kind: "cast_iron" });
+    let post = gen("structural_post", #{ height: 4600, base_r: 118, top_r: 98, section: "round", profile: "stepped", base_kind: "pedestal_plinth", material_kind: "cast_iron", handhole: "recessed_oval", top_kind: "cap" });
+    let mount = gen("fastened_plate", #{ form: "gusset_bracket", shape: "rect_chamfered", width: 160, height: 290, thickness: 18, fastener_kind: "rivet_domed", fastener_m: 8, pattern: "corners", receiver_kind: "round_socket", receiver_d: 60, shelf_d: 185, gussets: 2, material_kind: "cast_iron" });
     let arm = gen("bracket_arm", #{ profile_kind: "gooseneck", section: "round", reach: 620, rise: 320, bend_r: 140, root_size: 56, tip_size: 40, root_kind: "spigot", root_port_size: 60, brace_kind: "none", tip_kind: "drop_pendant", tip_d: 48, material_kind: "cast_iron" });
     let head = gen("luminaire_head", #{ body_kind: "bell_cage", mount_kind: "pendant_thread", optic_kind: "well_glass", guard_kind: "wire_cage", mount_d: 48, lit: true, material_kind: "cast_iron" });
     m.place("post", post);
