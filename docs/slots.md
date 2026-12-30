@@ -1,8 +1,8 @@
 ---
-purpose: Design of slots (named snap points on every face), sizing to a slot, ports, a cable router, fastened joins, surface detail, bridging mounts and lamps for the gen3d engine
+purpose: Design of slots (named snap points on every face), sizing to a slot, ports, 2D backing, affinity trace export, Draft-1 agent economics, a cable router, fastened joins, surface detail, bridging mounts and lamps for the gen3d engine
 owner: kaykayyali
-issue: "#1"
-last-reviewed: 2026-12-17
+issue: "#47"
+last-reviewed: 2026-12-30
 ---
 
 # Slots, joins and detail for generators
@@ -320,4 +320,54 @@ First scripts, from the gaps the mashup briefs showed (slot-machine mailbox, bik
 | `chain_loop` | a closed chain (plates and rollers, whole links) or belt round wheels in one plane, outer tangents; reports path length | closed runs that run into themselves (the stool's missing chain) |
 | `lever` | pivot boss, round or flat arm at an angle, grip (ball, bar, pedal, knob, plate), optional opposite pair; sites at pivot and tip | the mailbox's straight-pipe lever, hand-placed crank and pedal sets |
 | `bulb_row` | sockets and glowing bulbs along a line, arc or rectangle border, refused with the most that fits | grids of bulbs with no room ("copy has no room") on a marquee |
+
+## 19. Live Affinity Architecture, 2D Port Backing, Trace Export & Draft-1 Agent Economics (`D-47`, `#47`)
+
+### Core values & token economics
+
+Every geometric invariant solved inside Rust (`snap`, `on_site`, `fill`, 2D `footprint`/`bolt_span`, `surface_clearance`, `audit_mast_installation`, and the `Run` router) is fewer tokens an agent spends writing fragile coordinate math, trig, or Euler rotations. On Attempt 1 of an unfamiliar build, the goal is a **connected, watertight, inspectable draft** (~380 declarative tokens vs ~5,200 tokens of bespoke geometry code), backed by machine-readable trace diagnostics so Iteration 2 fixes exact joint or proportion findings instead of guessing.
+
+### Unified primitive contract
+
+| Primitive | Models | Agent Addressing | Rust Solver Enforces | Emitted Truth |
+|---|---|---|---|---|
+| **Site + Slot** (`D-10`, `D-13`, `#47`) | Flat mounting faces and purpose-named elevation zones (`service_front`, `sign_front`, `crest_front`; `face_0_front` kept for compatibility) | `to: "hull.back:2,2"`, `fill: 0.85`, or `m.on_site(...)` | Odd 3×3 / 5×5 aspect-capped tiling, `taken` occupancy rects, bounds fit, `site_valid` ray check | `SITE_<item>__<site>` GLB nodes + slots summary line |
+| **Port + `snap`** (`#47`) | Directed mechanical couplings (pipes, tenons, collars, bolted flanges, clevises, rails) | `m.snap("arm", arm, "root", "collar.bracket_out", 0)` | Anti-parallel frame alignment, `kind`, `gender`, scalar 5% check *or* exact 2D `footprint` (`[w, h]`) & `bolt_span` (`[bx, by]`) backing | `PORT_*` nodes (`footprint_mm`, `bolt_span_mm`) + `bolt_margin_mm` / `flange_margin_mm` |
+| **Run Router & Clearance** (`scene.rs`, `touch.rs`) | Cables, hoses, pipes, neon tubes; triangle-to-triangle clearances | `from: "lamp.port_l"`, `to: "hull.back:2,2"`, `validate_clearance(a, b, min_mm, label)` | Edge wrapping, clips, bend radius, `goes_through`, `holds_together`, true 3D clearance | Blocked-path obstacle bounds + exact `min_mm` gap |
+
+### GLB affinity contract & `review/affinity.py`
+
+Every composed scene or Rhai `Model` exported by `gen3d` writes:
+
+- **`SITE_<item>__<site>`** empty nodes at exact world transforms with `size_mm` and `taken_mm` extras.
+- **`PORT_<item>__<port>`** empty nodes with `kind`, `gender`, `size_mm`, and optional `footprint_mm` / `bolt_span_mm` extras.
+- **`asset.extras.affinity_traces`**: ordered list of solver steps recording `op` (`snap` / `on_site`), parent/child names, port/site names, transform delta (`delta_pct`), and 2D backing margins (`bolt_margin_mm`, `flange_margin_mm`).
+
+Run the mandatory dual-stage X-ray diagnostic (Blender renders X-ray views + camera projection JSON; system Python composites with Pillow):
+
+```sh
+blender --background --python-exit-code 1 --python review/affinity.py -- <model.glb> --out <affinity.png> [--json <metrics.json>]
+```
+
+The output sheet carries the Teal `#0F5473` provenance header (`GEN3D AFFINITY MAP & SNAP-TRACE DIAGNOSTIC — LIVE SITE / PORT / TRANSFORM SOLVER`), `5x JOINT ZOOM` insets for collar/flange joins, and pass/fail margin callouts.
+
+### Canonical `Port.kind` vocabulary & existing-generator tiers
+
+All generators share a small closed canonical port vocabulary so new sub-assemblies snap cleanly onto existing hosts without ad-hoc kind strings:
+
+`flange`, `bracket_mount`, `mount_ring`, `pole_top`, `pole_base`, `pendant_mount`, `clevis`, `round_socket`, `pipe`, `cable`, `picatinny_rail`, `wheel_hub`, `stage_ring`, `barrier_chain`.
+
+- **Tier A (Full 2D backing + elevation zones):** `structural_post`, `fastened_plate`, `bracket_arm` (and `luminaire_head` on `#46`).
+- **Tier B (Typed `Port`s + automatic `SITE_*`/`PORT_*`/`affinity_traces`):** `vehicle_chassis`, `vehicle_wheel`, `rail_mount`, `pole_mast`, `sign_fixture`, `barrier_block`, `pressure_vessel`, `control_console`, `tarp_canopy`, `sandbag_wall` — retrofit by adding `footprint` / `bolt_span` to rectangular flange ports.
+- **Tier C (Primitives with `Site` + `Slot` grids):** `body`, `case`, `plate`, `turned`, `library` — adding axial `top`/`bottom` typed `Port`s turns primitives directly into stackable stage blocks.
+
+### Machine enforcement (`G7`) & Draft-1 next targets
+
+To prevent convention drift across agents:
+
+1. **Registry gate:** Lock canonical `Port.kind` names in Rust and refuse ad-hoc strings unless added through a decision/ADR.
+2. **Runtime parity gate:** Every `sub_assembly` exposes `>= 1` ray-valid `Site` or typed `Port` (with 2D `footprint` on planar flange kinds); `help().places` and `help().fits.ports` match runtime exports 1:1.
+3. **2-host proof (`D-11`):** Every new public `sub_assembly` snaps/mounts onto at least 2 distinct hosts in `crates/gen3d/tests/composition.rs` with `overhang_failures == 0`, empty `not_merged`, and a visually inspected `review/affinity.py` sheet.
+
+Planned Draft-1 ergonomics follow-ups (tracked separately from `#47`): declarative `"snap": "host.port"` directly in `scene.json`, host-port `auto-fit` inheritance (extending `Slot`'s `fill` idea to `Port` diameters and backing pads), and `strict: false` visual draft mode that still emits GLB + red-circled `affinity.py` diagnostics on Attempt 1.
 

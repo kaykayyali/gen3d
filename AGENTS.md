@@ -1,24 +1,28 @@
 ---
 purpose: Vision, architecture rules, and where things are in gen3d, for contributors and agents
 owner: kaykayyali
-issue: "#1"
-last-reviewed: 2026-12-28
+issue: "#47"
+last-reviewed: 2026-12-30
 ---
 
 # Working on gen3d
 
 This file states the mission, architecture rules, and workflow conventions for contributors and coding agents working in `gen3d`.
 
-## Vision (D-14, D-15, D-10, D-11)
+## Vision (D-14, D-15, D-47, D-10, D-11)
 
 `gen3d` is a **curated, agent-usable 3D asset pipeline** — geometry kernels, construction knowledge (`Site`/`Slot`/`Port`,
-fasteners, kinematics, physical validators), reusable sub-assemblies, and multi-style material/export tooling
+2D backing, `affinity_traces`, fasteners, kinematics, physical validators), reusable sub-assemblies, and multi-style material/export tooling
 (`realistic` / `styled` / `cartoony`, PBR bakes, palette atlases, LODs, collision) so **any agent can assemble AAA 3D
 assets on demand** for its project.
 
 - **Pipeline, not a catalog** (`docs/decisions/D-14-agent-asset-pipeline-vision.md`): this codebase curates the reusable
   engine, construction knowledge, and general sub-assemblies. Consuming projects assemble what they need when they need
   it via scenes, `gen()`, `packs/*.yaml`, and project-local `GEN3D_SCRIPTS` folders.
+- **Affinity System & Draft-1 token efficiency** (`docs/decisions/D-47-affinity-system-and-draft1-economics.md`, `docs/slots.md` §19):
+  everything Rust solves (`snap`, `on_site`, `fill`, 2D `footprint`/`bolt_span`, `validate_clearance`, `audit_mast_installation`,
+  `SITE_*`/`PORT_*`/`affinity_traces`) is fewer tokens an agent spends writing bespoke math. Every composed item ships with an
+  inspected `review/affinity.py` Teal `#0F5473` Affinity Map.
 - **Compose from reusable sub-assemblies** (`docs/decisions/D-10-generators-stack-on-sites.md`, `D-11`): build general
   parts and mounts that expose `Site`s / `Port`s and pay off on objects other than the one they were first built for.
   Extract repeated hardware and structures (hinges, louvers, fans, ladders, brackets, frames, boxes) into shared
