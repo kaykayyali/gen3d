@@ -694,6 +694,8 @@ fn make(s) {
     let root_dir = [0.0, 0.0, -1.0];
     let root_port_kind = "bracket_mount";
     let root_gender = "male";
+    let root_footprint = ();
+    let root_bolt_span = ();
 
     if root_kind == "bolted_flange" {
         let fl_t = n::hi(12.0, n::lo(20.0, root_size * 0.20));
@@ -708,6 +710,14 @@ fn make(s) {
         let inset = n::hi(spec.min_edge + 4.0, 0.11 * n::lo(root_flange_w, root_flange_h));
         let bolt_pts = pattern_rect([0.0, 0.0, fl_t], [0.0, 0.0, 1.0], root_flange_w, root_flange_h, 2, 2, inset, "corners");
         validate_fastener_pattern_poly(bolt_pts, fastener_m, fl_out);
+        root_footprint = [root_flange_w, root_flange_h];
+        let bx_max = 0.0;
+        let by_max = 0.0;
+        for bp in bolt_pts {
+            bx_max = n::hi(bx_max, bp[0].abs());
+            by_max = n::hi(by_max, bp[1].abs());
+        }
+        root_bolt_span = [2.0 * bx_max + spec.washer_od, 2.0 * by_max + spec.washer_od];
 
         let arm_y0_chk = if brace_kind == "under_strut" { root_flange_h * 0.24 }
             else if brace_kind == "over_tie" { -root_flange_h * 0.22 }
@@ -734,10 +744,18 @@ fn make(s) {
 
         let b_cnt = if dl >= 1 && root_flange_w >= 140.0 { 6 } else { 4 };
         let b_r = fl_r - spec.min_edge - 4.0;
+        root_footprint = [root_flange_w, root_flange_w];
         if b_r > root_size * 0.5 + spec.washer_od * 0.5 + 2.0 {
             let b_ring = pattern_circle([0.0, 0.0, fl_t], [0.0, 0.0, 1.0], b_r, b_cnt);
             let b_pts = b_ring.map(|it| it.pos);
             validate_fastener_pattern_poly(b_pts, fastener_m, circle_2d(fl_r, 24));
+            let r_bx = 0.0;
+            let r_by = 0.0;
+            for bp in b_pts {
+                r_bx = n::hi(r_bx, bp[0].abs());
+                r_by = n::hi(r_by, bp[1].abs());
+            }
+            root_bolt_span = [2.0 * r_bx + spec.washer_od, 2.0 * r_by + spec.washer_od];
             let r_obs = [[[-root_size * 0.48, -root_size * 0.48, fl_t], [root_size * 0.48, root_size * 0.48, fl_t + 30.0]]];
             validate_fastener_clearance(b_pts, [0.0, 0.0, 1.0], fastener_m, "hex_bolt_washer", fl_t, false, r_obs);
             for bi in 0..b_pts.len() {
@@ -828,7 +846,10 @@ fn make(s) {
         m.port("tip_1", [-(arm_res.tip_pos[0] + x_off), arm_res.tip_pos[1], arm_res.tip_pos[2]], arm_res.tip_dir, #{ kind: arm_res.tip_port_kind, size: arm_res.tip_size, gender: arm_res.tip_gender, radius: arm_res.tip_size * 0.5 });
     }
 
-    m.port("root", root_pos, root_dir, #{ kind: root_port_kind, size: root_port_size, gender: root_gender, radius: root_port_size * 0.5 });
+    let root_meta = #{ kind: root_port_kind, size: root_port_size, gender: root_gender, radius: root_port_size * 0.5 };
+    if root_footprint != () { root_meta.footprint = root_footprint; }
+    if root_bolt_span != () { root_meta.bolt_span = root_bolt_span; }
+    m.port("root", root_pos, root_dir, root_meta);
 
     m.report("bracket_arm", #{
         profile_kind: profile_kind,

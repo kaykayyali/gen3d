@@ -342,7 +342,7 @@ pub fn make(s: &Spec) -> Result<Made, Vec<String>> {
     let report = json!({"ok": true, "kind": s.kind, "length_mm": r2(total), "box": [lo.map(r2), hi.map(r2)], "sag_mm": sag.iter().map(|&x| r2(x)).collect::<Vec<_>>(),
         "tightest_bend_mm": if tight < 1e6 { json!(r2(tight)) } else { json!("straight") }, "misses_a_holding_point_by_mm": r2(miss), "triangles": tris,
         "parts": parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), "every_part_closed": true, "ports": ports, "warnings": warn});
-    Ok(Made { parts, ports, frames: vec![], sites: vec![], path, motions: vec![], report })
+    Ok(Made { parts, ports, frames: vec![], sites: vec![], path, motions: vec![], traces: vec![], report })
 }
 
 pub fn help() -> Value {

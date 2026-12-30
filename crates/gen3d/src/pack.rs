@@ -404,6 +404,8 @@ pub fn run(args: &[String]) {
             shared_atlas: active_atlas.clone(),
             atlas_mat_name: if use_atlas { Some(atlas_mat_name.clone()) } else { None },
             external_atlas_uris: ext_uris.clone(),
+            sites: m.sites.clone(),
+            affinity_traces: m.traces.clone(),
         };
         let model_rel = format!("models/{}.glb", a.id);
         let bytes = shape::glb_export(&m.parts, &m.ports, &scene::joins(&m.report), &opts);

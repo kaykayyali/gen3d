@@ -27,7 +27,10 @@ fn help() {
        places: #{
            base: "base mating port at Z = 0 facing -Z",
            top: "top termination port at Z = height facing +Z",
-           face_0_front: "unobstructed tangent mounting site facing -Y on shaft"
+           face_0_front: "unobstructed tangent mounting site facing -Y at operator reach (<= 1.9 m)",
+           service_front: "operator/service reach mounting site facing -Y (0.9..1.9 m)",
+           sign_front: "pedestrian-clearance mid-mast signage site facing -Y (2.2..3.4 m when height >= 3 m)",
+           crest_front: "upper structural mast mounting site facing -Y near top of shaft (luminaires, arms, cameras)"
        },
        example: #{ height: 6000, base_r: 120, section: "octagonal", profile: "tapered", base_kind: "flanged_plate", material_kind: "galv_steel", handhole: "recessed_oval", top_kind: "tenon" } }
 }
@@ -855,6 +858,54 @@ fn make(s) {
         m.site("face_0_right", [1.0, 0.0, 0.0], [sr, 0.0, site_z], [sw, band_h]);
     }
 
+    // Functional elevation zone sites (P3): service_front, sign_front, crest_front
+    let zone_specs = [
+        ["service", 900.0, 1900.0, false, 700.0]
+    ];
+    if height >= 3000.0 {
+        zone_specs.push(["sign", 2200.0, n::lo(3400.0, height * 0.72), false, 900.0]);
+    }
+    zone_specs.push(["crest", n::hi(base_clear, max_z - 900.0), max_z, true, 650.0]);
+
+    let service_site_z = -1.0;
+    let sign_site_z = -1.0;
+    let crest_site_z = -1.0;
+    for zs in zone_specs {
+        let zname = zs[0];
+        let z_want_lo = zs[1];
+        let z_want_hi = zs[2];
+        let target_top = zs[3];
+        let max_h = zs[4];
+        let best_z0 = -1.0;
+        let best_z1 = -1.0;
+        let best_ov = -1.0;
+        for bd in clear_bands {
+            let ov0 = n::hi(bd[0], z_want_lo);
+            let ov1 = n::lo(bd[1], z_want_hi);
+            let ov = ov1 - ov0;
+            if ov >= 160.0 && (ov > best_ov || (target_top && ov1 > best_z1)) {
+                best_ov = ov;
+                best_z0 = ov0;
+                best_z1 = ov1;
+            }
+        }
+        if best_ov < 160.0 { continue; }
+        let zh = n::lo(max_h, best_z1 - best_z0);
+        let zc = if target_top { best_z1 - zh * 0.5 } else { (best_z0 + best_z1) * 0.5 };
+        let rz = radius_at(zc, profile, base_r, top_r, shaft_z0, shaft_z1, step_z);
+        let rdist = flat_dist(rz, section);
+        let rw = site_width(rz, section);
+        m.site(`${zname}_front`, [0.0, -1.0, 0.0], [0.0, -rdist, zc], [rw, zh]);
+        if radial_sites {
+            m.site(`${zname}_back`, [0.0, 1.0, 0.0], [0.0, rdist, zc], [rw, zh]);
+            m.site(`${zname}_left`, [-1.0, 0.0, 0.0], [-rdist, 0.0, zc], [rw, zh]);
+            m.site(`${zname}_right`, [1.0, 0.0, 0.0], [rdist, 0.0, zc], [rw, zh]);
+        }
+        if zname == "service" { service_site_z = zc; }
+        else if zname == "sign" { sign_site_z = zc; }
+        else if zname == "crest" { crest_site_z = zc; }
+    }
+
     m.report("structural_post", #{
         height: height,
         base_r: base_r,
@@ -866,7 +917,10 @@ fn make(s) {
         handhole: handhole,
         top_kind: top_kind,
         mount_rings: ring_zs,
-        ring_band: ring_band
+        ring_band: ring_band,
+        service_site_z: service_site_z,
+        sign_site_z: sign_site_z,
+        crest_site_z: crest_site_z
     });
     m
 }

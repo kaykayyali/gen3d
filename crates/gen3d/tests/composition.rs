@@ -1240,3 +1240,121 @@ fn make(s) {
     // Blocked passage
     assert!(opening_clear(&[pa], [50.0, 0.0, 50.0], [0.0, 1.0, 0.0], 10.0, 100.0, OpeningKind::ThroughPassage).is_err());
 }
+
+#[test]
+fn pipeline_upgrade_affinity_zones_and_validators() {
+    use shape::touch::audit_mast_installation;
+
+    // 1. P3: structural_post emits service_front, sign_front, crest_front while keeping face_0_front
+    let post = make_raw("structural_post", json!({"height": 6000, "base_r": 120, "section": "octagonal", "profile": "tapered"}), shape::style::ArtStyle::Realistic, "game");
+    for sname in ["face_0_front", "service_front", "sign_front", "crest_front"] {
+        assert!(post.sites.iter().any(|s| s.name == sname), "structural_post missing site {sname}; got {:?}", post.sites.iter().map(|s| &s.name).collect::<Vec<_>>());
+    }
+    let crest = post.sites.iter().find(|s| s.name == "crest_front").unwrap();
+    assert!(crest.at.t[2] >= 5100.0 && crest.at.t[2] <= 5820.0, "crest_front Z={:.1} mm not in top 85-97% of 6000mm post", crest.at.t[2]);
+
+    // 2. P2 RED proof: parked e04ed81 g1_civil overhang (pad 160x200 vs flange 156x320) MUST fail!
+    let bad_rhai = r#"
+fn help() { #{ role: "scene", makes: "overhang red proof", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 6000, base_r: 120, section: "octagonal", profile: "tapered", mount_rings: [5450], ring_band: false });
+    let r_d = post.port_info("ring_0").size;
+    let collar = gen("fastened_plate", #{ form: "clamp_collar", shaft_section: "octagonal", shaft_d_bot: r_d + 2.0, shaft_d_top: r_d - 2.0, pad_w: 160, pad_h: 200, fastener_m: 10 });
+    let arm = gen("bracket_arm", #{ profile_kind: "upsweep_arc", root_kind: "bolted_flange", root_flange_w: 156, root_flange_h: 320, brace_kind: "under_strut", fastener_m: 10 });
+    m.place("post", post);
+    m.snap("collar", collar, "collar_bore", "post.ring_0");
+    m.snap("arm", arm, "root", "collar.bracket_out");
+    m
+}
+"#;
+    let bad_rep = run_temp_rhai("p2_overhang_red", bad_rhai, &[]);
+    assert_eq!(bad_rep["ok"], json!(false), "overhanging 156x320 flange on 160x200 pad must fail RED: {bad_rep}");
+    let err_txt = bad_rep["errors"].to_string();
+    assert!(err_txt.contains("bolt_span overhang") || err_txt.contains("unsupported bolt"), "expected bolt overhang error, got: {err_txt}");
+
+    // 3. P1 + P2 + P3 GREEN proof: crest-mounted properly backed collar (200x360) + arm (156x320)
+    let dir = std::env::temp_dir().join(format!("gen3d_p1_p3_green_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let good_rhai = r#"
+fn help() { #{ role: "scene", makes: "crest mast green proof", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 6000, base_r: 120, section: "octagonal", profile: "tapered", mount_rings: [5450], ring_band: false });
+    let r_d = post.port_info("ring_0").size;
+    let collar = gen("fastened_plate", #{ form: "clamp_collar", shaft_section: "octagonal", shaft_d_bot: r_d + 2.0, shaft_d_top: r_d - 2.0, pad_w: 200, pad_h: 360, fastener_m: 10 });
+    let arm = gen("bracket_arm", #{ profile_kind: "upsweep_arc", root_kind: "bolted_flange", root_flange_w: 156, root_flange_h: 320, brace_kind: "under_strut", fastener_m: 10 });
+    m.place("post", post);
+    m.snap("collar", collar, "collar_bore", "post.ring_0");
+    m.snap("arm", arm, "root", "collar.bracket_out");
+    m
+}
+"#;
+    let rep = run_temp_rhai("p1_p3_mast_green", good_rhai, &[]);
+    assert_eq!(rep["ok"], json!(true), "crest-mounted backed mast failed: {rep}");
+    let traces = rep["affinity_traces"].as_array().expect("affinity_traces missing in report");
+    assert_eq!(traces.len(), 2, "expected 2 affinity traces (collar snap + arm snap), got: {traces:?}");
+    let snap_bm = traces[1]["bolt_margin_mm"].as_array().expect("bolt_margin_mm missing");
+    assert!(snap_bm[0].as_f64().unwrap() > 0.0 && snap_bm[1].as_f64().unwrap() > 0.0, "expected positive bolt backing margin, got {snap_bm:?}");
+
+    // Also inspect GLB export & audit_mast_installation directly in-process
+    std::fs::write(dir.join("p1_p3_mast_check.rhai"), good_rhai).unwrap();
+    let scripts_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts");
+    std::env::set_var("GEN3D_SCRIPTS", format!("{};{}", dir.display(), scripts_dir.display()));
+    let made = make_raw("p1_p3_mast_check", json!({}), shape::style::ArtStyle::Realistic, "game");
+    std::env::remove_var("GEN3D_SCRIPTS");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let prop = audit_mast_installation(&made, "post", 250.0, 0.12, 4000.0).expect("mast proportion audit passes");
+    assert_eq!(prop.bolt_overhang_failures, 0);
+    assert!(prop.dead_upper_shaft_ratio <= 0.12, "dead upper shaft ratio {:.3}", prop.dead_upper_shaft_ratio);
+    assert!(prop.overhang_lowest_z_mm.unwrap() >= 4000.0, "overhang_lowest_z_mm={:?}", prop.overhang_lowest_z_mm);
+
+    let bytes = shape::glb_export_regions(&made.parts, &made.ports, &[], &shape::ExportOpts {
+        sites: made.sites.clone(),
+        affinity_traces: made.traces.clone(),
+        ..Default::default()
+    }, &made.regions());
+    let glb = parse_glb_bytes(&bytes);
+    assert!(glb["nodes"].as_array().unwrap().iter().any(|n| n["name"] == "SITE_post.service_front"));
+    assert_eq!(glb["asset"]["extras"]["affinity_traces"].as_array().unwrap().len(), 2);
+
+    // 4. P4 Rhai bindings + validate_clearance red/green check
+    let p4_rhai = r#"
+fn help() { #{ role: "scene", makes: "p4 kernels proof", units: "mm", fields: #{}, example: #{} } }
+fn oval(rx, ry) {
+    let pts = [];
+    for k in 0..10 {
+        let a = 2.0 * PI() * k.to_float() / 10.0;
+        pts.push([rx * a.cos(), ry * a.sin()]);
+    }
+    pts
+}
+fn make(s) {
+    let m = model();
+    let st = mat("M_TestAlum", [0.65, 0.67, 0.7], 1.0, 0.35, "steel");
+    let gl = mat("M_TestGlass", [0.85, 0.92, 0.96], 0.0, 0.08, "glass");
+    let body = loft_spline_beveled("body", st, [
+        [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], oval(50.0, 35.0)],
+        [[0.0, 10.0, 60.0], [0.0, 0.1, 1.0], oval(62.0, 44.0)],
+        [[0.0, 35.0, 120.0], [0.0, 0.3, 1.0], oval(36.0, 26.0)]
+    ], 4, true, 1.5);
+    let jar = lathe_fluted("jar", gl, [[32.0, 0.0], [38.0, 0.0], [42.0, 90.0], [36.0, 90.0]], 60, #{ flutes: 12, depth: 2.2, mode: "flute", z_range: [8.0, 82.0], fade: 6.0 }).moved([180.0, 0.0, 0.0]);
+    let chimney = punched_shell("chimney", st, #{ r_bot: 44.0, r_top: 40.0, wall_t: 2.8, height: 70.0, slot_count: 8, slot_w: 10.0, slot_h: 22.0, slot_z: 35.0, arched: true }).moved([340.0, 0.0, 0.0]);
+    let fins = fin_bank("fins", st, #{ count: 5, pitch: 18.0, length: 120.0, height: 24.0, root_t: 5.5, tip_t: 2.6, root_fillet: 2.0, tip_bevel: 1.0, end_taper: 14.0 });
+    let moved_fins = [];
+    for f in fins { moved_fins.push(f.moved([520.0, 0.0, 0.0])); }
+    let frame = mitered_frame("frame", st, "rebate", [16.0, 14.0, 3.0, 5.0], [[680.0, 0.0, 0.0], [820.0, 0.0, 0.0], [820.0, 0.0, 160.0], [680.0, 0.0, 160.0]], true);
+    validate_clearance(jar, chimney, 20.0, "jar_to_chimney");
+    m.add(body);
+    m.add(jar);
+    m.add(chimney);
+    m.add(moved_fins);
+    m.add(frame);
+    m
+}
+"#;
+    let p4_rep = run_temp_rhai("p4_kernels_rhai", p4_rhai, &[]);
+    assert_eq!(p4_rep["ok"], json!(true), "P4 kernels Rhai proof failed: {p4_rep}");
+}

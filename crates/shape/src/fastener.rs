@@ -84,16 +84,10 @@ pub fn hex_bolt_washer(
 
     let rw = spec.washer_od * 0.5;
     let wt = spec.washer_t;
-    let r_in = axis_r(rw);
     let w_sides = if detail_level >= 2 { 18 } else { 12 };
     let mut parts = Vec::with_capacity(if detail_level >= 2 { 3 } else { 2 });
-    parts.push(Part::ring(
-        &format!("{name}_w"),
-        mat,
-        fr,
-        &[(r_in, -1.0), (rw, -1.0), (rw, wt), (r_in, wt)],
-        w_sides,
-    ));
+    // Solid washer cylinder avoids degenerate 0.25mm pinhole sliver UVs during hero CSG union
+    parts.push(Part::rod(&format!("{name}_w"), mat, fr, rw, -1.0, wt, w_sides));
     parts.push(Part::rod(
         &format!("{name}_h"),
         mat,
@@ -109,14 +103,17 @@ pub fn hex_bolt_washer(
         let z1 = wt + spec.head_h + cap_h;
         let r_b = spec.af * 0.48;
         let r_t = spec.af * 0.36;
-        let r_a = axis_r(r_b);
-        parts.push(Part::ring(
+        let ring_b: Vec<[f64; 2]> = (0..12).map(|k| { let a = TAU * k as f64 / 12.0; [r_b * a.cos(), r_b * a.sin()] }).collect();
+        let ring_t: Vec<[f64; 2]> = (0..12).map(|k| { let a = TAU * k as f64 / 12.0; [r_t * a.cos(), r_t * a.sin()] }).collect();
+        parts.push(poly::loft_frames(
             &format!("{name}_c"),
             mat,
-            fr,
-            &[(r_a, z0), (r_b, z0), (r_t, z1), (r_a, z1)],
-            12,
-        ));
+            &[
+                (Frame::at(fr.p(0.0, 0.0, z0), n), ring_b),
+                (Frame::at(fr.p(0.0, 0.0, z1), n), ring_t),
+            ],
+            true,
+        )?);
     }
     Ok(parts)
 }
