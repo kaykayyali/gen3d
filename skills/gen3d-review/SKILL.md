@@ -3,8 +3,8 @@ name: gen3d-review
 description: Render diagnostic PNG sheets (gen3d render), run PBR TextureCraft bakes (review/studio.sh, review/bake.py), or audit mesh/UV/wear/material issues (too_coarse, UV bleed, dark renders, disconnected assemblies, unexpected rust).
 purpose: Agent skill for proving, baking, and visually auditing gen3d models
 owner: kaykayyali
-issue: "#1"
-last-reviewed: 2026-12-28
+issue: "#47"
+last-reviewed: 2026-12-30
 ---
 
 # Reviewing and baking gen3d models
@@ -42,7 +42,7 @@ Run fast CPU proofs and previews before spending time on 2048px PBR bakes, follo
    - Inspect `unresolved_undersampling`, `hardware_uv_reuse`, `micro_detail`, and `cache` status.
    - Open `sheet.png`, `sheet_close.png`, `sheet_joins.png`, `sheet_faces.png`, and `sheet_uv.png` (plus `uv_checker.png`, `normals.png`, `materials.png`, `uv_map.png`, `defects.png` from `gen3d render`) and report what you actually see.
    - Share only sheets stamped `BAKED <size>` as final baked outputs (`PREVIEW` stamps are for layout/geometry checks).
-   - **Automated Affinity Map & Snap-Trace diagnostic** (mandatory for every composed item):
+   - **Automated Affinity Map & Snap-Trace diagnostic** (mandatory for every composed item per `D-47`):
      ```sh
      blender --background --python-exit-code 1 --python review/affinity.py -- <model.glb> --out <affinity.png> [--json <metrics.json>]
      ```
