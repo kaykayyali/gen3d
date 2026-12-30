@@ -293,6 +293,47 @@ swept! {
             "material_kind": mat
         })
     };
+    luminaire_head "luminaire_head" |d| {
+        let bk = d.of(&["cobra_aero", "bell_cage", "flood_pod", "carriage_lantern"]);
+        let mk = match bk {
+            "cobra_aero" => d.of(&["side_slip", "post_top"]),
+            "bell_cage" => d.of(&["pendant_thread", "post_top"]),
+            "flood_pod" => d.of(&["flange_yoke", "post_top"]),
+            _ => d.of(&["bail_eye", "post_top"]),
+        };
+        let fins = match bk {
+            "cobra_aero" => d.of(&[0, 4, 6, 9]),
+            "flood_pod" => d.of(&[0, 6, 9, 12]),
+            _ => 0,
+        };
+        let tilt = if mk == "flange_yoke" { d.f(-30.0, 25.0) } else { 0.0 };
+        let pc = match (bk, mk) {
+            ("bell_cage", _) | ("carriage_lantern", _) | (_, "pendant_thread") | (_, "bail_eye") => false,
+            _ => d.of(&[true, false]),
+        };
+        let md = match mk {
+            "flange_yoke" => d.of(&[100.0, 120.0, 140.0]),
+            "pendant_thread" | "bail_eye" => d.of(&[40.0, 48.0, 60.0]),
+            _ => d.of(&[48.0, 60.0, 76.0]),
+        };
+        let mat = match bk {
+            "cobra_aero" => d.of(&["galv_steel", "anodized_alu", "powder_coat"]),
+            "flood_pod" => d.of(&["anodized_alu", "cast_iron", "powder_coat"]),
+            _ => d.of(&["cast_iron", "powder_coat", "galv_steel"]),
+        };
+        let (w, l, h) = match bk {
+            "cobra_aero" => (d.f(180.0, 380.0), d.f(320.0, 740.0), d.f(105.0, 220.0)),
+            "bell_cage" => (d.f(220.0, 440.0), d.f(220.0, 440.0), d.f(280.0, 480.0)),
+            "flood_pod" => (d.f(220.0, 520.0), d.f(145.0, 260.0), d.f(160.0, 360.0)),
+            _ => (d.f(170.0, 360.0), d.f(170.0, 360.0), d.f(260.0, 520.0)),
+        };
+        json!({
+            "body_kind": bk, "mount_kind": mk, "fin_count": fins, "tilt_deg": tilt,
+            "width": w, "length": l, "height": h,
+            "lit": d.of(&[true, false]), "photocell": pc, "mount_d": md,
+            "fastener_m": d.of(&[6, 8, 10, 12]), "material_kind": mat
+        })
+    };
     // Phase B2 cargo, mobility & frame sub-assemblies (D-14, D-15, D-10, D-11)
     caster_wheel "caster_wheel" |d| json!({"wheel_d": d.f(70.0, 280.0), "wheel_w": d.f(26.0, 74.0), "swivel_deg": d.f(0.0, 360.0), "brake": d.of(&[true, false]), "mount": d.of(&["plate", "stem"]), "wheel": d.of(&["spoked", "solid"])});
     pallet_skid "pallet_skid" |d| json!({"size": [d.f(650.0, 2200.0), d.f(650.0, 1500.0)], "height": d.f(115.0, 195.0), "material": d.of(&["timber", "steel"]), "runner": d.of(&["block", "stringer"])});
@@ -411,6 +452,12 @@ fn required_fixtures_succeed() {
         ("branch_tree", json!({"style": "conifer", "height": 5800, "canopy_r": 1800, "seed": 7}), &["--art-style", "realistic"]),
         ("branch_tree", json!({"style": "conifer", "height": 5800, "canopy_r": 1800, "seed": 7}), &["--art-style", "styled"]),
         ("branch_tree", json!({"style": "dead_stump", "height": 950, "canopy_r": 1200, "seed": 7}), &["--art-style", "realistic"]),
+        // luminaire_head: all 4 bodies + post_top
+        ("luminaire_head", json!({"body_kind": "cobra_aero", "mount_kind": "side_slip", "optic_kind": "refractor_dome", "guard_kind": "none", "fin_count": 6, "photocell": true, "lit": true, "mount_d": 60, "material_kind": "galv_steel"}), &[]),
+        ("luminaire_head", json!({"body_kind": "bell_cage", "mount_kind": "pendant_thread", "optic_kind": "well_glass", "guard_kind": "wire_cage", "mount_d": 48, "lit": true, "material_kind": "cast_iron"}), &[]),
+        ("luminaire_head", json!({"body_kind": "flood_pod", "mount_kind": "flange_yoke", "optic_kind": "multi_lens", "guard_kind": "visor_hood", "fin_count": 9, "tilt_deg": -25, "mount_d": 120, "lit": true, "material_kind": "anodized_alu"}), &[]),
+        ("luminaire_head", json!({"body_kind": "carriage_lantern", "mount_kind": "bail_eye", "optic_kind": "paned_glass", "guard_kind": "mullion_frame", "mount_d": 48, "lit": true, "material_kind": "cast_iron"}), &[]),
+        ("luminaire_head", json!({"body_kind": "carriage_lantern", "mount_kind": "post_top", "optic_kind": "paned_glass", "guard_kind": "mullion_frame", "mount_d": 60, "lit": false, "material_kind": "cast_iron"}), &[]),
     ];
 
     let lanes = 4usize;

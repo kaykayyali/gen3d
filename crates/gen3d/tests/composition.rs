@@ -1240,3 +1240,100 @@ fn make(s) {
     // Blocked passage
     assert!(opening_clear(&[pa], [50.0, 0.0, 50.0], [0.0, 1.0, 0.0], 10.0, 100.0, OpeningKind::ThroughPassage).is_err());
 }
+
+#[test]
+fn four_system_lamppost_compositions_across_four_genres_and_post_top() {
+    // 1. Modern Civil Street: structural_post (octagonal) -> clamp_collar (split_two_bolt) -> bracket_arm (upsweep_arc) -> luminaire_head (cobra_aero)
+    let g1_civil = r#"
+fn help() { #{ role: "scene", makes: "g1 civil lamppost", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 6000, base_r: 120, section: "octagonal", profile: "tapered", base_kind: "flanged_plate", material_kind: "galv_steel", handhole: "recessed_oval", top_kind: "cap", mount_rings: [4200], ring_band: false });
+    let collar = gen("fastened_plate", #{ form: "clamp_collar", clamp_mode: "split_two_bolt", shaft_section: "octagonal", shaft_d_bot: 163.0, shaft_d_top: 160.0, height: 110, pad_w: 160, pad_h: 200, fastener_kind: "hex_bolt_washer", fastener_m: 10, material_kind: "galv_steel" });
+    let arm = gen("bracket_arm", #{ profile_kind: "upsweep_arc", section: "octagonal", reach: 1400, rise: 420, root_size: 88, tip_size: 60, root_kind: "bolted_flange", root_flange_w: 156, root_flange_h: 320, brace_kind: "under_strut", tip_kind: "tenon", tip_d: 60, fastener_m: 10, material_kind: "galv_steel" });
+    let head = gen("luminaire_head", #{ body_kind: "cobra_aero", mount_kind: "side_slip", optic_kind: "refractor_dome", guard_kind: "none", fin_count: 6, photocell: true, lit: true, mount_d: 60, material_kind: "galv_steel" });
+    m.place("post", post);
+    m.snap("collar", collar, "collar_bore", "post.ring_0", 0);
+    m.snap("arm", arm, "root", "collar.bracket_out", 0);
+    m.snap("head", head, "mount_in", "arm.tip", 0);
+    m
+}
+"#;
+    let r1 = run_temp_rhai("sys4_g1_civil", g1_civil, &[]);
+    assert_eq!(r1["ok"], json!(true), "g1_civil failed: {r1}");
+    assert!(r1["not_merged"].as_array().is_none_or(|a| a.is_empty()), "g1_civil not_merged: {}", r1["not_merged"]);
+
+    // 2. Industrial / Dieselpunk: gusset_bracket (round_socket Ø60) -> bracket_arm (gooseneck, drop_pendant Ø48) -> luminaire_head (bell_cage, pendant_thread)
+    let g2_ind = r#"
+fn help() { #{ role: "scene", makes: "g2 industrial lamppost", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let mount = gen("fastened_plate", #{ form: "gusset_bracket", shape: "rect_chamfered", width: 280, height: 320, thickness: 18, fastener_kind: "rivet_domed", fastener_m: 12, pattern: "perimeter", cols: 4, rows: 4, receiver_kind: "round_socket", receiver_d: 60, shelf_d: 190, gussets: 2, material_kind: "cast_iron" });
+    let arm = gen("bracket_arm", #{ profile_kind: "gooseneck", section: "round", reach: 620, rise: 320, bend_r: 140, root_size: 56, tip_size: 40, root_kind: "spigot", root_port_size: 60, brace_kind: "none", tip_kind: "drop_pendant", tip_d: 48, material_kind: "cast_iron" });
+    let head = gen("luminaire_head", #{ body_kind: "bell_cage", mount_kind: "pendant_thread", optic_kind: "well_glass", guard_kind: "wire_cage", mount_d: 48, lit: true, material_kind: "cast_iron" });
+    m.place("mount", mount);
+    m.snap("arm", arm, "root", "mount.receiver_out", 0);
+    m.snap("head", head, "mount_in", "arm.tip", 0);
+    m
+}
+"#;
+    let r2 = run_temp_rhai("sys4_g2_industrial", g2_ind, &[]);
+    assert_eq!(r2["ok"], json!(true), "g2_industrial failed: {r2}");
+    assert!(r2["not_merged"].as_array().is_none_or(|a| a.is_empty()), "g2_industrial not_merged: {}", r2["not_merged"]);
+
+    // 3. Sci-Fi / Tactical: structural_post (h_beam) -> flat_plate (boss_h: 12) -> bracket_arm (angled_knee, flange Ø120) -> luminaire_head (flood_pod, flange_yoke, tilt_deg: -25)
+    let g3_scifi = r#"
+fn help() { #{ role: "scene", makes: "g3 scifi lamppost", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 3600, base_r: 115, section: "h_beam", profile: "straight", base_kind: "flanged_plate", material_kind: "painted_steel", handhole: "recessed_rect", top_kind: "flange" });
+    let plate = gen("fastened_plate", #{ form: "flat_plate", shape: "rect_chamfered", width: 220, height: 280, thickness: 22, fastener_kind: "socket_cap", fastener_m: 12, counterbore: true, gasket: true, pattern: "corners", boss_h: 12, gussets: 2, material_kind: "anodized_alu" });
+    let arm = gen("bracket_arm", #{ profile_kind: "angled_knee", section: "box_chamfered", reach: 1100, rise: 280, root_size: 64, tip_size: 48, root_kind: "bolted_flange", root_flange_w: 146, root_flange_h: 204, root_port_size: 150, brace_kind: "knee_gusset", tip_kind: "flange", tip_d: 120, fastener_m: 8, material_kind: "anodized_alu" });
+    let head = gen("luminaire_head", #{ body_kind: "flood_pod", mount_kind: "flange_yoke", optic_kind: "multi_lens", guard_kind: "visor_hood", fin_count: 9, tilt_deg: -25, mount_d: 120, lit: true, material_kind: "anodized_alu" });
+    m.place("post", post);
+    m.on_site("plate", plate, "post.face_0_front", #{ child_site: "mount_back" });
+    m.snap("arm", arm, "root", "plate.bracket_out", 0);
+    m.snap("head", head, "mount_in", "arm.tip", 0);
+    m
+}
+"#;
+    let r3 = run_temp_rhai("sys4_g3_scifi", g3_scifi, &[]);
+    assert_eq!(r3["ok"], json!(true), "g3_scifi failed: {r3}");
+    assert!(r3["not_merged"].as_array().is_none_or(|a| a.is_empty()), "g3_scifi not_merged: {}", r3["not_merged"]);
+
+    // 4. Rustic / Frontier: structural_post (timber) -> u_bolt_saddle -> bracket_arm (timber_beam, clevis_lug 48) -> luminaire_head (carriage_lantern, bail_eye)
+    let g4_frontier = r#"
+fn help() { #{ role: "scene", makes: "g4 frontier lamppost", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 6000, base_r: 120, top_r: 65, section: "round", profile: "tapered", base_kind: "timber_shoe", material_kind: "timber", handhole: "none", top_kind: "cap", mount_rings: [1800], ring_band: false });
+    let collar = gen("fastened_plate", #{ form: "clamp_collar", clamp_mode: "u_bolt_saddle", shaft_section: "round", shaft_d_bot: 210.8, shaft_d_top: 207.8, height: 140, pad_w: 170, pad_h: 220, fastener_kind: "hex_bolt_washer", fastener_m: 12, material_kind: "galv_steel" });
+    let arm = gen("bracket_arm", #{ profile_kind: "straight", section: "timber_beam", reach: 980, rise: 0, root_size: 84, tip_size: 72, root_kind: "bolted_flange", root_flange_w: 166, root_flange_h: 280, root_port_size: 170, brace_kind: "under_strut", tip_kind: "clevis_lug", tip_d: 48, fastener_m: 10, material_kind: "timber" });
+    let head = gen("luminaire_head", #{ body_kind: "carriage_lantern", mount_kind: "bail_eye", optic_kind: "paned_glass", guard_kind: "mullion_frame", mount_d: 48, lit: true, material_kind: "cast_iron" });
+    m.place("post", post);
+    m.snap("collar", collar, "collar_bore", "post.ring_0", 0);
+    m.snap("arm", arm, "root", "collar.bracket_out", 0);
+    m.snap("head", head, "mount_in", "arm.tip", 0);
+    m
+}
+"#;
+    let r4 = run_temp_rhai("sys4_g4_frontier", g4_frontier, &[]);
+    assert_eq!(r4["ok"], json!(true), "g4_frontier failed: {r4}");
+    assert!(r4["not_merged"].as_array().is_none_or(|a| a.is_empty()), "g4_frontier not_merged: {}", r4["not_merged"]);
+
+    // 5. Post-Top Bonus: structural_post (top_kind: "tenon", Ø60) -> luminaire_head (carriage_lantern, post_top, Ø60)
+    let g5_post_top = r#"
+fn help() { #{ role: "scene", makes: "post top lantern", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 3200, base_r: 95, section: "fluted", profile: "tapered", base_kind: "pedestal_plinth", material_kind: "cast_iron", handhole: "none", top_kind: "tenon" });
+    let head = gen("luminaire_head", #{ body_kind: "carriage_lantern", mount_kind: "post_top", optic_kind: "paned_glass", guard_kind: "mullion_frame", mount_d: 60, lit: true, material_kind: "cast_iron" });
+    m.place("post", post);
+    m.snap("head", head, "mount_in", "post.top", 0);
+    m
+}
+"#;
+    let r5 = run_temp_rhai("sys4_g5_post_top", g5_post_top, &[]);
+    assert_eq!(r5["ok"], json!(true), "g5_post_top failed: {r5}");
+    assert!(r5["not_merged"].as_array().is_none_or(|a| a.is_empty()), "g5_post_top not_merged: {}", r5["not_merged"]);
+}
