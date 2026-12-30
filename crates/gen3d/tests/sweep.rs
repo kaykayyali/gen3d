@@ -411,6 +411,12 @@ fn required_fixtures_succeed() {
         ("branch_tree", json!({"style": "conifer", "height": 5800, "canopy_r": 1800, "seed": 7}), &["--art-style", "realistic"]),
         ("branch_tree", json!({"style": "conifer", "height": 5800, "canopy_r": 1800, "seed": 7}), &["--art-style", "styled"]),
         ("branch_tree", json!({"style": "dead_stump", "height": 950, "canopy_r": 1200, "seed": 7}), &["--art-style", "realistic"]),
+        // luminaire_head: all 4 bodies + post_top
+        ("luminaire_head", json!({"body_kind": "cobra_aero", "mount_kind": "side_slip", "optic_kind": "refractor_dome", "guard_kind": "none", "fin_count": 6, "photocell": true, "lit": true, "mount_d": 60, "material_kind": "galv_steel"}), &[]),
+        ("luminaire_head", json!({"body_kind": "bell_cage", "mount_kind": "pendant_thread", "optic_kind": "well_glass", "guard_kind": "wire_cage", "mount_d": 48, "lit": true, "material_kind": "cast_iron"}), &[]),
+        ("luminaire_head", json!({"body_kind": "flood_pod", "mount_kind": "flange_yoke", "optic_kind": "multi_lens", "guard_kind": "visor_hood", "fin_count": 9, "tilt_deg": -25, "mount_d": 120, "lit": true, "material_kind": "anodized_alu"}), &[]),
+        ("luminaire_head", json!({"body_kind": "carriage_lantern", "mount_kind": "bail_eye", "optic_kind": "paned_glass", "guard_kind": "mullion_frame", "mount_d": 48, "lit": true, "material_kind": "cast_iron"}), &[]),
+        ("luminaire_head", json!({"body_kind": "carriage_lantern", "mount_kind": "post_top", "optic_kind": "paned_glass", "guard_kind": "mullion_frame", "mount_d": 60, "lit": false, "material_kind": "cast_iron"}), &[]),
     ];
 
     let lanes = 4usize;
