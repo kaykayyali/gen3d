@@ -229,8 +229,39 @@ pub fn snap_port(
     Ok(Xf { t, ..rot })
 }
 
-/// Validate `kind`, `gender`, `size` (5%), and circular `radius` (10%) compatibility between two
-/// typed [`Port`]s, then compute the rigid mating [`Xf`] via [`snap_port`].
+/// Project a child port's optional 2D `bolt_span` and `footprint` onto a host port's `footprint`
+/// plane after applying rigid transform `xf`. Returns `(bolt_margin_mm, flange_margin_mm)` where
+/// each `[mx, my]` is the minimum edge backing margin in mm (`>= 0` backed, `< 0` overhanging).
+pub fn port_backing_margins(
+    child_port: &Port,
+    target_port: &Port,
+    xf: &Xf,
+) -> (Option<[f64; 2]>, Option<[f64; 2]>) {
+    let Some([hw, hh]) = target_port.footprint else {
+        return (None, None);
+    };
+    let child_frame = Xf::face(child_port.dir);
+    let host_frame = Xf::face(target_port.dir);
+    let ux = xf.dir(child_frame.x);
+    let uy = xf.dir(child_frame.y);
+    let a_xx = dot(ux, host_frame.x).abs();
+    let a_xy = dot(uy, host_frame.x).abs();
+    let a_yx = dot(ux, host_frame.y).abs();
+    let a_yy = dot(uy, host_frame.y).abs();
+    let proj_margin = |[w, h]: [f64; 2]| -> [f64; 2] {
+        let hx = 0.5 * w;
+        let hy = 0.5 * h;
+        let proj_hx = a_xx * hx + a_xy * hy;
+        let proj_hy = a_yx * hx + a_yy * hy;
+        [0.5 * hw - proj_hx, 0.5 * hh - proj_hy]
+    };
+    let bolt_m = child_port.bolt_span.map(proj_margin);
+    let flange_m = child_port.footprint.map(proj_margin);
+    (bolt_m, flange_m)
+}
+
+/// Validate `kind`, `gender`, `size` (5%), circular `radius` (10%), and 2D `footprint`/`bolt_span`
+/// backing compatibility between two typed [`Port`]s, then compute the rigid mating [`Xf`] via [`snap_port`].
 pub fn snap_port_to(
     child_port: &Port,
     target_port: &Port,
@@ -250,7 +281,10 @@ pub fn snap_port_to(
             child_port.name, target_port.name, child_port.gender
         ));
     }
-    if child_port.size > 0.0 && target_port.size > 0.0 {
+    let has_2d_pad_contract = child_port.footprint.is_some()
+        && target_port.footprint.is_some()
+        && (target_port.gender == "female" || child_port.gender == "male");
+    if !has_2d_pad_contract && child_port.size > 0.0 && target_port.size > 0.0 {
         let rel = (child_port.size - target_port.size).abs() / child_port.size.max(target_port.size);
         if rel > 0.05 {
             return Err(format!(
@@ -284,6 +318,36 @@ pub fn snap_port_to(
         }
     }
     let xf = snap_port(child_port, target_port.pos, target_port.dir, roll_deg)?;
+    if let Some([hw, hh]) = target_port.footprint {
+        let (bolt_m, flange_m) = port_backing_margins(child_port, target_port, &xf);
+        if let Some([mx, my]) = bolt_m {
+            if mx < -0.5 || my < -0.5 {
+                let over_x = (-mx).max(0.0);
+                let over_y = (-my).max(0.0);
+                let bs = child_port.bolt_span.unwrap();
+                return Err(format!(
+                    "unsupported bolt centers / port bolt_span overhang: child {} (bolt_span {:.1}x{:.1} mm, roll {:.1}°) overhangs host {} pad ({:.1}x{:.1} mm) by ({:.1}, {:.1}) mm",
+                    child_port.name, bs[0], bs[1], roll_deg, target_port.name, hw, hh, over_x, over_y
+                ));
+            }
+        }
+        if target_port.gender == "female" || target_port.gender.is_empty() {
+            if let Some([fx, fy]) = flange_m {
+                let tol_x = (0.04 * hw).max(3.0);
+                let tol_y = (0.04 * hh).max(3.0);
+                if fx < -tol_x || fy < -tol_y {
+                    let proj_w = hw - 2.0 * fx;
+                    let proj_h = hh - 2.0 * fy;
+                    let over_x = (-fx).max(0.0);
+                    let over_y = (-fy).max(0.0);
+                    return Err(format!(
+                        "port footprint overhang: child {} projected flange ({:.1}x{:.1} mm, roll {:.1}°) overhangs host {} pad ({:.1}x{:.1} mm) by ({:.1}, {:.1}) mm",
+                        child_port.name, proj_w, proj_h, roll_deg, target_port.name, hw, hh, over_x, over_y
+                    ));
+                }
+            }
+        }
+    }
     // Sanity invariant: aligned directions are anti-parallel
     debug_assert!(dot(unit(xf.dir(child_port.dir)), unit(target_port.dir)) < -0.999);
     Ok(xf)
@@ -383,5 +447,50 @@ mod tests {
         let mut host_big = host_ok.clone();
         host_big.size = 76.0;
         assert!(snap_port_to(&child, &host_big, 0.0).is_err());
+    }
+
+    #[test]
+    fn snap_port_validates_2d_footprint_and_bolt_backing_under_roll() {
+        // Host pad matches g1_civil baseline (160x200) vs upgraded (200x360)
+        let mk_host = |w: f64, h: f64| {
+            let mut p = Port::new("bracket_out", [0.0, -120.0, 1800.0], [0.0, -1.0, 0.0], w.min(h) * 0.5);
+            p.kind = "bracket_mount".into();
+            p.size = w.min(h);
+            p.gender = "female".into();
+            p.footprint = Some([w, h]);
+            p
+        };
+        let mk_child = |w: f64, h: f64, bx: f64, by: f64| {
+            let mut p = Port::new("root", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], w.min(h) * 0.5);
+            p.kind = "bracket_mount".into();
+            p.size = w.min(h);
+            p.gender = "male".into();
+            p.footprint = Some([w, h]);
+            p.bolt_span = Some([bx, by]);
+            p
+        };
+
+        // Green: 200x360 host backs 156x320 flange with bolt_span [126, 282]
+        let arm_g1 = mk_child(156.0, 320.0, 126.0, 282.0);
+        let pad_ok = mk_host(200.0, 360.0);
+        let xf = snap_port_to(&arm_g1, &pad_ok, 0.0).expect("backed flange passes");
+        let (bm, fm) = port_backing_margins(&arm_g1, &pad_ok, &xf);
+        assert!(bm.unwrap()[0] > 30.0 && bm.unwrap()[1] > 30.0, "bolt margin {bm:?}");
+        assert!(fm.unwrap()[0] > 20.0 && fm.unwrap()[1] > 18.0, "flange margin {fm:?}");
+
+        // Red: parked e04ed81 g1_civil overhang (160x200 pad vs 156x320 flange, 282mm bolt span)
+        let pad_g1_bad = mk_host(160.0, 200.0);
+        let err_g1 = snap_port_to(&arm_g1, &pad_g1_bad, 0.0).unwrap_err();
+        assert!(err_g1.contains("bolt_span overhang") || err_g1.contains("unsupported bolt"), "bad g1 err: {err_g1}");
+
+        // Red: parked e04ed81 g4_frontier overhang (170x220 pad vs 166x280 flange, 242mm bolt span)
+        let pad_g4_bad = mk_host(170.0, 220.0);
+        let arm_g4 = mk_child(166.0, 280.0, 130.0, 242.0);
+        let err_g4 = snap_port_to(&arm_g4, &pad_g4_bad, 0.0).unwrap_err();
+        assert!(err_g4.contains("bolt_span overhang") || err_g4.contains("unsupported bolt"), "bad g4 err: {err_g4}");
+
+        // Red under 90 deg roll: 156x320 rotated onto 200x360 exceeds X width (320 > 200)
+        let err_roll = snap_port_to(&arm_g1, &pad_ok, 90.0).unwrap_err();
+        assert!(err_roll.contains("90.0°"), "roll diagnostic missing: {err_roll}");
     }
 }

@@ -67,6 +67,7 @@ fn build(g: &str, spec: &str, soften: Option<f64>) -> Result<shape::Made, Vec<St
     report["not_merged"] = json!(left);
     if !motions.is_empty() { report["motions"] = json!(motions.len()); }
     if !out_regions.is_empty() { report["_regions"] = json!(out_regions); }
+    if !m.traces.is_empty() { report["affinity_traces"] = json!(m.traces); }
     if let Some(s) = softened { report["softened"] = json!(s); }
     Ok(shape::Made { parts, motions, report, ..m })
 }
@@ -90,6 +91,8 @@ fn write(m: &shape::Made, out: &str, recipe: &Value, opts: &shape::ExportOpts) {
     let mut o2 = opts.clone();
     o2.recipe = recipe.clone();
     o2.motions = m.motions.clone();
+    o2.sites = m.sites.clone();
+    o2.affinity_traces = m.traces.clone();
     let regs = m.regions();
     for o in out.split(',') {
         let b = if o.ends_with(".glb") { shape::glb_export_regions(&m.parts, &m.ports, &scene::joins(&m.report), &o2, &regs) } else if o.ends_with(".stl") { shape::stl(&m.parts) } else { no(2, vec![format!("{o}: only .glb and .stl")]) };

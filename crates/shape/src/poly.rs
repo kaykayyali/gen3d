@@ -1704,6 +1704,526 @@ pub fn mirror_dir(dir: V3, normal: V3) -> V3 {
     sub(dir, mul(n, 2.0 * dot(dir, n)))
 }
 
+fn catmull_rom_v3(p0: V3, p1: V3, p2: V3, p3: V3, u: f64) -> V3 {
+    let dt = |a: V3, b: V3| len(sub(b, a)).max(1e-3).sqrt();
+    let t0 = 0.0;
+    let t1 = t0 + dt(p0, p1);
+    let t2 = t1 + dt(p1, p2);
+    let t3 = t2 + dt(p2, p3);
+    let t = t1 + (t2 - t1) * u;
+    let blend = |a: V3, b: V3, ta: f64, tb: f64| -> V3 {
+        let w = (t - ta) / (tb - ta).max(1e-9);
+        [
+            a[0] + (b[0] - a[0]) * w,
+            a[1] + (b[1] - a[1]) * w,
+            a[2] + (b[2] - a[2]) * w,
+        ]
+    };
+    let a1 = blend(p0, p1, t0, t1);
+    let a2 = blend(p1, p2, t1, t2);
+    let a3 = blend(p2, p3, t2, t3);
+    let b1 = blend(a1, a2, t0, t2);
+    let b2 = blend(a2, a3, t1, t3);
+    blend(b1, b2, t1, t2)
+}
+
+fn catmull_rom_p2(p0: P2, p1: P2, p2: P2, p3: P2, u: f64) -> P2 {
+    let r = catmull_rom_v3([p0[0], p0[1], 0.0], [p1[0], p1[1], 0.0], [p2[0], p2[1], 0.0], [p3[0], p3[1], 0.0], u);
+    [r[0], r[1]]
+}
+
+/// P4-K1: Smooth centripetal Catmull-Rom spline loft across sparse `(Frame, Vec<P2>)` control stations.
+/// Subdivides each span into `subdiv_per_span` rings with Gram-Schmidt orthonormalized frames,
+/// falling back to linear vertex interpolation on any span whose spline ring would self-intersect.
+pub fn loft_spline(
+    name: &str,
+    material: Material,
+    control_rings: &[(Frame, Vec<P2>)],
+    subdiv_per_span: usize,
+    caps: bool,
+    end_bevel_mm: f64,
+) -> Result<Part, String> {
+    if control_rings.len() < 2 {
+        return Err(format!("loft_spline {name}: needs at least 2 control rings"));
+    }
+    let n = control_rings[0].1.len();
+    if n < 3 || control_rings.iter().any(|r| r.1.len() != n) {
+        return Err(format!("loft_spline {name}: every ring must have the same point count (>= 3)"));
+    }
+    let sub_n = subdiv_per_span.max(1);
+    if control_rings.len() == 2 || sub_n == 1 {
+        return loft_frames_ex(name, material, control_rings, caps, end_bevel_mm);
+    }
+
+    let m = control_rings.len();
+    let phantom_frame = |a: &Frame, b: &Frame| Frame {
+        o: sub(mul(a.o, 2.0), b.o),
+        x: unit(sub(mul(a.x, 2.0), b.x)),
+        y: unit(sub(mul(a.y, 2.0), b.y)),
+        z: unit(sub(mul(a.z, 2.0), b.z)),
+    };
+    let phantom_ring = |a: &[P2], b: &[P2]| -> Vec<P2> {
+        a.iter().zip(b.iter()).map(|(pa, pb)| [2.0 * pa[0] - pb[0], 2.0 * pa[1] - pb[1]]).collect()
+    };
+
+    let mut dense: Vec<(Frame, Vec<P2>)> = Vec::with_capacity((m - 1) * sub_n + 1);
+    for i in 0..m - 1 {
+        let f0 = if i == 0 { phantom_frame(&control_rings[0].0, &control_rings[1].0) } else { control_rings[i - 1].0 };
+        let f1 = control_rings[i].0;
+        let f2 = control_rings[i + 1].0;
+        let f3 = if i + 2 == m { phantom_frame(&control_rings[m - 1].0, &control_rings[m - 2].0) } else { control_rings[i + 2].0 };
+
+        let r0 = if i == 0 { phantom_ring(&control_rings[0].1, &control_rings[1].1) } else { control_rings[i - 1].1.clone() };
+        let r1 = &control_rings[i].1;
+        let r2 = &control_rings[i + 1].1;
+        let r3 = if i + 2 == m { phantom_ring(&control_rings[m - 1].1, &control_rings[m - 2].1) } else { control_rings[i + 2].1.clone() };
+
+        // Check whether spline rings stay simple across this span; otherwise use safe linear blend
+        let mut span_rings: Vec<Vec<P2>> = Vec::with_capacity(sub_n);
+        let mut bad_span = false;
+        for s in 0..sub_n {
+            if s == 0 {
+                span_rings.push(r1.clone());
+                continue;
+            }
+            let u = s as f64 / sub_n as f64;
+            let sec: Vec<P2> = (0..n).map(|k| catmull_rom_p2(r0[k], r1[k], r2[k], r3[k], u)).collect();
+            if self_intersects(&sec) || area2(&sec).abs() < 1e-4 {
+                bad_span = true;
+                break;
+            }
+            span_rings.push(sec);
+        }
+        if bad_span {
+            span_rings.clear();
+            for s in 0..sub_n {
+                let u = s as f64 / sub_n as f64;
+                let sec: Vec<P2> = (0..n).map(|k| [r1[k][0] + (r2[k][0] - r1[k][0]) * u, r1[k][1] + (r2[k][1] - r1[k][1]) * u]).collect();
+                span_rings.push(sec);
+            }
+        }
+
+        for (s, sec) in span_rings.into_iter().enumerate() {
+            if s == 0 {
+                dense.push((f1, sec));
+                continue;
+            }
+            let u = s as f64 / sub_n as f64;
+            let o = catmull_rom_v3(f0.o, f1.o, f2.o, f3.o, u);
+            let z_raw = catmull_rom_v3(f0.z, f1.z, f2.z, f3.z, u);
+            let z = if len(z_raw) < 1e-6 { unit(f1.z) } else { unit(z_raw) };
+            let x_raw = catmull_rom_v3(f0.x, f1.x, f2.x, f3.x, u);
+            let x_proj = sub(x_raw, mul(z, dot(x_raw, z)));
+            let x = if len(x_proj) < 1e-6 { crate::side(z) } else { unit(x_proj) };
+            let y = crate::cross(z, x);
+            dense.push((Frame { o, x, y, z }, sec));
+        }
+    }
+    dense.push(control_rings[m - 1].clone());
+    loft_frames_ex(name, material, &dense, caps, end_bevel_mm)
+}
+
+/// P4-K2: Revolve a closed 2D `(r, z)` polygon around `+Z` with vertical circumferential flutes,
+/// ribs, or sinusoidal prismatic waves modulated by a smooth cosine axial envelope.
+#[allow(clippy::too_many_arguments)]
+pub fn lathe_fluted(
+    name: &str,
+    material: Material,
+    profile_rz: &[P2],
+    sides: usize,
+    flutes: usize,
+    depth_mm: f64,
+    mode: &str,
+    z_range: [f64; 2],
+    fade_mm: f64,
+) -> Result<Part, String> {
+    if !matches!(mode, "flute" | "rib" | "sine") {
+        return Err(format!("lathe_fluted {name}: mode must be 'flute', 'rib', or 'sine' (got '{mode}')"));
+    }
+    if !depth_mm.is_finite() || depth_mm < 0.0 {
+        return Err(format!("lathe_fluted {name}: depth_mm must be finite and >= 0 (got {depth_mm})"));
+    }
+    let mut prof = clean_ring(profile_rz)?;
+    if prof.iter().any(|p| p[0] < -1e-6) {
+        return Err(format!("lathe_fluted {name}: profile radii must be >= 0"));
+    }
+    if area2(&prof).abs() < 1e-6 {
+        return Err(format!("lathe_fluted {name}: profile has zero area"));
+    }
+    if area2(&prof) < 0.0 {
+        prof.reverse();
+    }
+    let max_r = prof.iter().map(|p| p[0]).fold(0.0, f64::max);
+    let min_r = prof.iter().map(|p| p[0]).fold(f64::MAX, f64::min);
+    let axis_floor = (0.03 * max_r).max(0.25);
+    for p in &mut prof {
+        if p[0] < axis_floor {
+            p[0] = axis_floor;
+        }
+    }
+
+    let z_lo = z_range[0].min(z_range[1]);
+    let z_hi = z_range[0].max(z_range[1]);
+    let fade = fade_mm.max(0.0);
+    // Subdivide sparse vertical/sloped edges crossing [z_lo..z_hi] so axial fade & flutes appear on coarse profiles
+    if flutes > 0 && depth_mm > 1e-6 && z_hi > z_lo + 1e-3 {
+        let step_z = (fade.max(6.0) * 0.5).min(((z_hi - z_lo).max(12.0)) / 10.0).max(2.5);
+        let mut dense_prof: Vec<P2> = Vec::with_capacity(prof.len() * 3);
+        let n0 = prof.len();
+        for i in 0..n0 {
+            let a = prof[i];
+            let b = prof[(i + 1) % n0];
+            dense_prof.push(a);
+            let dz = (b[1] - a[1]).abs();
+            let e_lo = a[1].min(b[1]);
+            let e_hi = a[1].max(b[1]);
+            if dz > step_z && e_hi >= z_lo - 1e-6 && e_lo <= z_hi + 1e-6 {
+                let steps = (dz / step_z).ceil() as usize;
+                for s in 1..steps {
+                    let t = s as f64 / steps as f64;
+                    dense_prof.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+                }
+            }
+        }
+        prof = dense_prof;
+    }
+    let total_sides = sides.max((flutes * 6).max(16)).clamp(16, 256);
+    let m = prof.len();
+
+    // Identify outer-wall vertices eligible for fluting & enforce minimum wall guard vs inner vertices at similar Z
+    let hollow_like = min_r > axis_floor + 0.5 && (max_r - min_r) > 1.0;
+    let mut modulate: Vec<bool> = vec![false; m];
+    let mut min_allowed_r: Vec<f64> = vec![axis_floor; m];
+    let z_span = prof.iter().map(|p| p[1]).fold(f64::MIN, f64::max) - prof.iter().map(|p| p[1]).fold(f64::MAX, f64::min);
+    let z_tol = (z_span * 0.25).max(6.0);
+    for i in 0..m {
+        let (ri, zi) = (prof[i][0], prof[i][1]);
+        if ri <= axis_floor + 0.5 || zi < z_lo - 1e-6 || zi > z_hi + 1e-6 {
+            continue;
+        }
+        if hollow_like {
+            // Compare against nearby Z radii; outer vertices lie above the local midpoint
+            let mut lmin = ri;
+            let mut lmax = ri;
+            for q in &prof {
+                if (q[1] - zi).abs() <= z_tol {
+                    lmin = lmin.min(q[0]);
+                    lmax = lmax.max(q[0]);
+                }
+            }
+            if lmax - lmin > 0.8 && ri >= 0.5 * (lmin + lmax) {
+                modulate[i] = true;
+                min_allowed_r[i] = (lmin + 0.6).max(axis_floor + 0.2);
+            } else if lmax - lmin <= 0.8 {
+                modulate[i] = true;
+                min_allowed_r[i] = axis_floor + 0.2;
+            }
+        } else if ri >= max_r * 0.45 {
+            modulate[i] = true;
+            min_allowed_r[i] = axis_floor + 0.2;
+        }
+    }
+
+    let env_at = |z: f64| -> f64 {
+        if z < z_lo || z > z_hi || flutes == 0 || depth_mm <= 1e-6 {
+            return 0.0;
+        }
+        if fade <= 1e-6 {
+            return 1.0;
+        }
+        let e0 = ((z - z_lo) / fade).clamp(0.0, 1.0);
+        let e1 = ((z_hi - z) / fade).clamp(0.0, 1.0);
+        let s = e0.min(e1);
+        0.5 - 0.5 * (std::f64::consts::PI * s).cos()
+    };
+
+    let wave_at = |theta: f64| -> f64 {
+        if flutes == 0 { return 0.0; }
+        let f = flutes as f64;
+        match mode {
+            "flute" => -(0.5 * f * theta).sin().abs(),
+            "rib" => (0.5 * f * theta).sin().abs().powf(1.4),
+            _ => 0.5 * (f * theta).sin(),
+        }
+    };
+
+    // Precompute profile arc-length V coordinate and circumference U scale
+    let mut vs = vec![0.0; m + 1];
+    for j in 0..m {
+        vs[j + 1] = vs[j] + dist2(prof[j], prof[(j + 1) % m]);
+    }
+    let circ_ref = std::f64::consts::TAU * max_r.max(1.0);
+
+    let mut p = Part::new(name, material);
+    for i in 0..total_sides {
+        let theta = std::f64::consts::TAU * i as f64 / total_sides as f64;
+        let (st, ct) = theta.sin_cos();
+        let w = wave_at(theta);
+        for j in 0..m {
+            let (mut r, z) = (prof[j][0], prof[j][1]);
+            if modulate[j] {
+                let dr = env_at(z) * depth_mm * w;
+                r = (r + dr).max(min_allowed_r[j]);
+            }
+            p.v.push([r * ct, r * st, z]);
+        }
+    }
+
+    for i in 0..total_sides {
+        let i1 = (i + 1) % total_sides;
+        let u0 = circ_ref * i as f64 / total_sides as f64;
+        let u1 = circ_ref * (i + 1) as f64 / total_sides as f64;
+        for j in 0..m {
+            let j1 = (j + 1) % m;
+            let a = (i * m + j) as u32;
+            let b = (i1 * m + j) as u32;
+            let c = (i1 * m + j1) as u32;
+            let d = (i * m + j1) as u32;
+            p.quad([a, b, c, d], [[u0, vs[j]], [u1, vs[j]], [u1, vs[j + 1]], [u0, vs[j + 1]]]);
+        }
+    }
+    Ok(p.outward())
+}
+
+/// P4-K3: Hollow cylindrical or conical sheet-metal shell with radially punched rectangular or
+/// arch-topped through-slots (ventilated chimneys, barrel shrouds, muzzle brakes, machine guards).
+#[allow(clippy::too_many_arguments)]
+pub fn punched_shell(
+    name: &str,
+    material: Material,
+    r_bot: f64,
+    r_top: f64,
+    wall_t: f64,
+    height: f64,
+    sides: usize,
+    slot_count: usize,
+    slot_w: f64,
+    slot_h: f64,
+    slot_z: f64,
+    arched: bool,
+) -> Result<Part, String> {
+    if !r_bot.is_finite() || !r_top.is_finite() || !wall_t.is_finite() || !height.is_finite() {
+        return Err(format!("punched_shell {name}: dimensions must be finite"));
+    }
+    if wall_t < 0.8 {
+        return Err(format!("punched_shell {name}: wall_t ({wall_t:.2} mm) must be >= 0.8 mm"));
+    }
+    if r_bot <= wall_t + 1.0 || r_top <= wall_t + 1.0 {
+        return Err(format!("punched_shell {name}: r_bot ({r_bot:.1}) and r_top ({r_top:.1}) must exceed wall_t + 1.0"));
+    }
+    if height <= 1.0 {
+        return Err(format!("punched_shell {name}: height ({height:.1}) must be > 1.0 mm"));
+    }
+
+    let n_sides = sides.max(24).clamp(24, 192);
+    let outline = [
+        (r_bot - wall_t, 0.0),
+        (r_bot, 0.0),
+        (r_top, height),
+        (r_top - wall_t, height),
+    ];
+    let shell = Part::ring(name, material, Frame::at([0.0; 3], [0.0, 0.0, 1.0]), &outline, n_sides);
+    if slot_count == 0 {
+        return Ok(shell);
+    }
+    if slot_w <= 1.0 || slot_h <= 1.0 {
+        return Err(format!("punched_shell {name}: slot_w ({slot_w:.1}) and slot_h ({slot_h:.1}) must be > 1.0 mm"));
+    }
+    if slot_z - slot_h * 0.5 < 0.5 || slot_z + slot_h * 0.5 > height - 0.5 {
+        return Err(format!("punched_shell {name}: slot band Z [{:.1}..{:.1}] must lie inside [0.5..{:.1}]", slot_z - slot_h * 0.5, slot_z + slot_h * 0.5, height - 0.5));
+    }
+    let t_at = (slot_z / height).clamp(0.0, 1.0);
+    let r_outer_slot = r_bot + (r_top - r_bot) * t_at;
+    let circ = std::f64::consts::TAU * r_outer_slot;
+    if (slot_w * slot_count as f64) >= circ * 0.88 {
+        return Err(format!("punched_shell {name}: {slot_count} slots of width {slot_w:.1} mm leave insufficient web around {circ:.1} mm circumference"));
+    }
+
+    let hw = slot_w * 0.5;
+    let hh = slot_h * 0.5;
+    let slot_poly: Vec<P2> = if arched && slot_h > slot_w * 0.55 {
+        let ar = hw;
+        let y_spring = hh - ar;
+        let mut pts = vec![[-hw, -hh], [hw, -hh]];
+        let segs = 8;
+        for k in 0..=segs {
+            let a = std::f64::consts::PI * k as f64 / segs as f64;
+            pts.push([ar * a.cos(), y_spring + ar * a.sin()]);
+        }
+        pts
+    } else {
+        vec![[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]
+    };
+
+    let r_min = r_bot.min(r_top) - wall_t;
+    let r_max = r_bot.max(r_top);
+    let depth = (r_max - r_min) + 12.0;
+    let mut base_punch = extrude_poly(&format!("{name}_punch"), material, &slot_poly, &[], depth)?;
+    // Rotate +90° about X so 2D [x, y] stands upright in world [X, Z] (arch on top) and +Z -> -Y
+    let rx = crate::Xf::about([0.0; 3], [1.0, 0.0, 0.0], 90.0);
+    for v in &mut base_punch.v {
+        let q = rx.p(*v);
+        *v = [q[0], q[1] + (r_max + 6.0), q[2] + slot_z];
+    }
+    let cutters = crate::layout::array_radial(&[base_punch], [0.0; 3], [0.0, 0.0, 1.0], slot_count, 0.0)?;
+    let mut out = crate::csg::cut(&shell, &cutters)?;
+    out.name = name.into();
+    Ok(out)
+}
+
+/// P4-K4: Array of drafted, root-filleted, tip-beveled cooling fins or cast ribs along `X`,
+/// seated `-1.0 mm` into `Z = 0` for watertight Boolean union onto curved or flat housings.
+#[allow(clippy::too_many_arguments)]
+pub fn fin_bank(
+    name: &str,
+    material: Material,
+    count: usize,
+    pitch: f64,
+    length_y: f64,
+    height_z: f64,
+    root_t: f64,
+    tip_t: f64,
+    root_fillet: f64,
+    tip_bevel: f64,
+    end_taper_y: f64,
+) -> Result<Vec<Part>, String> {
+    if count == 0 {
+        return Err(format!("fin_bank {name}: count must be >= 1"));
+    }
+    if pitch <= root_t * 0.5 || length_y <= 2.0 || height_z <= 2.0 || root_t < 1.0 || tip_t < 0.6 {
+        return Err(format!("fin_bank {name}: invalid dimensions (pitch={pitch}, len={length_y}, h={height_z}, root_t={root_t}, tip_t={tip_t})"));
+    }
+    if tip_t > root_t + 1e-6 {
+        return Err(format!("fin_bank {name}: tip_t ({tip_t:.2}) must be <= root_t ({root_t:.2})"));
+    }
+    let rf = root_fillet.max(0.0).min(height_z * 0.35);
+    let tb = tip_bevel.max(0.0).min(height_z * 0.25).min(tip_t * 0.42);
+    let et = end_taper_y.max(0.0).min(length_y * 0.40);
+    let hr = root_t * 0.5;
+    let ht = tip_t * 0.5;
+    let base_w = hr + rf;
+
+    let make_sec = |scale_h: f64| -> Vec<P2> {
+        let hz = (height_z * scale_h).max(2.0);
+        let rf_s = rf.min(hz * 0.32);
+        let tb_s = tb.min(hz * 0.24).min(ht * 0.42);
+        let z_root = -1.0;
+        let z_fil = rf_s;
+        let z_bev = (hz - tb_s).max(z_fil + 0.3);
+        let tip_top = (ht - tb_s * 0.65).max(0.25);
+        vec![
+            [-base_w, z_root],
+            [base_w, z_root],
+            [base_w, 0.0],
+            [hr, z_fil],
+            [ht, z_bev],
+            [tip_top, hz],
+            [-tip_top, hz],
+            [-ht, z_bev],
+            [-hr, z_fil],
+            [-base_w, 0.0],
+        ]
+    };
+
+    let hy = length_y * 0.5;
+    let mid_sec = make_sec(1.0);
+    let end_sec = if et > 0.5 { make_sec(0.58) } else { mid_sec.clone() };
+    let fr_at = |y: f64| Frame { o: [0.0, y, 0.0], x: [1.0, 0.0, 0.0], y: [0.0, 0.0, 1.0], z: [0.0, -1.0, 0.0] };
+    let mut rings = vec![];
+    if et > 0.5 {
+        rings.push((fr_at(-hy), end_sec.clone()));
+        rings.push((fr_at(-hy + et), mid_sec.clone()));
+        rings.push((fr_at(hy - et), mid_sec));
+        rings.push((fr_at(hy), end_sec));
+    } else {
+        rings.push((fr_at(-hy), mid_sec.clone()));
+        rings.push((fr_at(hy), mid_sec));
+    }
+
+    let base_fin = loft_frames(&format!("{name}_0"), material, &rings, true)?;
+    let x0 = -0.5 * (count - 1) as f64 * pitch;
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let mut f = base_fin.clone();
+        f.name = format!("{name}_{i}");
+        let dx = x0 + i as f64 * pitch;
+        for v in &mut f.v {
+            v[0] += dx;
+        }
+        out.push(f);
+    }
+    Ok(out)
+}
+
+/// P4-K5: Sweep a canonical mitered structural profile (`"l_angle"`, `"u_channel"`, `"t_mullion"`,
+/// or `"rebate"` glazing frame) along an open or closed 3D polygon loop using exact planar miters.
+pub fn mitered_frame(
+    name: &str,
+    material: Material,
+    kind: &str,
+    dims: [f64; 4],
+    loop_pts: &[V3],
+    closed: bool,
+) -> Result<Part, String> {
+    let [w, d, t, lip] = dims;
+    if !dims.iter().all(|x| x.is_finite()) || w <= 2.0 || d <= 2.0 || t <= 0.5 {
+        return Err(format!("mitered_frame {name}: dims [width, depth, thick, lip] must be finite and positive (got {dims:?})"));
+    }
+    if t >= 0.45 * w.min(d) {
+        return Err(format!("mitered_frame {name}: thickness {t:.2} mm must be < 0.45 * min(w, d)"));
+    }
+    let hw = w * 0.5;
+    let hd = d * 0.5;
+    let sec: Vec<P2> = match kind {
+        "l_angle" => vec![
+            [-hw, -hd],
+            [hw, -hd],
+            [hw, -hd + t],
+            [-hw + t, -hd + t],
+            [-hw + t, hd],
+            [-hw, hd],
+        ],
+        "u_channel" => vec![
+            [-hw, -hd],
+            [hw, -hd],
+            [hw, hd],
+            [hw - t, hd],
+            [hw - t, -hd + t],
+            [-hw + t, -hd + t],
+            [-hw + t, hd],
+            [-hw, hd],
+        ],
+        "t_mullion" => {
+            let ht = t * 0.5;
+            vec![
+                [-hw, -hd],
+                [hw, -hd],
+                [hw, -hd + t],
+                [ht, -hd + t],
+                [ht, hd],
+                [-ht, hd],
+                [-ht, -hd + t],
+                [-hw, -hd + t],
+            ]
+        }
+        "rebate" => {
+            let l = lip.clamp(t * 0.5, (w - t).min(d - t) * 0.85);
+            vec![
+                [-hw, -hd],
+                [hw, -hd],
+                [hw, hd - l],
+                [hw - l, hd - l],
+                [hw - l, hd],
+                [-hw, hd],
+            ]
+        }
+        other => {
+            return Err(format!("mitered_frame {name}: unknown kind '{other}' (expected l_angle, u_channel, t_mullion, or rebate)"));
+        }
+    };
+    profile_sweep(name, material, &sec, loop_pts, closed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2033,5 +2553,76 @@ mod tests {
         // Red: mismatched section lengths & zero up_hint
         assert!(tapered_sweep("bad", FITTING, &rect_s, &rect_e[..3], &path, [0.0, 1.0, 0.0]).is_err());
         assert!(tapered_sweep("bad", FITTING, &rect_s, &rect_e, &path, [0.0, 0.0, 0.0]).is_err());
+    }
+
+    #[test]
+    fn p4_manufacturing_and_optical_kernels_are_closed_manifolds() {
+        // 1. loft_spline: smooth curved dome housing from 4 sparse stations
+        let oval = |rx: f64, ry: f64| -> Vec<P2> {
+            (0..12).map(|k| {
+                let a = std::f64::consts::TAU * k as f64 / 12.0;
+                [rx * a.cos(), ry * a.sin()]
+            }).collect()
+        };
+        let stations = vec![
+            (Frame::at([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]), oval(50.0, 34.0)),
+            (Frame::at([0.0, 12.0, 60.0], [0.0, 0.15, 1.0]), oval(62.0, 44.0)),
+            (Frame::at([0.0, 40.0, 130.0], [0.0, 0.35, 1.0]), oval(48.0, 36.0)),
+            (Frame::at([0.0, 80.0, 180.0], [0.0, 0.55, 1.0]), oval(24.0, 18.0)),
+        ];
+        let ls = loft_spline("cobra_body", FITTING, &stations, 4, true, 1.5).unwrap();
+        assert!(ls.faults().is_empty(), "loft_spline faults: {:?}", ls.faults());
+        assert!(ls.volume() > 0.0);
+        assert!(loft_spline("bad", FITTING, &stations[..1], 4, true, 0.0).is_err());
+
+        // 2. lathe_fluted: hollow fluted prismatic jar + solid ribbed cylinder + sine wave
+        let jar_prof = vec![[38.0, 0.0], [44.0, 0.0], [48.0, 100.0], [42.0, 100.0]];
+        for mode in ["flute", "rib", "sine"] {
+            let lf = lathe_fluted(&format!("jar_{mode}"), FITTING, &jar_prof, 72, 12, 2.4, mode, [10.0, 90.0], 8.0).unwrap();
+            assert!(lf.faults().is_empty(), "lathe_fluted({mode}) faults: {:?}", lf.faults());
+            assert!(lf.volume() > 0.0);
+            if mode == "flute" {
+                let mut rmin = f64::MAX;
+                let mut rmax = f64::MIN;
+                for v in &lf.v {
+                    let r = v[0].hypot(v[1]);
+                    if (v[2] - 50.0).abs() < 6.0 && r > 41.0 {
+                        rmin = rmin.min(r);
+                        rmax = rmax.max(r);
+                    }
+                }
+                assert!(rmax - rmin >= 1.8, "lathe_fluted(flute) sparse profile lacked flutes: rmin={rmin:.2} rmax={rmax:.2}");
+            }
+        }
+        assert!(lathe_fluted("bad_mode", FITTING, &jar_prof, 48, 8, 2.0, "zigzag", [0.0, 100.0], 4.0).is_err());
+
+        // 3. punched_shell: ventilated lantern chimney with upright arched through-slots
+        let ps = punched_shell("chimney", FITTING, 52.0, 46.0, 3.0, 90.0, 48, 8, 12.0, 28.0, 45.0, true).unwrap();
+        assert!(ps.faults().is_empty(), "punched_shell faults: {:?}", ps.faults());
+        assert!(ps.volume() > 0.0);
+        // Slot center and upper arch center are open; upper corner outside arch radius is solid; bottom corner is open!
+        assert!(ps.shoot([0.0, 0.0, 45.0], [0.0, 1.0, 0.0]).is_none(), "punched_shell slot at +Y is blocked!");
+        assert!(ps.shoot([0.0, 0.0, 45.0 + 11.0], [0.0, 1.0, 0.0]).is_none(), "punched_shell upper arch center is blocked!");
+        assert!(ps.shoot([5.4, 0.0, 45.0 + 13.2], [0.0, 1.0, 0.0]).is_some(), "punched_shell arch must be on TOP (+Z), corner should be solid!");
+        assert!(ps.shoot([5.4, 0.0, 45.0 - 13.2], [0.0, 1.0, 0.0]).is_none(), "punched_shell bottom corner should be square/open!");
+        assert!(punched_shell("bad_slot", FITTING, 50.0, 50.0, 3.0, 40.0, 36, 12, 40.0, 20.0, 20.0, false).is_err());
+
+        // 4. fin_bank: drafted root-filleted cooling fins
+        let fins = fin_bank("heatsink", FITTING, 6, 18.0, 140.0, 28.0, 6.0, 2.8, 2.4, 1.0, 18.0).unwrap();
+        assert_eq!(fins.len(), 6);
+        for f in &fins {
+            assert!(f.faults().is_empty(), "fin_bank {} faults: {:?}", f.name, f.faults());
+            assert!(f.volume() > 0.0);
+        }
+        assert!(fin_bank("bad_fin", FITTING, 4, 16.0, 100.0, 20.0, 3.0, 5.0, 1.0, 0.5, 8.0).is_err());
+
+        // 5. mitered_frame: all 4 structural profile kinds around a closed glazing loop
+        let sq = vec![[0.0, 0.0, 0.0], [180.0, 0.0, 0.0], [180.0, 0.0, 220.0], [0.0, 0.0, 220.0]];
+        for kind in ["l_angle", "u_channel", "t_mullion", "rebate"] {
+            let mf = mitered_frame(&format!("fr_{kind}"), FITTING, kind, [18.0, 16.0, 3.0, 6.0], &sq, true).unwrap();
+            assert!(mf.faults().is_empty(), "mitered_frame({kind}) faults: {:?}", mf.faults());
+            assert!(mf.volume() > 0.0);
+        }
+        assert!(mitered_frame("bad_fr", FITTING, "octo", [18.0, 16.0, 3.0, 6.0], &sq, true).is_err());
     }
 }

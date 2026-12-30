@@ -29,17 +29,17 @@ pub fn is_script(name: &str) -> bool { names().iter().any(|n| n == name) }
 
 /// What a script builds: parts, places that swing (like a lid), sites to put things on, extra report.
 #[derive(Clone, Default)]
-pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>, motions: Vec<csg::Motion>, ports: Vec<Port>, separable: Vec<String>, regions: HashMap<String, String>, report: Map }
+pub struct Model { parts: Vec<Part>, frames: Vec<(String, Xf)>, sites: Vec<Site>, motions: Vec<csg::Motion>, ports: Vec<Port>, separable: Vec<String>, regions: HashMap<String, String>, traces: Vec<AffinityTrace>, report: Map }
 
 /// What another generator made, in a script's hands: it is moved and turned whole, then placed in the model under a name.
 #[derive(Clone)]
-pub struct Child { parts: Vec<Part>, sites: Vec<Site>, ports: Vec<Port>, motions: Vec<csg::Motion>, separable: Vec<String>, regions: HashMap<String, String>, gen: String }
+pub struct Child { parts: Vec<Part>, sites: Vec<Site>, ports: Vec<Port>, motions: Vec<csg::Motion>, separable: Vec<String>, regions: HashMap<String, String>, traces: Vec<AffinityTrace>, gen: String }
 impl Child {
     fn of(m: Made) -> Child {
         let gen = m.report["gen"].as_str().unwrap_or("").to_string();
         let separable = m.separables();
         let regions = m.regions();
-        Child { parts: m.parts, sites: m.sites, ports: m.ports, motions: m.motions, separable, regions, gen }
+        Child { parts: m.parts, sites: m.sites, ports: m.ports, motions: m.motions, separable, regions, traces: m.traces, gen }
     }
     fn apply(&self, x: &Xf) -> Child {
         let mut c = self.clone();
@@ -47,6 +47,10 @@ impl Child {
         for s in &mut c.sites { s.at = x.after(&s.at); }
         for q in &mut c.ports { q.pos = x.p(q.pos); q.dir = x.dir(q.dir); }
         for m in &mut c.motions { m.o = x.p(m.o); m.axis = unit(x.dir(m.axis)); }
+        for tr in &mut c.traces {
+            tr.world_pos = x.p(tr.world_pos);
+            tr.host_dir = unit(x.dir(tr.host_dir));
+        }
         c
     }
     fn mirrored(&self, origin: V3, normal: V3) -> Child {
@@ -67,6 +71,10 @@ impl Child {
             m.o = poly::mirror_point(m.o, origin, normal);
             m.axis = unit(poly::mirror_dir(m.axis, normal));
             if m.turn { let (a, b) = (-m.to, -m.from); m.from = a; m.to = b; }
+        }
+        for tr in &mut c.traces {
+            tr.world_pos = poly::mirror_point(tr.world_pos, origin, normal);
+            tr.host_dir = unit(poly::mirror_dir(tr.host_dir, normal));
         }
         c
     }
@@ -282,6 +290,68 @@ fn engine() -> Engine {
     e.register_fn("loft_frames_ex", move |n: &str, m: Material, rings: Array, caps: bool, end_bevel_mm: Dynamic| -> Result<Part, Box<EvalAltResult>> {
         let out = parse_loft_rings(n, rings)?;
         poly::loft_frames_ex(n, m, &out, caps, f(&end_bevel_mm)?).map_err(|e| e.into())
+    });
+    // P4 manufacturing & optical geometry kernels
+    e.register_fn("loft_spline", move |n: &str, m: Material, rings: Array, subdiv: Dynamic, caps: bool| -> Result<Part, Box<EvalAltResult>> {
+        let out = parse_loft_rings(n, rings)?;
+        poly::loft_spline(n, m, &out, f(&subdiv)?.max(1.0).round() as usize, caps, 0.0).map_err(|e| e.into())
+    });
+    e.register_fn("loft_spline_beveled", move |n: &str, m: Material, rings: Array, subdiv: Dynamic, caps: bool, end_bevel_mm: Dynamic| -> Result<Part, Box<EvalAltResult>> {
+        let out = parse_loft_rings(n, rings)?;
+        poly::loft_spline(n, m, &out, f(&subdiv)?.max(1.0).round() as usize, caps, f(&end_bevel_mm)?).map_err(|e| e.into())
+    });
+    e.register_fn("lathe_fluted", |n: &str, m: Material, profile: Array, sides: Dynamic, opts: Map| -> Result<Part, Box<EvalAltResult>> {
+        let prof = pts2(&profile)?;
+        let flutes = match opts.get("flutes") { Some(d) => f(d)?.max(0.0).round() as usize, None => 12 };
+        let depth_mm = match opts.get("depth") { Some(d) => f(d)?, None => 2.5 };
+        let mode = opts.get("mode").map(|d| d.to_string()).unwrap_or_else(|| "flute".into());
+        let z_range = match opts.get("z_range") {
+            Some(d) => {
+                let zr = pts2(&vec![d.clone()])?[0];
+                zr
+            }
+            None => {
+                let z0 = prof.iter().map(|p| p[1]).fold(f64::MAX, f64::min);
+                let z1 = prof.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+                [z0, z1]
+            }
+        };
+        let fade_mm = match opts.get("fade") { Some(d) => f(d)?, None => 6.0 };
+        poly::lathe_fluted(n, m, &prof, f(&sides)?.max(16.0).round() as usize, flutes, depth_mm, &mode, z_range, fade_mm).map_err(|e| e.into())
+    });
+    e.register_fn("punched_shell", |n: &str, m: Material, opts: Map| -> Result<Part, Box<EvalAltResult>> {
+        let r_bot = match opts.get("r_bot") { Some(d) => f(d)?, None => 50.0 };
+        let r_top = match opts.get("r_top") { Some(d) => f(d)?, None => r_bot };
+        let wall_t = match opts.get("wall_t") { Some(d) => f(d)?, None => 3.0 };
+        let height = match opts.get("height") { Some(d) => f(d)?, None => 80.0 };
+        let sides = match opts.get("sides") { Some(d) => f(d)?.max(24.0).round() as usize, None => 36 };
+        let slot_count = match opts.get("slot_count") { Some(d) => f(d)?.max(0.0).round() as usize, None => 0 };
+        let slot_w = match opts.get("slot_w") { Some(d) => f(d)?, None => 8.0 };
+        let slot_h = match opts.get("slot_h") { Some(d) => f(d)?, None => 20.0 };
+        let slot_z = match opts.get("slot_z") { Some(d) => f(d)?, None => height * 0.5 };
+        let arched = opts.get("arched").and_then(|d| d.as_bool().ok()).unwrap_or(false);
+        poly::punched_shell(n, m, r_bot, r_top, wall_t, height, sides, slot_count, slot_w, slot_h, slot_z, arched).map_err(|e| e.into())
+    });
+    e.register_fn("fin_bank", |n: &str, m: Material, opts: Map| -> Result<Array, Box<EvalAltResult>> {
+        let count = match opts.get("count") { Some(d) => f(d)?.max(1.0).round() as usize, None => 6 };
+        let pitch = match opts.get("pitch") { Some(d) => f(d)?, None => 18.0 };
+        let length_y = match opts.get("length") { Some(d) => f(d)?, None => 140.0 };
+        let height_z = match opts.get("height") { Some(d) => f(d)?, None => 26.0 };
+        let root_t = match opts.get("root_t") { Some(d) => f(d)?, None => 6.0 };
+        let tip_t = match opts.get("tip_t") { Some(d) => f(d)?, None => 3.0 };
+        let root_fillet = match opts.get("root_fillet") { Some(d) => f(d)?, None => 2.5 };
+        let tip_bevel = match opts.get("tip_bevel") { Some(d) => f(d)?, None => 1.0 };
+        let end_taper_y = match opts.get("end_taper") { Some(d) => f(d)?, None => 16.0 };
+        let parts = poly::fin_bank(n, m, count, pitch, length_y, height_z, root_t, tip_t, root_fillet, tip_bevel, end_taper_y)
+            .map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(parts.into_iter().map(Dynamic::from).collect())
+    });
+    e.register_fn("mitered_frame", |n: &str, m: Material, kind: &str, dims: Array, loop_pts: Array, closed: bool| -> Result<Part, Box<EvalAltResult>> {
+        if dims.len() != 4 {
+            return Err(format!("mitered_frame {n}: dims must be [width, depth, thick, lip]").into());
+        }
+        let d4 = [f(&dims[0])?, f(&dims[1])?, f(&dims[2])?, f(&dims[3])?];
+        poly::mitered_frame(n, m, kind, d4, &pts3(&loop_pts)?, closed).map_err(|e| e.into())
     });
     e.register_fn("formed_sheet", |n: &str, m: Material, outline_2d: Array, wall_mm: Dynamic, flange_depth_mm: Dynamic, return_lip_mm: Dynamic, bend_r_mm: Dynamic| -> Result<Part, Box<EvalAltResult>> {
         poly::formed_sheet(n, m, &pts2(&outline_2d)?, f(&wall_mm)?, f(&flange_depth_mm)?, f(&return_lip_mm)?, f(&bend_r_mm)?).map_err(|e| e.into())
@@ -996,6 +1066,12 @@ fn engine() -> Engine {
         out.insert("size".into(), Dynamic::from_float(p.size));
         out.insert("gender".into(), Dynamic::from(p.gender.clone()));
         out.insert("radius".into(), Dynamic::from_float(p.radius));
+        if let Some(fp) = p.footprint {
+            out.insert("footprint".into(), Dynamic::from_array(vec![Dynamic::from_float(fp[0]), Dynamic::from_float(fp[1])]));
+        }
+        if let Some(bs) = p.bolt_span {
+            out.insert("bolt_span".into(), Dynamic::from_array(vec![Dynamic::from_float(bs[0]), Dynamic::from_float(bs[1])]));
+        }
         out
     };
     e.register_fn("site_info", move |m: &mut Model, name: &str| -> Result<Map, Box<EvalAltResult>> {
@@ -1093,12 +1169,45 @@ fn engine() -> Engine {
         for mut mo in c.motions { mo.parts = mo.parts.into_iter().map(|pn| format!("{n}.{pn}")).collect(); m.motions.push(mo); }
         for sp in c.separable { m.separable.push(format!("{n}.{sp}")); }
         for (pn, reg) in c.regions { m.regions.insert(format!("{n}.{pn}"), reg); }
+        for mut tr in c.traces {
+            tr.step = m.traces.len() + 1;
+            tr.child = format!("{n}.{}", tr.child);
+            tr.host_endpoint = format!("{n}.{}", tr.host_endpoint);
+            m.traces.push(tr);
+        }
     }
     fn snap_child(m: &mut Model, n: &str, c: Child, child_port: &str, host_port: &str, roll_deg: f64) -> Result<(), Box<EvalAltResult>> {
         let cp = c.ports.iter().find(|p| p.name == child_port).ok_or_else(|| format!("snap {n}: child {} has no port {child_port}; ports: {:?}", c.gen, c.ports.iter().map(|p| &p.name).collect::<Vec<_>>()))?.clone();
         let hp = m.ports.iter().find(|p| p.name == host_port).ok_or_else(|| format!("snap {n}: host has no port {host_port}; ports: {:?}", m.ports.iter().map(|p| &p.name).collect::<Vec<_>>()))?.clone();
         let xf = layout::snap_port_to(&cp, &hp, roll_deg).map_err(|e| format!("snap {n}: {e}"))?;
+        let (bolt_m, flange_m) = layout::port_backing_margins(&cp, &hp, &xf);
+        let cgen = c.gen.clone();
         place_child(m, n, c.apply(&xf));
+        let denom = cp.size.max(hp.size);
+        let size_delta_pct = if denom > 0.0 { ((cp.size - hp.size).abs() / denom) * 100.0 } else { 0.0 };
+        m.traces.push(AffinityTrace {
+            step: m.traces.len() + 1,
+            op: "snap".into(),
+            child: n.into(),
+            child_gen: cgen,
+            child_endpoint: child_port.into(),
+            host_endpoint: host_port.into(),
+            kind: if !cp.kind.is_empty() { cp.kind.clone() } else { hp.kind.clone() },
+            gender_pair: format!("{}->{}", cp.gender, hp.gender),
+            child_size: cp.size,
+            host_size: hp.size,
+            size_delta_pct,
+            child_footprint: cp.footprint,
+            host_footprint: hp.footprint,
+            child_bolt_span: cp.bolt_span,
+            bolt_margin_mm: bolt_m,
+            flange_margin_mm: flange_m,
+            world_pos: hp.pos,
+            host_dir: unit(hp.dir),
+            roll_deg,
+            site_uv: None,
+            taken_rect: None,
+        });
         Ok(())
     }
     fn on_site_child(m: &mut Model, n: &str, c: Child, host_site: &str, opts: &Map) -> Result<(), Box<EvalAltResult>> {
@@ -1166,6 +1275,8 @@ fn engine() -> Engine {
                 }
             }
         }
+        let mut taken_rect: Option<[f64; 4]> = None;
+        let mut child_fp: Option<[f64; 2]> = None;
         if lo_u <= hi_u && lo_v <= hi_v {
             let cx = (lo_u + hi_u) * 0.5;
             let cy = (lo_v + hi_v) * 0.5;
@@ -1177,9 +1288,36 @@ fn engine() -> Engine {
                     lo_u, lo_v, hi_u, hi_v, 2.0 * hx, 2.0 * hy, hs.size[0], hs.size[1], hs.taken
                 ).into());
             }
-            m.sites[hs_idx].taken.push([lo_u, lo_v, hi_u, hi_v]);
+            let rect = [lo_u, lo_v, hi_u, hi_v];
+            m.sites[hs_idx].taken.push(rect);
+            taken_rect = Some(rect);
+            child_fp = Some([2.0 * hx, 2.0 * hy]);
         }
+        let cgen = placed.gen.clone();
         place_child(m, n, placed);
+        m.traces.push(AffinityTrace {
+            step: m.traces.len() + 1,
+            op: "on_site".into(),
+            child: n.into(),
+            child_gen: cgen,
+            child_endpoint: explicit_cs.unwrap_or_else(|| "base".into()),
+            host_endpoint: host_site.into(),
+            kind: "site_mount".into(),
+            gender_pair: "child->site".into(),
+            child_size: child_fp.map(|fp| fp[0].min(fp[1])).unwrap_or(0.0),
+            host_size: hs.size[0].min(hs.size[1]),
+            size_delta_pct: 0.0,
+            child_footprint: child_fp,
+            host_footprint: Some(hs.size),
+            child_bolt_span: None,
+            bolt_margin_mm: None,
+            flange_margin_mm: child_fp.map(|fp| [0.5 * (hs.size[0] - fp[0]), 0.5 * (hs.size[1] - fp[1])]),
+            world_pos: target_t,
+            host_dir: unit(hs.at.z),
+            roll_deg: roll,
+            site_uv: Some(pos),
+            taken_rect,
+        });
         Ok(())
     }
     // the child's parts, sites, ports and motions join the model as "<name>.<theirs>", so a parent's parent can still address them
@@ -1203,6 +1341,20 @@ fn engine() -> Engine {
             p.gender = w.get("gender").map(|k| k.to_string()).unwrap_or_else(|| "sym".into());
             if !["male", "female", "sym"].contains(&p.gender.as_str()) { return Err(format!("port {n}: gender is male, female or sym, not {}", p.gender).into()); }
             p.radius = w.get("radius").map(f).transpose()?.unwrap_or(p.size / 2.0);
+            if let Some(d) = w.get("footprint") {
+                let fp = pts2(&vec![d.clone()])?[0];
+                if !fp[0].is_finite() || !fp[1].is_finite() || fp[0] <= 0.0 || fp[1] <= 0.0 {
+                    return Err(format!("port {n}: footprint [w, h] must be finite and > 0 mm").into());
+                }
+                p.footprint = Some(fp);
+            }
+            if let Some(d) = w.get("bolt_span") {
+                let bs = pts2(&vec![d.clone()])?[0];
+                if !bs[0].is_finite() || !bs[1].is_finite() || bs[0] <= 0.0 || bs[1] <= 0.0 {
+                    return Err(format!("port {n}: bolt_span [bx, by] must be finite and > 0 mm").into());
+                }
+                p.bolt_span = Some(bs);
+            }
         } else { p.radius = f(&what)?; }
         m.ports.push(p); Ok(())
     });
@@ -1367,6 +1519,31 @@ fn engine() -> Engine {
         }
         fastener::validate_fastener_clearance(&pts3(&points)?, v3(&normal)?, f(&size_m)?, kind, f(&plate_t)?, counterbore, &obs).map_err(|e| e.into())
     });
+    // Measured surface-to-surface clearance validators (crates/shape/src/touch.rs)
+    e.register_fn("surface_clearance", |a: Part, b: Part| -> Result<f64, Box<EvalAltResult>> {
+        touch::surface_clearance(std::slice::from_ref(&a), std::slice::from_ref(&b)).map_err(|e| e.into())
+    });
+    e.register_fn("surface_clearance", move |a: Array, b: Array| -> Result<f64, Box<EvalAltResult>> {
+        touch::surface_clearance(&extract_parts(a, "surface_clearance")?, &extract_parts(b, "surface_clearance")?).map_err(|e| e.into())
+    });
+    e.register_fn("surface_clearance", move |a: Part, b: Array| -> Result<f64, Box<EvalAltResult>> {
+        touch::surface_clearance(std::slice::from_ref(&a), &extract_parts(b, "surface_clearance")?).map_err(|e| e.into())
+    });
+    e.register_fn("surface_clearance", move |a: Array, b: Part| -> Result<f64, Box<EvalAltResult>> {
+        touch::surface_clearance(&extract_parts(a, "surface_clearance")?, std::slice::from_ref(&b)).map_err(|e| e.into())
+    });
+    e.register_fn("validate_clearance", |a: Part, b: Part, min_mm: Dynamic, label: &str| -> Result<f64, Box<EvalAltResult>> {
+        touch::require_clearance(std::slice::from_ref(&a), std::slice::from_ref(&b), f(&min_mm)?, label).map_err(|e| e.into())
+    });
+    e.register_fn("validate_clearance", move |a: Array, b: Array, min_mm: Dynamic, label: &str| -> Result<f64, Box<EvalAltResult>> {
+        touch::require_clearance(&extract_parts(a, "validate_clearance")?, &extract_parts(b, "validate_clearance")?, f(&min_mm)?, label).map_err(|e| e.into())
+    });
+    e.register_fn("validate_clearance", move |a: Part, b: Array, min_mm: Dynamic, label: &str| -> Result<f64, Box<EvalAltResult>> {
+        touch::require_clearance(std::slice::from_ref(&a), &extract_parts(b, "validate_clearance")?, f(&min_mm)?, label).map_err(|e| e.into())
+    });
+    e.register_fn("validate_clearance", move |a: Array, b: Part, min_mm: Dynamic, label: &str| -> Result<f64, Box<EvalAltResult>> {
+        touch::require_clearance(&extract_parts(a, "validate_clearance")?, std::slice::from_ref(&b), f(&min_mm)?, label).map_err(|e| e.into())
+    });
     e
 }
 
@@ -1429,9 +1606,16 @@ pub fn make(name: &str, spec: &Value) -> Result<Made, Vec<String>> {
             return Err(vec![format!("generator fault in {name}.rhai, please report: {a} cuts into {b} by {vol:.0} mm3 after {} {at:.0} {}", if x.turn { "turning" } else { "sliding" }, if x.turn { "degrees" } else { "mm" })]);
         }
     }
-    let typed: Vec<Value> = m.ports.iter().filter(|p| !p.kind.is_empty()).map(|p| json!({"name": p.name, "kind": p.kind, "size": p.size, "gender": p.gender, "pos": p.pos, "dir": p.dir})).collect();
+    let typed: Vec<Value> = m.ports.iter().filter(|p| !p.kind.is_empty()).map(|p| {
+        let mut v = json!({"name": p.name, "kind": p.kind, "size": p.size, "gender": p.gender, "pos": p.pos, "dir": p.dir});
+        if let Some(fp) = p.footprint { v["footprint"] = json!(fp); }
+        if let Some(bs) = p.bolt_span { v["bolt_span"] = json!(bs); }
+        v
+    }).collect();
     let mut made = finish(m.parts, m.ports, m.frames)?.with(m.sites);
     made.motions = m.motions;
+    made.traces = m.traces;
+    if !made.traces.is_empty() { made.report["affinity_traces"] = json!(made.traces); }
     if !m.separable.is_empty() { made.report["_separable"] = json!(m.separable); }
     if !m.regions.is_empty() { made.report["_regions"] = json!(m.regions); }
     if !typed.is_empty() { made.report["connectors"] = json!(typed); }
@@ -1579,7 +1763,7 @@ mod tests {
             child
         "#;
         let cm: Model = e.eval(src).unwrap();
-        let child = Child { parts: cm.parts, sites: cm.sites, ports: cm.ports, motions: cm.motions, separable: cm.separable, regions: cm.regions, gen: "test_child".into() };
+        let child = Child { parts: cm.parts, sites: cm.sites, ports: cm.ports, motions: cm.motions, separable: cm.separable, regions: cm.regions, traces: cm.traces, gen: "test_child".into() };
         let mut scope = Scope::new();
         scope.push("ch", child);
         let ok_snap: Model = e.eval_with_scope(&mut scope, r#"

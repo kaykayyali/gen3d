@@ -1013,6 +1013,158 @@ pub fn lod_interfaces_consistent(lods: &[(&str, &Made)], pos_tol_mm: f64) -> Res
     Ok(())
 }
 
+/// Measured surface-to-surface clearance (mm) between two solid groups.
+/// Returns a negative value (`-vol.cbrt()`) when any pair intersects (`> 0.05 mm3`),
+/// otherwise the minimum exact BVH triangle-to-triangle distance.
+pub fn surface_clearance(a: &[Part], b: &[Part]) -> Result<f64, String> {
+    Ok(surface_clearance_pair(a, b)?.0)
+}
+
+fn surface_clearance_pair(a: &[Part], b: &[Part]) -> Result<(f64, String, String), String> {
+    if a.is_empty() || b.is_empty() {
+        return Err("surface_clearance: both part groups must be non-empty".into());
+    }
+    let mut best = f64::MAX;
+    let mut best_a = String::new();
+    let mut best_b = String::new();
+    for pa in a {
+        for pb in b {
+            let vol = intersection_volume(pa, pb).unwrap_or(0.0);
+            if vol > 0.05 {
+                let d = -vol.cbrt();
+                if d < best {
+                    best = d;
+                    best_a = pa.name.clone();
+                    best_b = pb.name.clone();
+                }
+            } else {
+                let d = min_distance(pa, pb);
+                if d < best {
+                    best = d;
+                    best_a = pa.name.clone();
+                    best_b = pb.name.clone();
+                }
+            }
+        }
+    }
+    Ok((best, best_a, best_b))
+}
+
+/// Fail loudly when measured surface-to-surface clearance between `a` and `b` falls below `min_mm`.
+pub fn require_clearance(a: &[Part], b: &[Part], min_mm: f64, label: &str) -> Result<f64, String> {
+    if !min_mm.is_finite() || min_mm < 0.0 {
+        return Err(format!("require_clearance '{label}': min_mm must be finite and >= 0 (got {min_mm})"));
+    }
+    let (d, na, nb) = surface_clearance_pair(a, b)?;
+    if d < min_mm {
+        if d < 0.0 {
+            return Err(format!(
+                "clearance violation '{label}': `{na}` intersects `{nb}` (equivalent overlap {:.2} mm; require >= {min_mm:.2} mm)",
+                -d
+            ));
+        }
+        return Err(format!(
+            "clearance violation '{label}': `{na}` to `{nb}` measured {d:.2} mm < required {min_mm:.2} mm"
+        ));
+    }
+    Ok(d)
+}
+
+/// Proportion and affinity-health audit metrics for mast/lamppost installations.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MastProportionReport {
+    pub pole_height_mm: f64,
+    pub highest_mount_z_mm: f64,
+    pub dead_upper_shaft_ratio: f64,
+    pub overhang_lowest_z_mm: Option<f64>,
+    pub bolt_overhang_failures: usize,
+}
+
+/// Audit a composed mast assembly (`pole_prefix.*` + attached arms/plates/luminaires) for
+/// dead upper pole stickout, pedestrian headroom clearance, and unsupported bolt overhangs.
+pub fn audit_mast_installation(
+    made: &crate::Made,
+    pole_prefix: &str,
+    shaft_clear_r_mm: f64,
+    max_dead_top_ratio: f64,
+    min_headroom_mm: f64,
+) -> Result<MastProportionReport, String> {
+    let pfx = format!("{pole_prefix}.");
+    let pole_parts: Vec<&Part> = made.parts.iter().filter(|p| p.name.starts_with(&pfx)).collect();
+    if pole_parts.is_empty() {
+        return Err(format!("audit_mast_installation: no parts with prefix `{pfx}`"));
+    }
+    let (p_lo, p_hi) = (
+        pole_parts.iter().map(|p| p.bounds().0[2]).fold(f64::MAX, f64::min),
+        pole_parts.iter().map(|p| p.bounds().1[2]).fold(f64::MIN, f64::max),
+    );
+    let pole_height_mm = (p_hi - p_lo).max(1.0);
+    let mut highest_mount_z_mm = p_lo;
+    let mut bolt_overhang_failures = 0usize;
+    for tr in &made.traces {
+        if tr.host_endpoint.starts_with(&pfx) || tr.child.starts_with(&pfx) {
+            highest_mount_z_mm = highest_mount_z_mm.max(tr.world_pos[2]);
+        }
+        if let Some([mx, my]) = tr.bolt_margin_mm {
+            if mx < -0.5 || my < -0.5 {
+                bolt_overhang_failures += 1;
+            }
+        }
+    }
+    // Fall back to attached non-pole parts' top mount elevation if traces were omitted
+    if highest_mount_z_mm <= p_lo + 1.0 {
+        for p in &made.parts {
+            if !p.name.starts_with(&pfx) {
+                highest_mount_z_mm = highest_mount_z_mm.max(p.bounds().1[2].min(p_hi));
+            }
+        }
+    }
+    let dead_upper_shaft_ratio = ((p_hi - highest_mount_z_mm).max(0.0)) / pole_height_mm;
+    let mut overhang_lowest_z_mm: Option<f64> = None;
+    for p in &made.parts {
+        if p.name.starts_with(&pfx) {
+            continue;
+        }
+        let (lo, hi) = p.bounds();
+        let max_r = lo[0].abs().max(hi[0].abs()).hypot(lo[1].abs().max(hi[1].abs()));
+        if max_r > shaft_clear_r_mm {
+            overhang_lowest_z_mm = Some(match overhang_lowest_z_mm {
+                Some(prev) => prev.min(lo[2]),
+                None => lo[2],
+            });
+        }
+    }
+    let rep = MastProportionReport {
+        pole_height_mm,
+        highest_mount_z_mm,
+        dead_upper_shaft_ratio,
+        overhang_lowest_z_mm,
+        bolt_overhang_failures,
+    };
+    if bolt_overhang_failures > 0 {
+        return Err(format!(
+            "audit_mast_installation: {bolt_overhang_failures} trace(s) have unsupported bolt overhang"
+        ));
+    }
+    if dead_upper_shaft_ratio > max_dead_top_ratio {
+        return Err(format!(
+            "audit_mast_installation: dead upper shaft ratio {:.1}% exceeds {:.1}% (pole {:.0} mm, highest mount {:.0} mm)",
+            dead_upper_shaft_ratio * 100.0,
+            max_dead_top_ratio * 100.0,
+            pole_height_mm,
+            highest_mount_z_mm
+        ));
+    }
+    if let Some(low_z) = overhang_lowest_z_mm {
+        if low_z < min_headroom_mm {
+            return Err(format!(
+                "audit_mast_installation: overhanging hardware drops to Z={low_z:.0} mm < min headroom {min_headroom_mm:.0} mm"
+            ));
+        }
+    }
+    Ok(rep)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1142,11 +1294,12 @@ mod tests {
     fn lod_interfaces_consistent_catches_dropped_sites_and_flipped_dirs() {
         let m0 = Made {
             parts: vec![box_part("p", [0.0; 3], [10.0; 3])],
-            ports: vec![Port { name: "a".into(), pos: [0.0, 0.0, 10.0], dir: [0.0, 0.0, 1.0], radius: 5.0, kind: "pipe".into(), size: 10.0, gender: "male".into() }],
+            ports: vec![Port { name: "a".into(), pos: [0.0, 0.0, 10.0], dir: [0.0, 0.0, 1.0], radius: 5.0, kind: "pipe".into(), size: 10.0, gender: "male".into(), footprint: None, bolt_span: None }],
             frames: vec![],
             sites: vec![Site::new("top", [0.0, 0.0, 1.0], [5.0, 5.0, 10.0], [10.0, 10.0])],
             path: vec![],
             motions: vec![],
+            traces: vec![],
             report: serde_json::Value::Null,
         };
         let m1_ok = Made {
@@ -1156,6 +1309,7 @@ mod tests {
             sites: m0.sites.clone(),
             path: vec![],
             motions: vec![],
+            traces: vec![],
             report: serde_json::Value::Null,
         };
         let mut m1_bad = Made {
@@ -1165,6 +1319,7 @@ mod tests {
             sites: vec![],
             path: vec![],
             motions: vec![],
+            traces: vec![],
             report: serde_json::Value::Null,
         };
         assert!(lod_interfaces_consistent(&[("hero", &m0), ("draft", &m1_ok)], 2.0).is_ok());
@@ -1195,5 +1350,40 @@ mod tests {
         assert!(assembly_connected(&[base.clone(), stud.clone()], &[], 0.6).is_ok());
         assert!(assembly_connected(&[base.clone(), stud.clone(), floating.clone()], &[], 0.6).is_err());
         assert!(assembly_connected(&[base, stud, floating], &["floating"], 0.6).is_ok());
+    }
+
+    #[test]
+    fn surface_clearance_and_require_clearance_catch_tight_gaps_and_overlaps() {
+        let a = box_part("lens", [0.0, 0.0, 0.0], [100.0, 100.0, 10.0]);
+        let b_ok = box_part("cage_ok", [0.0, 0.0, 22.0], [100.0, 100.0, 26.0]);
+        let b_tight = box_part("cage_tight", [0.0, 0.0, 11.4], [100.0, 100.0, 15.0]);
+        let b_hit = box_part("cage_hit", [20.0, 20.0, 6.0], [80.0, 80.0, 18.0]);
+
+        let d_ok = require_clearance(&[a.clone()], &[b_ok], 8.0, "cage_to_lens").unwrap();
+        assert!((d_ok - 12.0).abs() < 0.05, "expected ~12 mm, got {d_ok}");
+        let err_tight = require_clearance(&[a.clone()], &[b_tight], 8.0, "cage_to_lens").unwrap_err();
+        assert!(err_tight.contains("1.40 mm") && err_tight.contains("8.00 mm"), "bad tight err: {err_tight}");
+        let err_hit = require_clearance(&[a], &[b_hit], 2.0, "cage_to_lens").unwrap_err();
+        assert!(err_hit.contains("intersects"), "bad hit err: {err_hit}");
+    }
+
+    #[test]
+    fn hex_bolt_washer_on_lathe_disc_at_hero_has_zero_uv_faults() {
+        let prev = crate::quality::tol();
+        crate::quality::set(Some(0.02));
+        let disc = Part::ring(
+            "flange_disc",
+            M,
+            Frame::at([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+            &[(1.8, 0.0), (60.0, 0.0), (60.0, 14.0), (1.8, 14.0)],
+            48,
+        );
+        let bolt = crate::fastener::hex_bolt_washer("b0", crate::ZINC, [42.0, 0.0, 14.0], [0.0, 0.0, 1.0], 8.0, 2).unwrap();
+        let mut all = vec![disc];
+        all.extend(bolt);
+        let joined = crate::csg::join(&all).unwrap();
+        crate::quality::set(prev);
+        let faults = joined.faults();
+        assert!(faults.is_empty(), "hero bolted disc faults: {faults:?}");
     }
 }

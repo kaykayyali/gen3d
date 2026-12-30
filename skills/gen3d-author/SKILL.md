@@ -26,10 +26,11 @@ last-reviewed: 2026-12-29
    - Update existing scripts in place; keep one canonical version with zero `_v2`/`_old`/`_legacy`/`_alt`/`_backup` forks.
    - Declare an explicit `role` in `help()`.
    - Support `detail_level()` `0`/`1`/`2`, all three art styles (`realistic`, `styled`, `cartoony`), `--atlas`, `--godot`, and `--collision` (plus `gen3d.collision/1` sidecar `<= 0.1 m` surface-gap audit).
-   - Use built-in Rust geometry kernels from Rhai when appropriate: `extrude`, `extrude_beveled`, `profile_sweep`, `loft_frames`, `faceted_solid`, `branch_skeleton`, `drape_sheet`/`drape_canopy`, and `K9` `text_mesh(name, mat, text, height_mm, depth_mm[, tracking])` for raised signage lettering.
+   - Use built-in Rust geometry kernels from Rhai when appropriate: `extrude`, `extrude_beveled`, `profile_sweep`, `loft_frames`, `loft_spline`/`loft_spline_beveled`, `lathe_fluted`, `punched_shell`, `fin_bank`, `mitered_frame`, `faceted_solid`, `branch_skeleton`, `drape_sheet`/`drape_canopy`, and `K9` `text_mesh(name, mat, text, height_mm, depth_mm[, tracking])` for raised signage lettering.
    - Declare moving parts with `m.turns` / `m.slides` (and `moves` in `help()`) so rigid merges keep kinematic clearance intact.
    - Keep semantic material budgets lean (`<= 5-6` materials per source part with explicit `of` substances from `materials.yaml`; never split identical paint surfaces per panel).
-   - Emit typed `Port`s (`kind`, `size`, `gender`) and clear tangent `Site`s computed from exact geometry.
+   - Emit typed `Port`s (`kind`, `size`, `gender`, plus `footprint: [w, h]` and `bolt_span: [bx, by]` for rectangular/bolted pads and flanges) and clear purpose-named tangent `Site`s computed from exact geometry (e.g., `service_front`, `sign_front`, `crest_front` on masts).
+   - Measure real physical clearances with `surface_clearance(a, b)` / `validate_clearance(a, b, min_mm, label)` instead of hardcoded constants.
    - Make Rust validators fail loudly with actionable `Err(String)` messages naming the offending metric and limit.
    - Merge rigid same-material parts cleanly so `not_merged` is empty and assemblies pass `shape::touch` connectivity (`assembly_connected`).
 

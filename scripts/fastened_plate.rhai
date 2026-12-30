@@ -553,7 +553,7 @@ fn make(s) {
 
             m.site("mount_back", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [eff_w, eff_h]);
             m.site("mount_front", [0.0, 0.0, 1.0], [0.0, 0.0, thickness + boss_h], [site_w, site_h]);
-            m.port("bracket_out", [0.0, 0.0, thickness + boss_h], [0.0, 0.0, 1.0], #{ kind: "bracket_mount", size: port_d, gender: "female", radius: port_d * 0.5 });
+            m.port("bracket_out", [0.0, 0.0, thickness + boss_h], [0.0, 0.0, 1.0], #{ kind: "bracket_mount", size: port_d, gender: "female", radius: port_d * 0.5, footprint: [site_w, site_h] });
         } else {
             // gusset_bracket: perpendicular shelf OR hollow round_socket / rect_socket
             let g_t = n::hi(8.0, n::lo(14.0, eff_w * 0.045));
@@ -600,7 +600,7 @@ fn make(s) {
 
                 m.site("mount_back", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [eff_w, eff_h]);
                 m.site("shelf_top", [0.0, 1.0, 0.0], [0.0, shelf_y_top, thickness + shelf_d * 0.5], [shelf_w, shelf_d]);
-                m.port("receiver_out", [0.0, shelf_y_top, thickness + shelf_d * 0.5], [0.0, 1.0, 0.0], #{ kind: "flange", size: n::lo(shelf_w, shelf_d), gender: "female", radius: n::lo(shelf_w, shelf_d) * 0.5 });
+                m.port("receiver_out", [0.0, shelf_y_top, thickness + shelf_d * 0.5], [0.0, 1.0, 0.0], #{ kind: "flange", size: n::lo(shelf_w, shelf_d), gender: "female", radius: n::lo(shelf_w, shelf_d) * 0.5, footprint: [shelf_w, shelf_d] });
             } else {
                 // round_socket or rect_socket: flared collar root + hollow open receiver bore + set-screw boss
                 let bore_r = receiver_d * 0.5;
@@ -887,7 +887,7 @@ fn make(s) {
         let port_sz = n::lo(pad_w, pad_h);
         m.port("collar_bore", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], #{ kind: "mount_ring", size: shaft_d_mid, gender: "female", radius: r_mid });
         m.site("pad_front", [0.0, -1.0, 0.0], [0.0, -pad_y, 0.0], [pad_w, pad_h]);
-        m.port("bracket_out", [0.0, -pad_y, 0.0], [0.0, -1.0, 0.0], #{ kind: "bracket_mount", size: port_sz, gender: "female", radius: port_sz * 0.5 });
+        m.port("bracket_out", [0.0, -pad_y, 0.0], [0.0, -1.0, 0.0], #{ kind: "bracket_mount", size: port_sz, gender: "female", radius: port_sz * 0.5, footprint: [pad_w, pad_h] });
     }
 
     m.report("fastened_plate", #{
