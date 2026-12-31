@@ -647,8 +647,25 @@ impl Part {
         let raw: Vec<V3> = self.t.iter().map(|t| { let [a, b, c] = t.map(|i| self.v[i as usize]); cross(sub(b, a), sub(c, a)) }).collect();
         let face: Vec<V3> = raw.iter().map(|n| unit(*n)).collect();
         let flat = self.flat_faces();
-        let mut area = vec![0.0; self.t.len()];
-        for (i, n) in raw.iter().enumerate() { area[flat[i]] += len(*n) / 2.0; }
+        let n_flat = flat.iter().copied().max().map(|x| x + 1).unwrap_or(0);
+        let mut area = vec![0.0; n_flat];
+        let mut g_lo = vec![[f64::INFINITY; 3]; n_flat];
+        let mut g_hi = vec![[f64::NEG_INFINITY; 3]; n_flat];
+        for (i, n) in raw.iter().enumerate() {
+            let g = flat[i];
+            area[g] += len(*n) / 2.0;
+            for &vi in &self.t[i] {
+                let p = self.v[vi as usize];
+                for k in 0..3 {
+                    g_lo[g][k] = g_lo[g][k].min(p[k]);
+                    g_hi[g][k] = g_hi[g][k].max(p[k]);
+                }
+            }
+        }
+        let width_g: Vec<f64> = (0..n_flat).map(|g| {
+            let d = len(sub(g_hi[g], g_lo[g]));
+            if d > 1e-6 { area[g] / d } else { 0.0 }
+        }).collect();
         let corner = |j: usize, k: u32| {
             let t = self.t[j];
             let at = t.iter().position(|&x| x == k).unwrap();
@@ -661,9 +678,14 @@ impl Part {
         for (i, t) in self.t.iter().enumerate() { for &k in t { at[k as usize].push(i as u32); } }
         let crease = if self.material.of == "crystal" { 10.0 } else { style::get().crease_deg() };
         let lim = crease.to_radians().cos();
+        let chamfer_lim = if self.material.of != "crystal" && crease >= 35.0 { 50.0_f64.to_radians().cos() } else { lim };
         self.t.iter().enumerate().map(|(i, t)| t.map(|k| {
             let me = face[i];
-            let n = at[k as usize].iter().filter(|&&j| dot(face[j as usize], me) > lim).fold([0.0; 3], |s, &j| add(s, mul(face[j as usize], corner(j as usize, k))));
+            let gi = flat[i];
+            let n = at[k as usize].iter().filter(|&&j| {
+                let dp = dot(face[j as usize], me);
+                dp > lim || ((width_g[gi] < 12.0 || width_g[flat[j as usize]] < 12.0) && dp > chamfer_lim)
+            }).fold([0.0; 3], |s, &j| add(s, mul(face[j as usize], corner(j as usize, k))));
             if len(n) < 1e-12 { me } else { unit(n) }
         })).collect()
     }
@@ -1418,5 +1440,63 @@ mod shading_tests {
         assert_eq!(sn["extras"]["size_mm"], json!([120.0, 40.0]));
         assert_eq!(sn["extras"]["taken_mm"], json!([[-20.0, -10.0, 20.0, 10.0]]));
         assert_eq!(doc["asset"]["extras"]["affinity_traces"][0]["bolt_margin_mm"], json!([37.0, 39.0]));
+    }
+
+    #[test]
+    fn narrow_chamfer_smooths_up_to_50_deg_while_90_and_wide_facets_stay_hard() {
+        // 1. 100x100x100 box with a 4 mm 45-degree chamfer on top edge: narrow strip (<12 mm) blends normals.
+        let ch = Part::loft("bev", FITTING, &[
+            (cut_rect(100.0, 100.0, 0.0), 0.0),
+            (cut_rect(100.0, 100.0, 0.0), 96.0),
+            (cut_rect(92.0, 92.0, 0.0), 100.0),
+        ]);
+        let ns = ch.normals();
+        let mut saw_blended = false;
+        for (i, t) in ch.t.iter().enumerate() {
+            let [a, b, c] = t.map(|idx| ch.v[idx as usize]);
+            let fn_ = unit(cross(sub(b, a), sub(c, a)));
+            if fn_[2] > 0.99 {
+                for &vn in &ns[i] {
+                    let ang = dot(vn, fn_).clamp(-1.0, 1.0).acos().to_degrees();
+                    if ang > 0.1 {
+                        assert!(ang < 15.0, "chamfer blend pulled large face normal too far: {ang:.2} deg");
+                        saw_blended = true;
+                    }
+                }
+            }
+        }
+        assert!(saw_blended, "expected narrow 4mm 45-deg chamfer to smoothly blend adjacent top-face vertex normals");
+
+        // 2. Unbeveled 90-degree box keeps strictly orthogonal hard normals (dot == 0.0).
+        let sq = vec![[-50.0, -50.0], [50.0, -50.0], [50.0, 50.0], [-50.0, 50.0]];
+        let bx = Part::loft("box", FITTING, &[
+            (sq.clone(), 0.0),
+            (sq, 100.0),
+        ]);
+        let bns = bx.normals();
+        for (i, t) in bx.t.iter().enumerate() {
+            let [a, b, c] = t.map(|idx| bx.v[idx as usize]);
+            let fn_ = unit(cross(sub(b, a), sub(c, a)));
+            for &vn in &bns[i] {
+                assert!(dot(vn, fn_) > 0.9999, "unbeveled 90-deg box corner should stay hard");
+            }
+        }
+
+        // 3. Wide 40 mm 45-degree roof facet stays crisp (width_g >= 12 mm).
+        let roof = Part::loft("roof", FITTING, &[
+            (cut_rect(160.0, 160.0, 0.0), 0.0),
+            (cut_rect(160.0, 160.0, 0.0), 120.0),
+            (cut_rect(80.0, 80.0, 0.0), 160.0),
+        ]);
+        let rns = roof.normals();
+        for (i, t) in roof.t.iter().enumerate() {
+            let [a, b, c] = t.map(|idx| roof.v[idx as usize]);
+            let fn_ = unit(cross(sub(b, a), sub(c, a)));
+            if fn_[2] > 0.99 {
+                for &vn in &rns[i] {
+                    assert!(dot(vn, fn_) > 0.9999, "wide 40mm 45-deg facet must keep hard crease normal");
+                }
+            }
+        }
     }
 }
