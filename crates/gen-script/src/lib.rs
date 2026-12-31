@@ -559,6 +559,163 @@ fn engine() -> Engine {
             Ok(false)
         }
     });
+    // Procedural rock primitive kernels (crates/shape/src/rock.rs)
+    let parse_crumble = |opts: &Map, who: &str| -> Result<rock::CrumbleProfile, Box<EvalAltResult>> {
+        let mut c = rock::CrumbleProfile::default();
+        if let Some(val) = opts.get("crumble") {
+            if let Some(cm) = val.read_lock::<Map>() {
+                if let Some(v) = cm.get("amount") { c.amount = f(v)?; }
+                if let Some(v) = cm.get("base_talus") { c.base_talus = f(v)?; }
+                if let Some(v) = cm.get("mid_recess") { c.mid_recess = f(v)?; }
+                if let Some(v) = cm.get("rim_spall") { c.rim_spall = f(v)?; }
+            } else if !val.is_unit() {
+                c.amount = f(val)?;
+            }
+        }
+        c.validate().map_err(|e| format!("{who}: {e}"))?;
+        Ok(c)
+    };
+    let parse_rock_spec = move |opts: &Map, who: &str| -> Result<rock::RockSpec, Box<EvalAltResult>> {
+        let mut spec = rock::RockSpec::default();
+        if let Some(v) = opts.get("size") {
+            let a = v.clone().into_array().map_err(|t| format!("{who}: size must be [x,y,z], not {t}"))?;
+            spec.size = v3(&a)?;
+        }
+        if let Some(v) = opts.get("archetype") {
+            if !v.is_unit() {
+                spec.archetype = rock::RockArchetype::parse(&v.to_string()).map_err(|e| format!("{who}: {e}"))?;
+            }
+        }
+        if let Some(v) = opts.get("seed") { spec.seed = f(v)?.max(0.0).round() as u64; }
+        if let Some(v) = opts.get("weathering") { spec.weathering = f(v)?; }
+        if let Some(v) = opts.get("strata") { spec.strata = f(v)?; }
+        if let Some(v) = opts.get("strata_dip_deg") { spec.strata_dip_deg = f(v)?; }
+        if let Some(v) = opts.get("flat_bottom") {
+            spec.flat_bottom = v.as_bool().map_err(|t| format!("{who}: flat_bottom must be bool, not {t}"))?;
+        }
+        if let Some(v) = opts.get("subdiv") { spec.subdiv = f(v)?.max(1.0).round() as usize; }
+        if let Some(v) = opts.get("cleavage_seed") {
+            if !v.is_unit() {
+                spec.cleavage_seed = Some(f(v)?.max(0.0).round() as u64);
+            }
+        }
+        spec.crumble = parse_crumble(opts, who)?;
+        Ok(spec)
+    };
+    let json_to_dyn = |v: serde_json::Value| -> Dynamic {
+        rhai::serde::to_dynamic(v).unwrap_or(Dynamic::UNIT)
+    };
+    let site_to_map = |s: &Site| -> Map {
+        let mut sm = Map::new();
+        sm.insert("name".into(), Dynamic::from(s.name.clone()));
+        sm.insert("at".into(), Dynamic::from_array(arr(s.at.t)));
+        sm.insert("x".into(), Dynamic::from_array(arr(s.at.x)));
+        sm.insert("y".into(), Dynamic::from_array(arr(s.at.y)));
+        sm.insert("z".into(), Dynamic::from_array(arr(s.at.z)));
+        sm.insert("size".into(), Dynamic::from_array(vec![Dynamic::from_float(s.size[0]), Dynamic::from_float(s.size[1])]));
+        sm
+    };
+    let port_to_map = |p: &Port| -> Map {
+        let mut pm = Map::new();
+        pm.insert("name".into(), Dynamic::from(p.name.clone()));
+        pm.insert("pos".into(), Dynamic::from_array(arr(p.pos)));
+        pm.insert("dir".into(), Dynamic::from_array(arr(p.dir)));
+        pm.insert("kind".into(), Dynamic::from(p.kind.clone()));
+        pm.insert("size".into(), Dynamic::from_float(p.size));
+        pm.insert("radius".into(), Dynamic::from_float(p.radius));
+        pm.insert("gender".into(), Dynamic::from(p.gender.clone()));
+        pm
+    };
+    e.register_fn("rock_solid", move |n: &str, m: Material, opts: Map| -> Result<Part, Box<EvalAltResult>> {
+        let spec = parse_rock_spec(&opts, n)?;
+        rock::rock_solid(n, m, &spec).map_err(|e| e.into())
+    });
+    e.register_fn("rock_cluster_solid", move |n: &str, m: Material, opts: Map| -> Result<Map, Box<EvalAltResult>> {
+        let spec = parse_rock_spec(&opts, n)?;
+        let count = match opts.get("count") { Some(v) => f(v)?.max(1.0).round() as usize, None => 4 };
+        let mode = match opts.get("intersection") {
+            Some(v) if !v.is_unit() => rock::IntersectionMode::parse(&v.to_string()).map_err(|e| format!("{n}: {e}"))?,
+            _ => rock::IntersectionMode::Fuse,
+        };
+        let decimate_tol = match opts.get("decimate_tol") { Some(v) => f(v)?, None => 0.0 };
+        let accent = opts.get("accent_mat").and_then(|v| v.clone().try_cast::<Material>());
+        let res = rock::rock_cluster_solid(n, m, accent, &spec, count, mode, decimate_tol)
+            .map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        let mut out = Map::new();
+        out.insert("parts".into(), Dynamic::from_array(res.parts.into_iter().map(Dynamic::from).collect()));
+        out.insert("sites".into(), Dynamic::from_array(res.sites.iter().map(|s| Dynamic::from_map(site_to_map(s))).collect()));
+        out.insert("ports".into(), Dynamic::from_array(res.ports.iter().map(|p| Dynamic::from_map(port_to_map(p))).collect()));
+        out.insert("metrics".into(), json_to_dyn(serde_json::to_value(&res.metrics).unwrap_or(Value::Null)));
+        out.insert("prune_stats".into(), json_to_dyn(serde_json::to_value(&res.prune_stats).unwrap_or(Value::Null)));
+        Ok(out)
+    });
+    e.register_fn("rock_measure", move |p: Part| -> Result<Dynamic, Box<EvalAltResult>> {
+        let m = rock::rock_measure(std::slice::from_ref(&p)).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(json_to_dyn(serde_json::to_value(&m).unwrap_or(Value::Null)))
+    });
+    e.register_fn("rock_measure", move |ps: Array| -> Result<Dynamic, Box<EvalAltResult>> {
+        let parts: Vec<Part> = ps.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| "rock_measure: expected Part array".to_string())).collect::<Result<_, _>>()?;
+        let m = rock::rock_measure(&parts).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(json_to_dyn(serde_json::to_value(&m).unwrap_or(Value::Null)))
+    });
+    e.register_fn("rock_measure", move |mod_in: &mut Model| -> Result<Dynamic, Box<EvalAltResult>> {
+        let m = rock::rock_measure(&mod_in.parts).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(json_to_dyn(serde_json::to_value(&m).unwrap_or(Value::Null)))
+    });
+    e.register_fn("rock_measure_anchor", move |p: Part, dir: Array, z_lo: Dynamic, z_hi: Dynamic| -> Result<Dynamic, Box<EvalAltResult>> {
+        let a = rock::rock_measure_anchor(&p, v3(&dir)?, f(&z_lo)?, f(&z_hi)?).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(json_to_dyn(serde_json::to_value(&a).unwrap_or(Value::Null)))
+    });
+    e.register_fn("rock_fuse_prune", move |ps: Array, mode: &str, ground_z: Dynamic, decimate_tol: Dynamic| -> Result<Map, Box<EvalAltResult>> {
+        let parts: Vec<Part> = ps.into_iter().map(|p| p.try_cast::<Part>().ok_or_else(|| "rock_fuse_prune: expected Part array".to_string())).collect::<Result<_, _>>()?;
+        let im = rock::IntersectionMode::parse(mode).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        let gz = if ground_z.is_unit() { None } else { Some(f(&ground_z)?) };
+        let (out_parts, stats) = rock::fuse_and_prune_rocks(parts, im, gz, f(&decimate_tol)?, 0.01)
+            .map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        let mut out = Map::new();
+        out.insert("parts".into(), Dynamic::from_array(out_parts.into_iter().map(Dynamic::from).collect()));
+        out.insert("prune_stats".into(), json_to_dyn(serde_json::to_value(&stats).unwrap_or(Value::Null)));
+        Ok(out)
+    });
+    e.register_fn("rock_connect", move |n: &str, m: Material, rock_a: Part, rock_b: Part, opts: Map| -> Result<Map, Box<EvalAltResult>> {
+        let mut cfg = rock::ConnectConfig::default();
+        if let Some(v) = opts.get("format") {
+            cfg.format = rock::ConnectFormat::parse(&v.to_string()).map_err(|e| format!("{n}: {e}"))?;
+        }
+        if let Some(v) = opts.get("seed") { cfg.seed = f(v)?.max(0.0).round() as u64; }
+        if let Some(v) = opts.get("width_mm") { cfg.width_mm = f(v)?; }
+        if let Some(v) = opts.get("clearance_mm") { cfg.clearance_mm = f(v)?; }
+        if let Some(v) = opts.get("deck_z_mm") {
+            if !v.is_unit() { cfg.deck_z_mm = Some(f(v)?); }
+        }
+        if let Some(v) = opts.get("overhang_reach_mm") { cfg.overhang_reach_mm = f(v)?; }
+        if let Some(v) = opts.get("overhang_dir") {
+            if !v.is_unit() {
+                let a = v.clone().into_array().map_err(|t| format!("{n}: overhang_dir must be [x,y,z], not {t}"))?;
+                cfg.overhang_dir = Some(v3(&a)?);
+            }
+        }
+        if let Some(v) = opts.get("walkway_width_mm") { cfg.walkway_width_mm = f(v)?; }
+        if let Some(v) = opts.get("walkway_headroom_mm") { cfg.walkway_headroom_mm = f(v)?; }
+        if let Some(v) = opts.get("max_grade_deg") { cfg.max_grade_deg = f(v)?; }
+        if let Some(v) = opts.get("weathering") { cfg.weathering = f(v)?; }
+        if let Some(v) = opts.get("strata") { cfg.strata = f(v)?; }
+        if let Some(v) = opts.get("subdiv") { cfg.subdiv = f(v)?.max(1.0).round() as usize; }
+        if let Some(v) = opts.get("decimate_tol") { cfg.decimate_tol_mm = f(v)?; }
+        cfg.crumble = parse_crumble(&opts, n)?;
+
+        let res = rock::rock_connect(n, m, &rock_a, &rock_b, &cfg)
+            .map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        let mut out = Map::new();
+        out.insert("parts".into(), Dynamic::from_array(res.parts.into_iter().map(Dynamic::from).collect()));
+        out.insert("sites".into(), Dynamic::from_array(res.sites.iter().map(|s| Dynamic::from_map(site_to_map(s))).collect()));
+        out.insert("ports".into(), Dynamic::from_array(res.ports.iter().map(|p| Dynamic::from_map(port_to_map(p))).collect()));
+        out.insert("metrics".into(), json_to_dyn(serde_json::to_value(&res.metrics).unwrap_or(Value::Null)));
+        out.insert("prune_stats".into(), json_to_dyn(serde_json::to_value(&res.prune_stats).unwrap_or(Value::Null)));
+        out.insert("waypoints".into(), Dynamic::from_array(res.waypoints.into_iter().map(|p| Dynamic::from_array(arr(p))).collect()));
+        out.insert("clearance_mm".into(), Dynamic::from_float(res.clearance_mm));
+        Ok(out)
+    });
     // K7: tapered tubular branch sweep & multi-branch skeleton
     e.register_fn("tapered_tube", |n: &str, m: Material, p: Array, radii: Array, sides: i64| -> Result<Part, Box<EvalAltResult>> {
         let rs: Vec<f64> = radii.iter().map(f).collect::<Result<_, _>>()?;
@@ -1044,6 +1201,45 @@ fn engine() -> Engine {
     e.register_fn("site", |m: &mut Model, n: &str, normal: Array, middle: Array, size: Array| -> Result<(), Box<EvalAltResult>> {
         let s = pts2(&vec![Dynamic::from_array(size)])?[0];
         m.sites.push(Site::new(n, v3(&normal)?, v3(&middle)?, s)); Ok(())
+    });
+    e.register_fn("site_xf", |m: &mut Model, n: &str, origin: Array, x: Array, y: Array, z: Array, size: Array| -> Result<(), Box<EvalAltResult>> {
+        let s = pts2(&vec![Dynamic::from_array(size)])?[0];
+        let xf = Xf { x: unit(v3(&x)?), y: unit(v3(&y)?), z: unit(v3(&z)?), t: v3(&origin)? };
+        m.sites.push(Site { name: n.into(), at: xf, size: s, taken: vec![] });
+        Ok(())
+    });
+    e.register_fn("add_rock_result", |m: &mut Model, res: Map| -> Result<(), Box<EvalAltResult>> {
+        if let Some(parts) = res.get("parts").and_then(|v| v.clone().into_array().ok()) {
+            for p in parts {
+                m.parts.push(p.try_cast::<Part>().ok_or_else(|| "add_rock_result: expected Part in parts".to_string())?);
+            }
+        }
+        if let Some(sites) = res.get("sites").and_then(|v| v.clone().into_array().ok()) {
+            for sd in sites {
+                let sm = sd.read_lock::<Map>().ok_or_else(|| "add_rock_result: expected Map in sites".to_string())?;
+                let sname = sm.get("name").ok_or_else(|| "add_rock_result: site missing name".to_string())?.to_string();
+                let at = v3(&sm.get("at").ok_or_else(|| "add_rock_result: site missing at".to_string())?.clone().into_array()?)?;
+                let sx = unit(v3(&sm.get("x").ok_or_else(|| "add_rock_result: site missing x".to_string())?.clone().into_array()?)?);
+                let sy = unit(v3(&sm.get("y").ok_or_else(|| "add_rock_result: site missing y".to_string())?.clone().into_array()?)?);
+                let sz_ax = unit(v3(&sm.get("z").ok_or_else(|| "add_rock_result: site missing z".to_string())?.clone().into_array()?)?);
+                let ssz = pts2(&vec![sm.get("size").ok_or_else(|| "add_rock_result: site missing size".to_string())?.clone()])?[0];
+                m.sites.push(Site { name: sname, at: Xf { x: sx, y: sy, z: sz_ax, t: at }, size: ssz, taken: vec![] });
+            }
+        }
+        if let Some(ports) = res.get("ports").and_then(|v| v.clone().into_array().ok()) {
+            for pd in ports {
+                let pm = pd.read_lock::<Map>().ok_or_else(|| "add_rock_result: expected Map in ports".to_string())?;
+                let pname = pm.get("name").ok_or_else(|| "add_rock_result: port missing name".to_string())?.to_string();
+                let pos = v3(&pm.get("pos").ok_or_else(|| "add_rock_result: port missing pos".to_string())?.clone().into_array()?)?;
+                let dir = unit(v3(&pm.get("dir").ok_or_else(|| "add_rock_result: port missing dir".to_string())?.clone().into_array()?)?);
+                let kind = pm.get("kind").map(|k| k.to_string()).unwrap_or_default();
+                let size = pm.get("size").map(f).transpose()?.unwrap_or(0.0);
+                let radius = pm.get("radius").map(f).transpose()?.unwrap_or(size * 0.5);
+                let gender = pm.get("gender").map(|k| k.to_string()).unwrap_or_else(|| "sym".into());
+                m.ports.push(Port { name: pname, pos, dir, radius, kind, size, gender, footprint: None, bolt_span: None });
+            }
+        }
+        Ok(())
     });
     // a place that swings: things put "to" it are given as if it had not turned
     e.register_fn("swing", |m: &mut Model, n: &str, o: Array, axis: Array, deg: Dynamic| -> Result<(), Box<EvalAltResult>> {
@@ -2122,6 +2318,45 @@ mod tests {
             assert!(made.parts.iter().all(|p| p.faults().is_empty() && p.volume() > 0.0));
         }
         shape::quality::set(prev_tol);
+    }
+
+    #[test]
+    fn rock_primitive_rhai_bindings_work_end_to_end() {
+        let e = engine();
+        let src = r#"
+            let m = model();
+            let m_sand = mat("M_Sand", [0.58, 0.44, 0.30], 0.0, 0.90, "sandstone");
+            let m_bas = mat("M_Bas", [0.20, 0.21, 0.23], 0.0, 0.88, "basalt");
+            let r1 = rock_solid("r1", m_sand, #{ archetype: "mesa", size: [2000.0, 1700.0, 1400.0], strata: 0.7, seed: 17 });
+            let r2 = rock_solid("r2", m_sand, #{ archetype: "cliff", size: [1800.0, 1600.0, 1800.0], strata: 0.6, seed: 23 }).moved([3400.0, 0.0, 0.0]);
+            let met = rock_measure(r1);
+            if met.top_plateau_area_mm2 < 100000.0 { throw `small plateau: ${met.top_plateau_area_mm2}`; }
+            let anc = rock_measure_anchor(r1, [1.0, 0.0, 0.0], 200.0, 1100.0);
+            if anc.width_mm <= 0.0 { throw "bad anchor"; }
+
+            let cl = rock_cluster_solid("cl", m_sand, #{ archetype: "boulder", size: [1400.0, 1200.0, 900.0], count: 3, intersection: "carve", accent_mat: m_bas, seed: 5 });
+            if cl.parts.len() < 2 { throw "expected carved cluster parts"; }
+
+            let fp = rock_fuse_prune([r1, r2], "separate", 0.0, 2.0);
+            if fp.parts.len() != 2 { throw "expected 2 separated rocks"; }
+
+            let br = rock_connect("br", m_sand, r1, r2, #{ format: "bridge", width_mm: 800.0, clearance_mm: 650.0, seed: 7 });
+            if br.ports.len() != 2 || br.waypoints.len() < 5 { throw "bad bridge connect"; }
+            m.add_rock_result(br);
+
+            let oh = rock_connect("oh", m_sand, r1, r2, #{ format: "overhang", overhang_reach_mm: 1000.0, clearance_mm: 850.0, seed: 9 });
+            if oh.ports.len() != 1 { throw "bad overhang connect"; }
+
+            let wk = rock_connect("wk", m_sand, r1, r2, #{ format: "walkway_mountain", walkway_width_mm: 800.0, walkway_headroom_mm: 1500.0, max_grade_deg: 28.0, seed: 11 });
+            if wk.waypoints.len() < 5 || wk.ports.len() != 2 { throw "bad walkway connect"; }
+            m
+        "#;
+        let m: Model = e.eval(src).expect("rock Rhai bindings");
+        assert!(!m.parts.is_empty());
+        assert_eq!(m.ports.len(), 2);
+        assert!(m.sites.iter().any(|s| s.name == "bridge_deck"));
+        let made = finish(m.parts, m.ports, m.frames).expect("valid rock output");
+        assert!(made.parts.iter().all(|p| p.faults().is_empty()));
     }
 }
 

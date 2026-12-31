@@ -387,6 +387,11 @@ swept! {
     hand_tool "hand_tool" |d| json!({"style": d.of(&["hammer", "wrench", "axe", "crowbar", "shovel", "pickaxe"]), "length": d.of(&[0.0, 420.0, 680.0])});
     rail_mount "rail_mount" |d| json!({"style": d.of(&["rail_section", "scope_optic", "suppressor", "foregrip"]), "length": 0, "slots": d.n(6, 20)});
     // Wave E organic & fabric pilots using pure-Rust K6/K7/K8 kernels
+    rock "rock" |d| match d.n(0, 2) {
+        0 => json!({"mode": "single", "archetype": d.of(&["boulder", "mesa", "cliff", "overhang", "spire", "talus_slope"]), "size": [d.f(1000.0, 3200.0), d.f(900.0, 2800.0), d.f(800.0, 2400.0)], "weathering": d.f(0.1, 0.9), "strata": d.f(0.0, 0.95), "crumble": d.f(0.0, 0.85), "material": d.of(&["granite", "basalt", "slate", "sandstone", "limestone"]), "seed": d.n(1, 500)}),
+        1 => json!({"mode": "cluster", "archetype": d.of(&["boulder", "mesa", "cliff"]), "size": [d.f(1200.0, 2600.0), d.f(1000.0, 2200.0), d.f(800.0, 1800.0)], "count": d.n(2, 4), "intersection": d.of(&["fuse", "carve", "separate"]), "material": d.of(&["granite", "sandstone", "limestone"]), "seed": d.n(1, 500)}),
+        _ => json!({"mode": "connect", "connect_format": d.of(&["bridge", "overhang", "walkway_mountain"]), "span": d.f(3200.0, 4400.0), "width": d.f(700.0, 1000.0), "clearance": d.f(600.0, 950.0), "overhang_reach": d.f(900.0, 1400.0), "walkway_headroom": d.f(1400.0, 1900.0), "material": d.of(&["sandstone", "granite", "limestone"]), "seed": d.n(1, 500)}),
+    };
     rock_cluster "rock_cluster" |d| json!({"style": d.of(&["boulder", "cliff", "crystal_deposit"]), "size": [d.f(800.0, 3200.0), d.f(700.0, 2800.0), d.f(600.0, 2400.0)], "count": d.n(1, 6), "seed": d.n(1, 200)});
     branch_tree "branch_tree" |d| { let st = d.of(&["deciduous", "conifer", "dead_stump"]); json!({"style": st, "height": if st == "dead_stump" { d.f(650.0, 1400.0) } else { d.f(3200.0, 9000.0) }, "canopy_r": d.f(1000.0, 3000.0), "seed": d.n(1, 200)}) };
     tarp_canopy "tarp_canopy" |d| json!({"style": d.of(&["a_frame_tent", "pole_awning", "lean_to"]), "size": [d.f(1500.0, 4200.0), d.f(1500.0, 4200.0), d.f(1100.0, 2800.0)], "sag": d.f(25.0, 140.0), "guys": d.of(&[true, false])});
@@ -478,6 +483,15 @@ fn required_fixtures_succeed() {
         ("sandbag_wall", json!({"style": "curved_bunker", "length": 2200, "courses": 4, "curve_deg": 48, "seed": 5}), &[]),
         ("sandbag_wall", json!({"style": "sack_pile", "courses": 4, "seed": 5}), &[]),
         ("sandbag_wall", json!({"style": "straight_wall", "length": 2200, "courses": 4, "curve_deg": 0, "seed": 5}), &[]),
+        // rock primitive: archetypes, clusters, and two-rock connections
+        ("rock", json!({"mode": "single", "archetype": "mesa", "size": [2400, 1900, 1400], "weathering": 0.5, "strata": 0.65, "crumble": 0.4, "seed": 17}), &[]),
+        ("rock", json!({"mode": "single", "archetype": "cliff", "size": [2200, 1800, 1800], "strata": 0.7, "strata_dip_deg": 8, "seed": 19}), &[]),
+        ("rock", json!({"mode": "single", "archetype": "overhang", "size": [2200, 1900, 1600], "strata": 0.65, "crumble": 0.5, "seed": 23}), &[]),
+        ("rock", json!({"mode": "cluster", "archetype": "boulder", "size": [1800, 1500, 1100], "count": 4, "intersection": "fuse", "seed": 11}), &[]),
+        ("rock", json!({"mode": "cluster", "archetype": "boulder", "size": [1800, 1500, 1100], "count": 4, "intersection": "carve", "material": "sandstone", "accent_material": "basalt", "seed": 11}), &[]),
+        ("rock", json!({"mode": "connect", "connect_format": "bridge", "span": 3600, "width": 900, "clearance": 950, "seed": 17}), &[]),
+        ("rock", json!({"mode": "connect", "connect_format": "overhang", "span": 3600, "overhang_reach": 1200, "clearance": 950, "seed": 17}), &[]),
+        ("rock", json!({"mode": "connect", "connect_format": "walkway_mountain", "span": 3600, "width": 850, "walkway_headroom": 1800, "max_grade_deg": 28, "seed": 17}), &[]),
         // rock_cluster: boulder & crystal_deposit [1600,1400,1300] & cliff
         ("rock_cluster", json!({"style": "boulder", "size": [1800, 1400, 1150], "count": 4, "seed": 11}), &[]),
         ("rock_cluster", json!({"style": "crystal_deposit", "size": [1600, 1400, 1300], "count": 5, "seed": 11}), &[]),

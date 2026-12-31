@@ -378,6 +378,8 @@ pub struct GpuScreenDiag {
 #[derive(Clone, Debug, Serialize)]
 pub struct RenderResult {
     pub renderer_used: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renderer_fallback: Option<String>,
     pub preset: String,
     pub sheet_ms: f64,
     pub files: Vec<String>,
@@ -1460,6 +1462,7 @@ pub fn render_outputs_with_extras(
         }
     };
 
+    let mut renderer_fallback: Option<String> = None;
     let (sheet_png, uv_checker_png, normals_png, materials_png, renderer_used, gpu_diag) = match opts.renderer {
         RendererMode::Cpu => render_cpu_bundle("rust-cpu"),
         RendererMode::Gpu => {
@@ -1482,11 +1485,17 @@ pub fn render_outputs_with_extras(
                         let name = format!("rust-gpu ({})", b.diag.adapter);
                         (b.sheet_png, b.uv_checker_png, b.normals_png, b.materials_png, name, Some(b.diag))
                     }
-                    Err(_) => render_cpu_bundle("rust-cpu (gpu fallback)"),
+                    Err(e) => {
+                        eprintln!("gen3d: warning: --renderer auto fell back to rust-cpu ({e})");
+                        renderer_fallback = Some(format!("gpu_init_failed: {e}"));
+                        render_cpu_bundle("rust-cpu (gpu fallback)")
+                    }
                 }
             }
             #[cfg(not(feature = "gpu"))]
             {
+                eprintln!("gen3d: warning: --renderer auto fell back to rust-cpu (binary built without --features gpu; rebuild with `cargo build --release --features gpu` on GPU hosts)");
+                renderer_fallback = Some("compiled_without_gpu_feature".into());
                 render_cpu_bundle("rust-cpu")
             }
         }
@@ -1530,6 +1539,7 @@ pub fn render_outputs_with_extras(
 
     Ok(RenderResult {
         renderer_used,
+        renderer_fallback,
         preset: opts.preset.as_str().to_string(),
         sheet_ms: (t0.elapsed().as_secs_f64() * 100000.0).round() / 100.0,
         files,
@@ -1675,6 +1685,33 @@ mod tests {
         assert_eq!(f3, f1);
         assert_eq!(std::fs::read(&file_prev).unwrap(), f2);
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn render_result_reports_renderer_fallback_status() {
+        let p = test_box();
+        let tmp = std::env::temp_dir().join(format!("gen3d_fallback_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let out_cpu = tmp.join("cpu.png");
+        let opts_cpu = RenderOpts { preset: LightingPreset::Studio, tile_size: 128, renderer: RendererMode::Cpu, tex_size: 512 };
+        let res_cpu = render_outputs(std::slice::from_ref(&p), &opts_cpu, out_cpu.to_str().unwrap(), None).unwrap();
+        assert_eq!(res_cpu.renderer_used, "rust-cpu");
+        assert!(res_cpu.renderer_fallback.is_none(), "explicit cpu must not set renderer_fallback");
+
+        let out_auto = tmp.join("auto.png");
+        let opts_auto = RenderOpts { preset: LightingPreset::Studio, tile_size: 128, renderer: RendererMode::Auto, tex_size: 512 };
+        let res_auto = render_outputs(&[p], &opts_auto, out_auto.to_str().unwrap(), None).unwrap();
+        if res_auto.renderer_used.starts_with("rust-gpu") {
+            assert!(res_auto.renderer_fallback.is_none());
+        } else {
+            let fb = res_auto.renderer_fallback.as_deref().unwrap_or("");
+            assert!(
+                fb == "compiled_without_gpu_feature" || fb.starts_with("gpu_init_failed:"),
+                "unexpected renderer_fallback: {fb:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

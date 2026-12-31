@@ -12,32 +12,52 @@ from PIL import Image
 TILEABLE_PATTERNS = frozenset({
     "weave", "brushed", "noise", "woodGrain", "cells", "spangle",
     "stripes", "grunge", "clouds", "smudges", "hammered",
-    "cast_iron", "anodized", "orange_peel", "rubber",
+    "cast_iron", "anodized", "orange_peel", "rubber", "mill_scale",
 })
 DEFAULT_TILE_PX = 512
+
+# Target physical p90 tangent-space normal tilt (degrees) per pattern so micro-detail strength is applied once.
+TARGET_P90_TILT_DEG = {
+    "orange_peel": 2.0,
+    "anodized":    3.0,
+    "brushed":     3.0,
+    "mill_scale":  2.2,
+    "hammered":    6.0,
+    "woodGrain":   6.0,
+    "cast_iron":   6.5,
+    "rubber":      3.5,
+    "noise":       4.0,
+    "weave":       7.0,
+    "stripes":     5.0,
+}
 
 # Hero close-up finishes always receive crisp physical-scale micro-normal and micro-roughness detail even on
 # compact 150-300 mm plates, collars, and fittings where macro 2048 atlas Nyquist is already satisfied.
 HERO_DETAIL_SPECS = {
     "galvanized":          {"pattern": "spangle",     "tile_mm": 52.0,  "cycles": 11, "strength": 0.36, "rough_delta": 0.14},
-    "cast_iron":           {"pattern": "cast_iron",   "tile_mm": 44.0,  "cycles": 12, "strength": 0.72, "rough_delta": 0.18},
-    "forged_steel":        {"pattern": "hammered",    "tile_mm": 48.0,  "cycles": 10, "strength": 0.52, "rough_delta": 0.14},
-    "anodized_aluminum":   {"pattern": "anodized",    "tile_mm": 36.0,  "cycles": 10, "strength": 0.34, "rough_delta": 0.11},
-    "powder_coat":         {"pattern": "orange_peel", "tile_mm": 28.0,  "cycles": 11, "strength": 0.32, "rough_delta": 0.09},
-    "painted_sheet_steel": {"pattern": "orange_peel", "tile_mm": 28.0,  "cycles": 10, "strength": 0.24, "rough_delta": 0.07},
-    "enamel":              {"pattern": "orange_peel", "tile_mm": 32.0,  "cycles": 10, "strength": 0.28, "rough_delta": 0.08},
-    "safety_paint":        {"pattern": "orange_peel", "tile_mm": 28.0,  "cycles": 10, "strength": 0.28, "rough_delta": 0.08},
-    "wood":                {"pattern": "woodGrain",   "tile_mm": 135.0, "cycles": 9,  "strength": 0.76, "rough_delta": 0.18},
-    "sealed_hardwood":     {"pattern": "woodGrain",   "tile_mm": 120.0, "cycles": 8,  "strength": 0.48, "rough_delta": 0.12},
-    "brushed_steel":       {"pattern": "brushed",     "tile_mm": 56.0,  "cycles": 10, "strength": 0.32, "rough_delta": 0.10},
-    "ground_steel":        {"pattern": "brushed",     "tile_mm": 40.0,  "cycles": 12, "strength": 0.26, "rough_delta": 0.08},
-    "steel":               {"pattern": "brushed",     "tile_mm": 64.0,  "cycles": 10, "strength": 0.30, "rough_delta": 0.10},
-    "brass":               {"pattern": "brushed",     "tile_mm": 48.0,  "cycles": 10, "strength": 0.28, "rough_delta": 0.10},
-    "copper":              {"pattern": "brushed",     "tile_mm": 48.0,  "cycles": 10, "strength": 0.28, "rough_delta": 0.10},
-    "rubber":              {"pattern": "rubber",      "tile_mm": 28.0,  "cycles": 10, "strength": 0.46, "rough_delta": 0.07},
-    "tire_rubber":         {"pattern": "rubber",      "tile_mm": 32.0,  "cycles": 10, "strength": 0.48, "rough_delta": 0.08},
-    "concrete":            {"pattern": "noise",       "tile_mm": 96.0,  "cycles": 10, "strength": 0.55, "rough_delta": 0.12},
-    "precast_concrete":    {"pattern": "noise",       "tile_mm": 96.0,  "cycles": 10, "strength": 0.55, "rough_delta": 0.12},
+    "cast_iron":           {"pattern": "cast_iron",   "tile_mm": 44.0,  "cycles": 12, "strength": 0.42, "rough_delta": 0.15},
+    "forged_steel":        {"pattern": "hammered",    "tile_mm": 64.0,  "cycles": 8,  "strength": 0.26, "rough_delta": 0.12},
+    "anodized_aluminum":   {"pattern": "anodized",    "tile_mm": 36.0,  "cycles": 10, "strength": 0.22, "rough_delta": 0.08},
+    "powder_coat":         {"pattern": "orange_peel", "tile_mm": 28.0,  "cycles": 11, "strength": 0.18, "rough_delta": 0.06},
+    "painted_sheet_steel": {"pattern": "orange_peel", "tile_mm": 28.0,  "cycles": 10, "strength": 0.16, "rough_delta": 0.06},
+    "enamel":              {"pattern": "orange_peel", "tile_mm": 32.0,  "cycles": 10, "strength": 0.18, "rough_delta": 0.06},
+    "safety_paint":        {"pattern": "orange_peel", "tile_mm": 28.0,  "cycles": 10, "strength": 0.18, "rough_delta": 0.06},
+    "wood":                {"pattern": "noise",       "tile_mm": 32.0,  "cycles": 14, "strength": 0.22, "rough_delta": 0.08},
+    "sealed_hardwood":     {"pattern": "noise",       "tile_mm": 32.0,  "cycles": 14, "strength": 0.22, "rough_delta": 0.08},
+    "brushed_steel":       {"pattern": "brushed",     "tile_mm": 56.0,  "cycles": 10, "strength": 0.22, "rough_delta": 0.08},
+    "ground_steel":        {"pattern": "brushed",     "tile_mm": 40.0,  "cycles": 12, "strength": 0.18, "rough_delta": 0.07},
+    "steel":               {"pattern": "mill_scale",  "tile_mm": 96.0,  "cycles": 8,  "strength": 0.22, "rough_delta": 0.07},
+    "brass":               {"pattern": "brushed",     "tile_mm": 48.0,  "cycles": 10, "strength": 0.20, "rough_delta": 0.08},
+    "copper":              {"pattern": "brushed",     "tile_mm": 48.0,  "cycles": 10, "strength": 0.20, "rough_delta": 0.08},
+    "rubber":              {"pattern": "rubber",      "tile_mm": 28.0,  "cycles": 10, "strength": 0.26, "rough_delta": 0.06},
+    "tire_rubber":         {"pattern": "rubber",      "tile_mm": 32.0,  "cycles": 10, "strength": 0.28, "rough_delta": 0.07},
+    "concrete":            {"pattern": "noise",       "tile_mm": 96.0,  "cycles": 10, "strength": 0.35, "rough_delta": 0.11},
+    "precast_concrete":    {"pattern": "noise",       "tile_mm": 96.0,  "cycles": 10, "strength": 0.35, "rough_delta": 0.11},
+    "granite":             {"pattern": "noise",       "tile_mm": 110.0, "cycles": 10, "strength": 0.58, "rough_delta": 0.14},
+    "basalt":              {"pattern": "noise",       "tile_mm": 96.0,  "cycles": 11, "strength": 0.56, "rough_delta": 0.14},
+    "slate":               {"pattern": "grunge",      "tile_mm": 120.0, "cycles": 10, "strength": 0.54, "rough_delta": 0.13},
+    "sandstone":           {"pattern": "grunge",      "tile_mm": 130.0, "cycles": 10, "strength": 0.62, "rough_delta": 0.15},
+    "limestone":           {"pattern": "grunge",      "tile_mm": 125.0, "cycles": 10, "strength": 0.58, "rough_delta": 0.14},
 }
 
 
@@ -213,7 +233,19 @@ def heightfield(pattern, tile_px=DEFAULT_TILE_PX, cycles=8, seed=1337):
         ribs = np.sin(c * xx) + 0.18 * np.sin(2 * c * xx)
         micro = 0.12 * _fft_periodic_noise(n, rng, power=1.4, min_freq=2.0, max_freq=n * 0.35)
         out = 0.88 * ribs + micro
-    elif pattern in ("hammered", "clouds", "smudges", "grunge"):
+    elif pattern == "mill_scale":
+        # Hot-rolled structural steel: gentle rolling undulation + low-relief matte oxide scale islands, zero brushing.
+        roll = _fft_periodic_noise(n, rng, power=2.2, min_freq=1.0, max_freq=max(6.0, n * 0.06))
+        scale_raw = _fft_periodic_noise(n, rng, power=1.5, min_freq=4.0, max_freq=max(14.0, n * 0.18))
+        scale_plate = np.tanh(scale_raw * 1.4) * 0.35
+        fine = _fft_periodic_noise(n, rng, power=1.0, min_freq=14.0, max_freq=n * 0.36) * 0.10
+        out = 0.55 * roll + scale_plate + fine
+    elif pattern == "hammered":
+        # Broad forged fuller hammer flats: low-frequency shallow depressions, minimal high-frequency noise.
+        lo = _fft_periodic_noise(n, rng, power=2.4, min_freq=1.0, max_freq=max(7.0, n * 0.06))
+        mid = _fft_periodic_noise(n, rng, power=2.0, min_freq=3.0, max_freq=max(10.0, n * 0.10))
+        out = 0.78 * lo + 0.22 * mid
+    elif pattern in ("clouds", "smudges", "grunge"):
         lo = _fft_periodic_noise(n, rng, power=2.0, min_freq=1.0, max_freq=max(8.0, n * 0.12))
         hi = _fft_periodic_noise(n, rng, power=1.2, min_freq=max(4.0, n * 0.08), max_freq=n * 0.35)
         out = 0.6 * lo + 0.4 * hi
@@ -226,14 +258,22 @@ def heightfield(pattern, tile_px=DEFAULT_TILE_PX, cycles=8, seed=1337):
     return np.clip(out / mx, -1.0, 1.0)
 
 
-def normal_and_roughness_pngs(pattern, tile_px=DEFAULT_TILE_PX, cycles=8, slope_scale=1.6, seed=1337):
+def normal_and_roughness_pngs(pattern, tile_px=DEFAULT_TILE_PX, cycles=8, slope_scale=1.6, seed=1337, target_p90_deg=None):
     """Return `(normal_png_bytes, roughness_delta_png_bytes)` for a seamless periodic tile."""
     if pattern == "spangle":
         return _spangle_maps(tile_px=tile_px, cycles=cycles, slope_scale=slope_scale, seed=seed)
     h = heightfield(pattern, tile_px=tile_px, cycles=cycles, seed=seed)
     # Periodic central differences (toroidal wrap).
-    dx = (np.roll(h, -1, axis=1) - np.roll(h, 1, axis=1)) * 0.5 * slope_scale
-    dy = (np.roll(h, -1, axis=0) - np.roll(h, 1, axis=0)) * 0.5 * slope_scale
+    dx0 = (np.roll(h, -1, axis=1) - np.roll(h, 1, axis=1)) * 0.5
+    dy0 = (np.roll(h, -1, axis=0) - np.roll(h, 1, axis=0)) * 0.5
+    if target_p90_deg is not None:
+        g_mag = np.sqrt(dx0 * dx0 + dy0 * dy0)
+        p90 = float(np.percentile(g_mag, 90))
+        eff_scale = (math.tan(math.radians(float(target_p90_deg))) / max(p90, 1e-6)) if p90 > 1e-6 else slope_scale
+    else:
+        eff_scale = slope_scale
+    dx = dx0 * eff_scale
+    dy = dy0 * eff_scale
     # OpenGL +Y tangent-space normal convention (row 0 = top -> +V points up -> negate dy).
     nx = -dx
     ny = dy
@@ -401,6 +441,24 @@ def _metric_box_uv(pts_world, nrm_hint=None, axis=1, cylindrical=False, center=(
             (p[0] - cx) * u_vec[0] + (p[1] - cy) * u_vec[1] + (p[2] - cz) * u_vec[2],
             (p[0] - cx) * u_long[0] + (p[1] - cy) * u_long[1] + (p[2] - cz) * u_long[2],
         ) for p in pts_world), axis_id
+    if cylindrical:
+        a, b, c = pts_world
+        e1 = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+        e2 = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+        nx = e1[1] * e2[2] - e1[2] * e2[1]
+        ny = e1[2] * e2[0] - e1[0] * e2[2]
+        nz = e1[0] * e2[1] - e1[1] * e2[0]
+        if abs(nx) + abs(ny) + abs(nz) < 1e-18 and nrm_hint is not None:
+            nx, ny, nz = nrm_hint
+        nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if nlen > 1e-18:
+            n_ax = (nx, ny, nz)[axis]
+            if abs(n_ax) / nlen >= 0.80:
+                if axis == 1:
+                    return tuple((p[0], p[2]) for p in pts_world), 13
+                if axis == 0:
+                    return tuple((p[1], p[2]) for p in pts_world), 14
+                return tuple((p[0], p[1]) for p in pts_world), 15
     if cylindrical and axis == 1:
         cx, _, cz = center
         ang = [math.atan2(p[2] - cz, p[0] - cx) for p in pts_world]
@@ -486,9 +544,11 @@ def inject_micro_detail(glb_path, plan, glb_mod):
         tkey = (spec["pattern"], spec["tile_px"], spec["cycles"], spec["strength"])
         if tkey in tile_tex_cache:
             return tile_tex_cache[tkey]
+        p90 = TARGET_P90_TILT_DEG.get(spec["pattern"])
         n_png, r_png = normal_and_roughness_pngs(
             spec["pattern"], tile_px=spec["tile_px"], cycles=spec["cycles"],
             slope_scale=0.9 + 1.4 * spec["strength"],
+            target_p90_deg=p90,
         )
         nv = push_view(n_png)
         images.append({"bufferView": nv, "mimeType": "image/png", "name": f"micro_{spec['pattern']}_n"})
@@ -583,10 +643,11 @@ def inject_micro_detail(glb_path, plan, glb_mod):
         rep = spec["repeat"]
         mat.setdefault("extras", {})["micro_detail"] = {
             **spec,
+            "calibrated": True,
             "normalTexture": {
                 "index": nt,
                 "texCoord": 1,
-                "scale": spec["strength"],
+                "scale": 1.0,
                 "extensions": {"KHR_texture_transform": {"scale": [rep, rep]}},
             },
             "roughnessTexture": {

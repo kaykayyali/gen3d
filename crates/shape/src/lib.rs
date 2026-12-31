@@ -24,6 +24,8 @@ pub mod foliage;
 pub mod text;
 pub mod layout;
 pub mod fastener;
+pub mod sdf;
+pub mod rock;
 pub type V3 = [f64; 3];
 /// One UV unit is this many millimetres on the surface, on every part (standard panel tile is 150 cm).
 pub const UV_TILE_MM: f64 = 1500.0;
@@ -639,16 +641,34 @@ impl Part {
         (0..self.t.len()).map(|i| top(&mut up, i)).collect()
     }
 
-    /// Corner normals: smooth across edges flatter than 40 degrees, hard across the rest. Each triangle counts by its
-    /// angle at the corner times the area of the whole flat face it is part of. The area keeps a big face flat right up to
-    /// its rounded edge; by angle alone the rounding pulled on the face's corners and a shadow ran across it. It is the
-    /// face's area, not the triangle's, so how a face is cut into triangles does not matter: a tube still shades round.
+    /// Corner normals using connected smoothing groups per vertex: triangles incident to a vertex
+    /// join into the same smoothing group whenever connected through a chain of edges flatter than
+    /// the crease angle, so every triangle in a smooth group receives a bit-identical normal (avoiding
+    /// spurious glTF vertex splits across gentle curvature). Each triangle still weights by its angle
+    /// at the corner times the area of the whole flat face it belongs to.
     pub fn normals(&self) -> Vec<[V3; 3]> {
         let raw: Vec<V3> = self.t.iter().map(|t| { let [a, b, c] = t.map(|i| self.v[i as usize]); cross(sub(b, a), sub(c, a)) }).collect();
         let face: Vec<V3> = raw.iter().map(|n| unit(*n)).collect();
         let flat = self.flat_faces();
-        let mut area = vec![0.0; self.t.len()];
-        for (i, n) in raw.iter().enumerate() { area[flat[i]] += len(*n) / 2.0; }
+        let n_flat = flat.iter().copied().max().map(|x| x + 1).unwrap_or(0);
+        let mut area = vec![0.0; n_flat];
+        let mut g_lo = vec![[f64::INFINITY; 3]; n_flat];
+        let mut g_hi = vec![[f64::NEG_INFINITY; 3]; n_flat];
+        for (i, n) in raw.iter().enumerate() {
+            let g = flat[i];
+            area[g] += len(*n) / 2.0;
+            for &vi in &self.t[i] {
+                let p = self.v[vi as usize];
+                for k in 0..3 {
+                    g_lo[g][k] = g_lo[g][k].min(p[k]);
+                    g_hi[g][k] = g_hi[g][k].max(p[k]);
+                }
+            }
+        }
+        let width_g: Vec<f64> = (0..n_flat).map(|g| {
+            let d = len(sub(g_hi[g], g_lo[g]));
+            if d > 1e-6 { area[g] / d } else { 0.0 }
+        }).collect();
         let corner = |j: usize, k: u32| {
             let t = self.t[j];
             let at = t.iter().position(|&x| x == k).unwrap();
@@ -658,14 +678,128 @@ impl Part {
             if l1 < 1e-12 || l2 < 1e-12 { 0.0 } else { (dot(e1, e2) / (l1 * l2)).clamp(-1.0, 1.0).acos() * area[flat[j]] }
         };
         let mut at: Vec<Vec<u32>> = vec![vec![]; self.v.len()];
-        for (i, t) in self.t.iter().enumerate() { for &k in t { at[k as usize].push(i as u32); } }
+        let mut edge: HashMap<(u32, u32), usize> = HashMap::with_capacity(self.t.len() * 3);
+        for (i, t) in self.t.iter().enumerate() {
+            for k in 0..3 {
+                at[t[k] as usize].push(i as u32);
+                edge.insert((t[k], t[(k + 1) % 3]), i);
+            }
+        }
         let crease = if self.material.of == "crystal" { 10.0 } else { style::get().crease_deg() };
         let lim = crease.to_radians().cos();
-        self.t.iter().enumerate().map(|(i, t)| t.map(|k| {
-            let me = face[i];
-            let n = at[k as usize].iter().filter(|&&j| dot(face[j as usize], me) > lim).fold([0.0; 3], |s, &j| add(s, mul(face[j as usize], corner(j as usize, k))));
-            if len(n) < 1e-12 { me } else { unit(n) }
-        })).collect()
+        let is_stone = matches!(self.material.of, "granite" | "basalt" | "slate" | "sandstone" | "limestone");
+        let chamfer_lim = if self.material.of != "crystal" && !is_stone && crease >= 35.0 { 50.0_f64.to_radians().cos() } else { lim };
+        let mut out: Vec<[V3; 3]> = vec![[[0.0; 3]; 3]; self.t.len()];
+        let mut parent: Vec<usize> = Vec::new();
+        let mut sum: Vec<V3> = Vec::new();
+        for (vk, inc) in at.iter().enumerate() {
+            let m = inc.len();
+            if m == 0 { continue; }
+            let k = vk as u32;
+            if m == 1 {
+                let ti = inc[0] as usize;
+                let slot = self.t[ti].iter().position(|&x| x == k).unwrap();
+                out[ti][slot] = face[ti];
+                continue;
+            }
+            parent.clear();
+            parent.extend(0..m);
+            let find = |par: &mut [usize], mut x: usize| {
+                while par[x] != x {
+                    par[x] = par[par[x]];
+                    x = par[x];
+                }
+                x
+            };
+            let mut hard_flat: Vec<(usize, usize)> = Vec::new();
+            if !is_stone {
+                for a in 0..m {
+                    let ti = inc[a] as usize;
+                    let t = self.t[ti];
+                    let slot = t.iter().position(|&x| x == k).unwrap();
+                    let v_next = t[(slot + 1) % 3];
+                    let v_prev = t[(slot + 2) % 3];
+                    for twin_key in [(v_next, k), (k, v_prev)] {
+                        let Some(&tj) = edge.get(&twin_key) else { continue };
+                        if tj == ti || flat[ti] == flat[tj] { continue; }
+                        if dot(face[ti], face[tj]) <= lim {
+                            let pair = (flat[ti].min(flat[tj]), flat[ti].max(flat[tj]));
+                            if !hard_flat.contains(&pair) {
+                                hard_flat.push(pair);
+                            }
+                        }
+                    }
+                }
+            }
+            for a in 0..m {
+                let ti = inc[a] as usize;
+                let t = self.t[ti];
+                let slot = t.iter().position(|&x| x == k).unwrap();
+                let v_next = t[(slot + 1) % 3];
+                let v_prev = t[(slot + 2) % 3];
+                for twin_key in [(v_next, k), (k, v_prev)] {
+                    let Some(&tj) = edge.get(&twin_key) else { continue };
+                    if tj == ti || dot(face[ti], face[tj]) <= lim { continue; }
+                    if let Some(b) = inc.iter().position(|&x| x as usize == tj) {
+                        let ra = find(&mut parent, a);
+                        let rb = find(&mut parent, b);
+                        if ra != rb {
+                            // Do not transitively bridge across a crease between flat face groups (e.g. narrow cut_rect corner slivers).
+                            let mut crosses_hard = false;
+                            if !hard_flat.is_empty() {
+                                'check: for x in 0..m {
+                                    if find(&mut parent, x) != ra { continue; }
+                                    let fx = flat[inc[x] as usize];
+                                    for y in 0..m {
+                                        if find(&mut parent, y) != rb { continue; }
+                                        let fy = flat[inc[y] as usize];
+                                        if fx == fy { continue; }
+                                        let pair = (fx.min(fy), fx.max(fy));
+                                        if hard_flat.contains(&pair) {
+                                            crosses_hard = true;
+                                            break 'check;
+                                        }
+                                    }
+                                }
+                            }
+                            if !crosses_hard {
+                                parent[ra.max(rb)] = ra.min(rb);
+                            }
+                        }
+                    }
+                }
+            }
+            sum.clear();
+            sum.resize(m, [0.0; 3]);
+            for a in 0..m {
+                let r = find(&mut parent, a);
+                let ti = inc[a] as usize;
+                sum[r] = add(sum[r], mul(face[ti], corner(ti, k)));
+            }
+            for a in 0..m {
+                let r = find(&mut parent, a);
+                let ti = inc[a] as usize;
+                let mut s = sum[r];
+                // Blend adjacent narrow chamfers (up to 50 deg) locally without transitively welding opposite wide faces.
+                if chamfer_lim < lim {
+                    let me = face[ti];
+                    let gi = flat[ti];
+                    for b in 0..m {
+                        let rb = find(&mut parent, b);
+                        if rb == r { continue; }
+                        let tj = inc[b] as usize;
+                        let dp = dot(face[tj], me);
+                        if dp <= lim && dp > chamfer_lim && (width_g[gi] < 12.0 || width_g[flat[tj]] < 12.0) {
+                            s = add(s, mul(face[tj], corner(tj, k)));
+                        }
+                    }
+                }
+                let gn = if len(s) < 1e-12 { face[inc[r] as usize] } else { unit(s) };
+                let slot = self.t[ti].iter().position(|&x| x == k).unwrap();
+                out[ti][slot] = gn;
+            }
+        }
+        out
     }
 }
 
@@ -1418,5 +1552,63 @@ mod shading_tests {
         assert_eq!(sn["extras"]["size_mm"], json!([120.0, 40.0]));
         assert_eq!(sn["extras"]["taken_mm"], json!([[-20.0, -10.0, 20.0, 10.0]]));
         assert_eq!(doc["asset"]["extras"]["affinity_traces"][0]["bolt_margin_mm"], json!([37.0, 39.0]));
+    }
+
+    #[test]
+    fn narrow_chamfer_smooths_up_to_50_deg_while_90_and_wide_facets_stay_hard() {
+        // 1. 100x100x100 box with a 4 mm 45-degree chamfer on top edge: narrow strip (<12 mm) blends normals.
+        let ch = Part::loft("bev", FITTING, &[
+            (cut_rect(100.0, 100.0, 0.0), 0.0),
+            (cut_rect(100.0, 100.0, 0.0), 96.0),
+            (cut_rect(92.0, 92.0, 0.0), 100.0),
+        ]);
+        let ns = ch.normals();
+        let mut saw_blended = false;
+        for (i, t) in ch.t.iter().enumerate() {
+            let [a, b, c] = t.map(|idx| ch.v[idx as usize]);
+            let fn_ = unit(cross(sub(b, a), sub(c, a)));
+            if fn_[2] > 0.99 {
+                for &vn in &ns[i] {
+                    let ang = dot(vn, fn_).clamp(-1.0, 1.0).acos().to_degrees();
+                    if ang > 0.1 {
+                        assert!(ang < 15.0, "chamfer blend pulled large face normal too far: {ang:.2} deg");
+                        saw_blended = true;
+                    }
+                }
+            }
+        }
+        assert!(saw_blended, "expected narrow 4mm 45-deg chamfer to smoothly blend adjacent top-face vertex normals");
+
+        // 2. Unbeveled 90-degree box keeps strictly orthogonal hard normals (dot == 0.0).
+        let sq = vec![[-50.0, -50.0], [50.0, -50.0], [50.0, 50.0], [-50.0, 50.0]];
+        let bx = Part::loft("box", FITTING, &[
+            (sq.clone(), 0.0),
+            (sq, 100.0),
+        ]);
+        let bns = bx.normals();
+        for (i, t) in bx.t.iter().enumerate() {
+            let [a, b, c] = t.map(|idx| bx.v[idx as usize]);
+            let fn_ = unit(cross(sub(b, a), sub(c, a)));
+            for &vn in &bns[i] {
+                assert!(dot(vn, fn_) > 0.9999, "unbeveled 90-deg box corner should stay hard");
+            }
+        }
+
+        // 3. Wide 40 mm 45-degree roof facet stays crisp (width_g >= 12 mm).
+        let roof = Part::loft("roof", FITTING, &[
+            (cut_rect(160.0, 160.0, 0.0), 0.0),
+            (cut_rect(160.0, 160.0, 0.0), 120.0),
+            (cut_rect(80.0, 80.0, 0.0), 160.0),
+        ]);
+        let rns = roof.normals();
+        for (i, t) in roof.t.iter().enumerate() {
+            let [a, b, c] = t.map(|idx| roof.v[idx as usize]);
+            let fn_ = unit(cross(sub(b, a), sub(c, a)));
+            if fn_[2] > 0.99 {
+                for &vn in &rns[i] {
+                    assert!(dot(vn, fn_) > 0.9999, "wide 40mm 45-deg facet must keep hard crease normal");
+                }
+            }
+        }
     }
 }

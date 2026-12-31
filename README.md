@@ -29,7 +29,7 @@ generators are Rhai scripts, loaded on every call, so a construction rule change
 ## Quickstart
 
 ```sh
-cargo build --release
+cargo build --release --features gpu   # GPU workstations (wgpu MSAA/shadows/SSAO); omit --features gpu on headless CI
 gen3d list                                   # list available generators
 gen3d catalog [--role r] [--kind k]          # structured discovery: roles, kinds, ports, sites, kit modules
 gen3d standards                              # canonical ergonomics, modular grid, and art-style proportion curves
@@ -62,13 +62,13 @@ Symlink or copy the folders into your agent's skills directory (for example `.cl
 
 | Path | What |
 |---|---|
-| `crates/shape` | meshes, booleans, polygon extrude/profile sweep/spline loft/fluted lathe/punched shell/fin bank/mitered frame/mirror, organic/fabric kernels (`K6`–`K8`), extruded 3D signage glyphs (`K9` `text_mesh`), 2D `Port` footprint/bolt-backing & measured surface clearance validators, `SITE_*`/`PORT_*`/`affinity_traces` GLB export, oriented `gen3d.collision/1` sidecars, UVs, style/palette-atlas export, checks, glTF and STL |
+| `crates/shape` | meshes, booleans, polygon extrude/profile sweep/spline loft/fluted lathe/punched shell/fin bank/mitered frame/mirror, organic/fabric kernels (`K6`–`K8`), procedural rock primitive/measurements/pruning/two-rock connectors (`rock.rs`, `sdf.rs`), extruded 3D signage glyphs (`K9` `text_mesh`), 2D `Port` footprint/bolt-backing & measured surface clearance validators, `SITE_*`/`PORT_*`/`affinity_traces` GLB export, oriented `gen3d.collision/1` sidecars, UVs, style/palette-atlas export, checks, glTF and STL |
 | `crates/gen-*` | Rust generators; `gen-script` runs the Rhai ones |
 | `crates/gen3d` | CLI program, scenes, slots, and cuts |
 | `scripts/` | Rhai generators and private `_*.rhai` construction kits |
 | `packs/` | declarative asset-pack manifests built by `gen3d pack` |
 | `crates/gen3d/tests/proto/` | stand-in fixtures used only by compose tests (not public generators) |
-| `review/` | bake a model and render review sheets (`BAKED <size>` for realistic PBR, `ATLAS <size>` for palette-atlas styled/cartoony). Includes content-addressed stage cache (`--no-cache`), scoped hardware UV reuse (`uv_dedup.py`, `--no-hardware-uv-reuse`), `GEN3D_WEAR_MAX_SIZE` (default `1024`) gutter-padded wear acceleration, and tiling `TEXCOORD_1` micro-detail PBR (`micro_detail.py`, `--no-micro-detail`). `studio.sh --room pale|dark|auto|studio|night` (`studio` HDRI softboxes, `night` HDRI with warm amber key / cool cyan fill / magenta rim). `test_metal.py` checks metal and glass through the bake |
+| `review/` | bake a model and render review sheets (`BAKED <size>` for realistic PBR, `ATLAS <size>` for palette-atlas styled/cartoony). Includes content-addressed stage cache (`--no-cache`), scoped hardware UV reuse (`uv_dedup.py`, `--no-hardware-uv-reuse`), `GEN3D_WEAR_MAX_SIZE` (default `1024`) gutter-padded wear acceleration with high-res FFT upsampling, per-piece 3D solid-wood grain/knots/checks/end-grain (`solid_wood.py`), binary metallic & 35 mm world-space AO baking (`bake.py`, `--size 0` auto up to `4096`), and calibrated tiling `TEXCOORD_1` micro-detail PBR (`micro_detail.py`, `--no-micro-detail`, incl. `mill_scale`). `studio.sh --room pale|dark|auto|studio|hero|night` (`hero` uses dark diffuse stage, glossy-only `studio.exr`, 3 strip lights, 85 mm lens, 256 samples; `studio` HDRI softboxes; `night` HDRI with warm amber key / cool cyan fill / magenta rim). `test_metal.py` checks metal and glass through the bake |
 | `docs/slots.md` | design of slots, joins, runs, struts, live Affinity System (`D-47`), trace export, and Draft-1 ergonomics |
 | `docs/standing-rules.md` | project conventions and verification rules |
 | `agents/` | cross-harness agent role definitions (`gen3d-architect`, `gen3d-coder`, `gen3d-tester`) |

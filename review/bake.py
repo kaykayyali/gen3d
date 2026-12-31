@@ -33,7 +33,7 @@ sys.path.insert(0, str(SKILL))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import glb, tc  # noqa: E402
 import scrape, wear  # noqa: E402  (numpy and scipy, as the skill's own scrape.py)
-import micro_detail, uv_dedup  # noqa: E402
+import micro_detail, solid_wood, uv_dedup  # noqa: E402
 
 KEPT = ("scratches", "crevices", "grime", "oil", "dust", "stains", "watermarks")   # material + AO cavity marks
 MARK_DEFAULTS = {
@@ -117,6 +117,12 @@ def finishes(mats, scene_mats, worn):
                      ("roughness", pbr.get("roughnessFactor", 1.0)),
                      ("metallic", pbr.get("metallicFactor", 1.0))):
             f.setdefault(k, v)
+        if not (s and "finish" in s):
+            cls_bin = (f.get("class") or "").lower()
+            if cls_bin in ("paint", "wood", "polymer", "rubber", "textile", "paper", "concrete", "stone", "foliage", "optical", "mineral"):
+                f["metallic"] = 0.0
+            elif cls_bin in ("ferrous", "anodized", "nonferrous") and 0.25 <= float(f["metallic"]) < 0.85:
+                f["metallic"] = 1.0
         if not f.get("class") and not f.get("made_of") and (is_emissive or is_transmissive):
             f["class"] = "optical"
             f["corrosion"] = False
@@ -148,18 +154,19 @@ def finishes(mats, scene_mats, worn):
                 made_l = (f.get("made_of") or "").lower()
                 only_explicit_dirt = cls_l in ("foliage", "mineral", "optical") or made_l in ("foliage", "leaf_broad", "needle_evergreen", "crystal")
                 chip_amt = max(_amt(w.get("edges", 0.0)), _amt(w.get("chips", 0.0)))
-                if "dirt" in w:
-                    dirt_amt = _amt(w["dirt"])
-                elif only_explicit_dirt:
+                if only_explicit_dirt and "dirt" not in w:
                     dirt_amt = 0.0
                 else:
-                    dirt_amt = max(_amt(w.get("crevices", 0.0)), _amt(w.get("grime", 0.0)), _amt(w.get("dust", 0.0)))
+                    dirt_amt = max(_amt(w.get("dirt", 0.0)), 0.75 * _amt(w.get("crevices", 0.0)), 0.60 * _amt(w.get("grime", 0.0)))
                 polish_amt = _amt(w["polish"]) if "polish" in w else max(_amt(w.get("edges", 0.0)), _amt(w.get("scratches", 0.0)), 0.35 if any(x in w for x in ("edges", "scratches", "crevices", "dirt")) else 0.0)
+                is_primer_under = (f.get("under") or "").lower() == "primer"
                 for k in LAYERS[st]:
                     if k in w:
                         wear_out[k] = _amt(w[k])
-                    elif k in ("bare", "rim"):
-                        wear_out[k] = chip_amt
+                    elif k == "bare":
+                        wear_out[k] = 0.0 if st in ("anodized", "steel") else chip_amt
+                    elif k == "rim":
+                        wear_out[k] = chip_amt if is_primer_under else 0.0
                     elif k == "rust":
                         wear_out[k] = _amt(w.get("rust", 0.0))
                     elif k == "stain":
@@ -197,7 +204,9 @@ def stuff(f):
         return "optical"
     if cls == "ferrous":
         return "steel" if _is_corroding(f) else "metal"
-    if cls in ("nonferrous", "anodized"):
+    if cls == "anodized" or made in ("anodized_aluminum", "anodized"):
+        return "anodized"
+    if cls == "nonferrous":
         return "metal"
     if cls == "paint":
         if f.get("under"):
@@ -219,12 +228,13 @@ def stuff(f):
 
 
 # kind of wear -> colour, roughness, metalness, opacity, step in the surface; bottom layer first
-BARE, RUST, DIRT = ("#3a342f", 0.6, 0.55, 1.0, -0.004), ("#5e2b11", 0.92, 0.0, 0.88, -0.004), ("#241c13", 0.9, 0.0, 0.8, 0.0)
-FILM = (*DIRT[:3], 0.42, 0.0)      # on bare metal dirt is a film: the metal still shows through (test_metal.py)
+BARE, RUST, DIRT = ("#7c8288", 0.34, 1.0, 1.0, -0.004), ("#5e2b11", 0.92, 0.0, 0.94, -0.004), ("#241c13", 0.9, 0.0, 0.92, 0.0)
+FILM = ("#3d342b", 0.92, 0.0, 0.78, 0.0)      # thin cavity film: multiplied onto baseColor, metallic untouched
 STAIN = ("stained", 0.75, 0.0, 0.75, 0.0)      # the paint itself, browned: tan on cream, dark on red
-LAYERS = {"paint": {"stain": STAIN, "rim": ("#6e7276", 0.72, 0.1, 0.75, -0.002), "rust": RUST, "bare": BARE, "dirt": ("#3a2614", 0.9, 0.0, 0.75, 0.0)},
-          "paint_clean": {"stain": STAIN, "rim": ("#6e7276", 0.72, 0.1, 0.75, -0.002), "bare": BARE, "dirt": ("#3a2614", 0.9, 0.0, 0.75, 0.0)},
-          "steel": {"polish": (None, 0.32, 1.0, 0.48, 0.0), "rust": RUST, "dirt": FILM},
+LAYERS = {"paint": {"stain": STAIN, "rim": ("#6e7276", 0.72, 0.0, 0.75, -0.002), "rust": RUST, "bare": BARE, "dirt": ("#3a2614", 0.9, 0.0, 0.90, 0.0)},
+          "paint_clean": {"stain": STAIN, "rim": ("#6e7276", 0.72, 0.0, 0.75, -0.002), "bare": BARE, "dirt": ("#3a2614", 0.9, 0.0, 0.90, 0.0)},
+          "steel": {"bare": ("#7c8288", 0.32, 1.0, 0.0, 0.0), "polish": (None, 0.28, 1.0, 0.55, 0.0), "rust": RUST, "dirt": FILM},
+          "anodized": {"bare": ("#cfd5dc", 0.28, 1.0, 0.0, 0.0), "polish": ("#d4dae0", 0.28, 1.0, 0.92, -0.001), "dirt": FILM},
           "metal": {"polish": (None, 0.25, 1.0, 0.62, 0.0), "dirt": FILM},
           "optical": {},
           "other": {"dirt": DIRT}}
@@ -333,6 +343,12 @@ def _auto_lay(p, mat_info, reach):
 def on_last_effect(run):
     """Session.run, where the effect "@last" is the one the step before it made: its number is not known beforehand."""
     def step(self, cid, params, *a, **k):
+        if cid == "bake.run":
+            self.call("command.run", {"id": "bake.settings", "params": {"ts": "all", "patch": {"maps": {"ao": {"parameters": {"rays": {"max_distance": 0.035, "relative_to_bounding_box": False}}}}}}}, 120)
+        if isinstance(params, dict) and isinstance(params.get("image"), dict) and "_import_path" in params["image"]:
+            got_imp = self.call("resource.import", {"path": params["image"]["_import_path"]}, 300)
+            res_name = got_imp.get("name") or got_imp["resources"][0]
+            params = {**params, "image": res_name}
         if params.get("effect") == "@last": params = {**params, "effect": self.last_effect}
         got = run(self, cid, params, *a, **k)
         if isinstance(got, dict) and got.get("effect") is not None: self.last_effect = got["effect"]
@@ -344,19 +360,23 @@ def _luminance(rgb):
     return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
 
 
-def grained(reach, lay_by_mat=None):
+def grained(reach, lay_by_mat=None, wood_maps=None):
     """tc.py's layers with a recipe's `bump` and `vary` put between the base and the wear. The patterns are laid through the
     model from three sides, not along its UVs, so they cross a seam unbroken and are as large as the recipe says on every part.
     A pattern may say how it is laid instead ("lay", the settings of TextureCraft's layer.fill.projection): the grain of a
     barrel's staves runs along them only when it goes round the barrel (cylindrical), whatever side is looked at.
     Vertical poles and beams automatically rotate directional `woodGrain` and `brushed` patterns along their elongation axis.
+    When `wood_maps` provides per-piece 3D solid-wood UV PNGs, those replace flat triplanar `woodGrain` base/vary layers.
     reach: half the model's diagonal in mm, the size TextureCraft gives one mark at scale 1."""
     plain = tc.layer_steps
     lay_by_mat = lay_by_mat or {}
+    wood_maps = wood_maps or {}
     def steps(f, base_dir, work, scraped=None):
         bare = {k: v for k, v in f.items() if k != "wear"}
         out = plain(bare, base_dir, work)
-        mat_info = lay_by_mat.get(f.get("_mat_name", ""))
+        mat_name = f.get("_mat_name", "")
+        mat_info = lay_by_mat.get(mat_name)
+        wmaps = wood_maps.get(mat_name)
         made_l = (f.get("made_of") or "").lower()
         cls_l = (f.get("class") or "").lower()
 
@@ -373,18 +393,93 @@ def grained(reach, lay_by_mat=None):
 
         b = f.get("bump")
         is_wood_base = (not f.get("base")) and (cls_l == "wood" or made_l in ("wood", "sealed_hardwood"))
-        if is_wood_base:
-            w_mm = (b or {}).get("mm", 42)
+        is_stone_base = (not f.get("base")) and (cls_l == "stone" or made_l in ("granite", "basalt", "slate", "sandstone", "limestone"))
+        if wmaps:
+            out.append(("layer.fill.set", {"channel": "baseColor", "image": {"_import_path": Path(wmaps["baseColor"]).name}}))
+            out.append(("layer.fill.set", {"channel": "roughness", "image": {"_import_path": Path(wmaps["roughness"]).name}}))
+            out.append(("layer.fill.set", {"channel": "height", "image": {"_import_path": Path(wmaps["height"]).name}, "low": -0.075, "high": 0.015}))
+            out.append(("layer.fill.projection", {"projection": "uv"}))
+        elif is_wood_base:
+            w_mm = (b or {}).get("mm", 48)
             wlay = _auto_lay({"pattern": "woodGrain", "mm": w_mm}, mat_info, reach)
-            wpat = {"procedural": "Wood grain", "scale": 1.0} if wlay.get("projection") == "cylindrical" else pattern({"pattern": "woodGrain", "mm": w_mm})
-            c_lo = [round(max(0.0, x * 0.48), 4) for x in f["color"]]
-            c_hi = [round(min(1.0, x * 1.24), 4) for x in f["color"]]
-            r_lo = round(min(1.0, f["roughness"] + 0.10), 4)
-            r_hi = round(max(0.20, f["roughness"] - 0.12), 4)
-            out.append(("layer.fill.set", {"channel": "baseColor", **wpat, "low": c_lo, "high": c_hi, "contrast": 0.82}))
-            out.append(("layer.fill.set", {"channel": "roughness", **wpat, "low": r_lo, "high": r_hi, "contrast": 0.78}))
-            out.append(("layer.fill.set", {"channel": "height", **wpat, "low": -0.016, "high": 0.0, "contrast": 0.75}))
+            if wlay.get("projection") == "cylindrical":
+                wpat = {"procedural": "Wood grain", "scale": 1.0}
+            else:
+                wsc = max(1.5, min(11.0, round(reach / max(w_mm * 4.2, 150.0), 3)))
+                wpat = {"procedural": "woodGrain", "scale": wsc}
+            c_lo = [round(max(0.0, x * 0.24), 4) for x in f["color"]]
+            c_hi = [round(min(1.0, x * 1.34), 4) for x in f["color"]]
+            r_lo = round(min(1.0, f["roughness"] + 0.14), 4)
+            r_hi = round(max(0.24, f["roughness"] - 0.10), 4)
+            out.append(("layer.fill.set", {"channel": "baseColor", **wpat, "low": c_lo, "high": c_hi, "contrast": 0.90}))
+            out.append(("layer.fill.set", {"channel": "roughness", **wpat, "low": r_lo, "high": r_hi, "contrast": 0.82}))
+            out.append(("layer.fill.set", {"channel": "height", **wpat, "low": -0.024, "high": 0.004, "contrast": 0.85}))
             out.append(("layer.fill.projection", {"projection": "triplanar", **wlay}))
+        elif is_stone_base:
+            # Multi-layer geological stone PBR: mineral grunge gradient + horizontal world-space strata
+            # (glTF Y-up) + deep AO crevice darkening + fractured edge highlights + top dust / basal damp.
+            bc = f["color"]
+            def _tint(gains):
+                return [round(max(0.0, min(1.0, c * g)), 4) for c, g in zip(bc, gains)]
+
+            if made_l == "sandstone":
+                mineral_colors = [_tint((0.34, 0.28, 0.22)), _tint((0.68, 0.56, 0.46)), _tint((1.00, 1.00, 1.00)), _tint((1.30, 1.18, 0.96)), _tint((1.55, 1.44, 1.26))]
+                strata_colors = [_tint((0.30, 0.22, 0.18)), _tint((0.70, 0.52, 0.40)), _tint((1.05, 0.98, 0.90)), _tint((1.38, 1.26, 1.08))]
+                strata_op = 0.65
+                dust_col = [0.42, 0.30, 0.19]
+            else:
+                mineral_colors = [_tint((0.36, 0.36, 0.38)), _tint((0.70, 0.70, 0.72)), _tint((1.00, 1.00, 1.00)), _tint((1.30, 1.32, 1.34)), _tint((1.56, 1.56, 1.58))]
+                strata_colors = [_tint((0.32, 0.32, 0.34)), _tint((0.68, 0.68, 0.70)), _tint((1.04, 1.04, 1.05)), _tint((1.36, 1.36, 1.38))]
+                strata_op = 0.62 if made_l in ("limestone", "slate") else 0.32
+                dust_col = [0.34, 0.32, 0.28]
+
+            base_sc = max(1.0, min(64.0, round(reach / 380.0, 3)))
+            h_sc = max(1.0, min(64.0, round(reach / 240.0, 3)))
+            strata_sc = max(1.0, min(32.0, round(reach / 520.0, 3)))
+            r_lo = round(max(0.54, f["roughness"] - 0.24), 4)
+            r_hi = round(min(0.97, f["roughness"] + 0.08), 4)
+
+            # 1. Base mineral rock fill (color gradient + real roughness contrast + organic height)
+            out.append(("layer.fill.set", {"channel": "baseColor", "procedural": "grunge", "scale": base_sc, "contrast": 0.55, "colors": mineral_colors}))
+            out.append(("layer.fill.set", {"channel": "roughness", "procedural": "grunge", "scale": base_sc, "low": r_lo, "high": r_hi, "contrast": 0.72}))
+            out.append(("layer.fill.set", {"channel": "height", "procedural": "grunge", "scale": h_sc, "low": -0.022, "high": 0.022, "contrast": 0.65}))
+            out.append(("layer.fill.projection", {"projection": "triplanar", "sharpness": 8.0}))
+
+            # 2. World-space horizontal sedimentary strata bands (glTF Y-up -> compress Y)
+            out += [
+                ("layer.add.fill", {"name": "rock_strata", "color": bc, "roughness": min(0.96, round(f["roughness"] + 0.04, 4)), "metallic": 0.0}),
+                ("layer.fill.set", {"channel": "baseColor", "procedural": "clouds", "scale": strata_sc, "contrast": 0.68, "colors": strata_colors}),
+                ("layer.fill.set", {"channel": "height", "procedural": "clouds", "scale": strata_sc, "low": -0.014, "high": 0.012, "contrast": 0.62}),
+                ("layer.fill.projection", {"projection": "triplanar", "projectorScale": [0.22, 2.8, 0.22], "sharpness": 6.0}),
+                ("layer.blend", {"channel": "all", "opacity": strata_op}),
+            ]
+
+            # 3. Deep crevice & undercut AO darkening
+            crev_col = _tint((0.20, 0.18, 0.16))
+            out += [
+                ("layer.add.fill", {"name": "rock_crevices", "color": crev_col, "roughness": 0.96, "metallic": 0.0}),
+                ("_mask", [("effect.add.generator", {"generator": "ambientOcclusion", "sectionInvert": True, "sectionContrast": 0.62, "sectionBalance": 0.48})]),
+                ("layer.blend", {"channel": "all", "opacity": 0.80}),
+            ]
+
+            # 4. Fractured ridge & ledge edge highlights
+            edge_col = _tint((1.45, 1.42, 1.38))
+            out += [
+                ("layer.add.fill", {"name": "rock_edges", "color": edge_col, "roughness": 0.66, "metallic": 0.0}),
+                ("_mask", [("effect.add.generator", {"generator": "curvature", "mode": "edges", "sectionContrast": 0.52})]),
+                ("layer.blend", {"channel": "all", "opacity": 0.40}),
+            ]
+
+            # 5. Upward-facing dust + ground-base damp darkening
+            damp_col = _tint((0.36, 0.34, 0.32))
+            out += [
+                ("layer.add.fill", {"name": "rock_top_dust", "color": dust_col, "roughness": 0.97, "metallic": 0.0}),
+                ("_mask", [("effect.add.generator", {"generator": "direction"})]),
+                ("layer.blend", {"channel": "all", "opacity": 0.25}),
+                ("layer.add.fill", {"name": "rock_base_damp", "color": damp_col, "roughness": 0.62, "metallic": 0.0}),
+                ("_mask", [("effect.add.generator", {"generator": "3dLinearGradient", "gradientStart": [0.5, 0.0, 0.5], "gradientEnd": [0.5, 0.42, 0.5], "invert": True})]),
+                ("layer.blend", {"channel": "all", "opacity": 0.30}),
+            ]
         elif b:
             a = min(0.035, b.get("amount", 0.2) * 0.036)
             blay = _auto_lay(b, mat_info, reach)
@@ -395,12 +490,20 @@ def grained(reach, lay_by_mat=None):
                 out.append(("layer.fill.set", {"channel": "height", **bpat, "low": round(-a, 5), "high": round(a, 5)}))
             out.append(("layer.fill.projection", {"projection": "triplanar", **blay}))
         min_rough = max(0.88, f["roughness"] - 0.04) if _is_textile(f) else 0.04
-        for i, p in enumerate(f.get("vary") or []):
+        for i, p in enumerate(([] if is_stone_base else (f.get("vary") or []))):
+            if wmaps and p.get("pattern") == "woodGrain":
+                continue
             c = [max(0.0, min(1.0, x * p.get("shade", 1.0))) for x in f["color"]]
             r = max(min_rough, min(1.0, f["roughness"] + p.get("rough", 0.0)))
             play = _auto_lay(p, mat_info, reach)
             # Cylindrical projection takes explicit `tiling`; keep `scale: 1.0` so scale never multiplies tiling into Moire.
-            ppat = {"procedural": tc_proc_name(p["pattern"]), "scale": 1.0} if play.get("projection") == "cylindrical" else pattern(p)
+            if play.get("projection") == "cylindrical":
+                ppat = {"procedural": tc_proc_name(p["pattern"]), "scale": 1.0}
+            elif p["pattern"] == "woodGrain":
+                wsc = max(1.5, min(14.0, round(reach / max(p["mm"] * 3.8, 120.0), 3)))
+                ppat = {"procedural": tc_proc_name(p["pattern"]), "scale": wsc}
+            else:
+                ppat = pattern(p)
             mask_contrast = 0.78 if p["pattern"] == "woodGrain" else (0.58 if ppat["procedural"] == "Voronoi" else 0.35)
             auto_scan = ([("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": 0.50, "contrast": 0.52})]
                          if p["pattern"] == "woodGrain" and not p.get("patchy") else [])
@@ -410,8 +513,14 @@ def grained(reach, lay_by_mat=None):
                                *auto_scan,
                                *([("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": 0.58, "contrast": p["patchy"]})] if p.get("patchy") else [])]),
                     ("layer.blend", {"channel": "all", "opacity": p.get("amount", 0.3)})]
+            if wmaps:
+                out.append(("layer.blending.set", {"channels": {
+                    "baseColor": {"mode": "multiply", "opacity": round(p.get("amount", 0.3) * 0.55, 3)},
+                    "roughness": {"mode": "normal", "opacity": round(p.get("amount", 0.3), 3)},
+                    "metallic": {"opacity": 0.0},
+                }}))
         st = stuff(f)
-        dark_casting = made_l in ("cast_iron", "forged_steel") or (st == "steel" and _luminance(f["color"]) < 0.22)
+        dark_casting = made_l in ("cast_iron", "forged_steel")
         for kind, (color, rough, metal, opacity, step) in LAYERS[st].items():      # wear.py's pictures
             w_amt = float((f.get("wear") or {}).get(kind, 0.0))
             if w_amt <= 0.0 or kind not in (scraped or {}): continue
@@ -435,23 +544,44 @@ def grained(reach, lay_by_mat=None):
             if kind == "rust" and dark_casting:
                 # Localized pinpoint iron-oxide tarnish rather than broad smeared orange clouds.
                 eff_opacity = min(eff_opacity, 0.45)
+            layer_mask = [("effect.add.fill", {"target": "mask", "image": scraped[kind]})]
+            if kind == "rust" and not dark_casting:
+                layer_mask.append(("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": round(0.54 + 0.22 * (1.0 - w_amt), 3), "contrast": 0.99}))
+                eff_opacity = 1.0
             out += [("layer.add.fill", {"name": kind, "color": color, "roughness": max(min_rough, rough), "metallic": metal}),
                     *([("layer.fill.set", {"channel": "height", "value": step})] if step else []),
-                    ("_mask", [("effect.add.fill", {"target": "mask", "image": scraped[kind]})]), ("layer.blend", {"channel": "all", "opacity": round(eff_opacity, 3)})]
+                    ("_mask", layer_mask), ("layer.blend", {"channel": "all", "opacity": round(eff_opacity, 3)})]
+            if kind == "rust" and dark_casting:
+                out.append(("layer.blending.set", {"channels": {"metallic": {"opacity": 0.0}}}))
+            elif kind == "dirt" and st in ("steel", "anodized", "metal"):
+                out.append(("layer.blending.set", {"channels": {
+                    "baseColor": {"mode": "multiply", "opacity": round(eff_opacity, 3)},
+                    "roughness": {"mode": "normal", "opacity": round(min(0.85, eff_opacity), 3)},
+                    "metallic": {"opacity": 0.0},
+                }}))
+            elif kind == "dirt" and st == "wood" and wmaps:
+                out.append(("layer.blending.set", {"channels": {
+                    "baseColor": {"mode": "multiply", "opacity": round(0.55 * eff_opacity, 3)},
+                    "roughness": {"mode": "normal", "opacity": round(min(0.85, eff_opacity), 3)},
+                    "metallic": {"opacity": 0.0},
+                }}))
         is_metal = f["metallic"] > 0.5
-        def cut(at): return ("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": at, "contrast": 0.7})
+        def cut(at, con=0.7): return ("effect.add.filter", {"target": "mask", "filter": "histogramScan", "position": at, "contrast": con})
         for kind, w in (f.get("marks") or {}).items():
+            if is_stone_base and kind in ("crevices", "dust"):
+                continue
             a = w["amount"]
             if a <= 0.0: continue
+            if wmaps and kind in ("watermarks", "scratches"): continue
             def grain(p, mm=None): return ("effect.add.fill", {"target": "mask", "projection": "triplanar", "contrast": 0.3, **pattern({"pattern": p, "mm": mm or w.get("mm", 180)})})
-            mask = {"scratches": [grain("scratches")],
-                    "crevices": [("effect.add.generator", {"generator": "dirt", "level": 0.46, "softness": 0.20, "noise": 0.36, "contrast": 0.25})],
-                    "grime": [("effect.add.generator", {"generator": "dirt", "level": 0.36, "softness": 0.38, "noise": 0.48})],
-                    "dirt": [grain("grunge"), cut(0.35 + 0.3 * a)],
+            mask = {"scratches": [grain("scratches"), cut(0.12, 0.86)],
+                    "crevices": [("effect.add.generator", {"generator": "ambientOcclusion", "sectionInvert": True, "sectionContrast": 0.55})],
+                    "grime": [("effect.add.generator", {"generator": "ambientOcclusion", "sectionInvert": True, "sectionContrast": 0.35}), cut(0.28, 0.72)],
+                    "dirt": [grain("grunge"), cut(round(0.32 + 0.35 * (1.0 - a), 3), 0.99)],
                     "dust": [("effect.add.generator", {"generator": "direction"})],
                     "stains": [("effect.add.generator", {"generator": "drippingRust", "dripsAxis": "y", "rustSpreading": 0.15, "dripsIntensity": 0.8})],
-                    "rust": [("effect.add.generator", {"generator": "drippingRust", "dripsAxis": "y", "rustSpreading": round(0.15 + 0.4 * a, 3), "dripsIntensity": 1.0})],
-                    "watermarks": [grain("clouds"), cut(0.5), ("effect.add.filter", {"target": "mask", "filter": "edgeDetect"})],
+                    "rust": [("effect.add.generator", {"generator": "drippingRust", "dripsAxis": "y", "rustSpreading": round(0.15 + 0.4 * a, 3), "dripsIntensity": 1.0}), cut(round(0.32 + 0.35 * (1.0 - a), 3), 0.99)],
+                    "watermarks": [grain("clouds"), cut(0.5), ("effect.add.filter", {"target": "mask", "filter": "edgeDetect"}), cut(0.18, 0.80)],
                     "oil": [grain("clouds"), cut(0.15 + 0.25 * a)]}[kind]
             if kind == "scratches":
                 c = w.get("color", "under")
@@ -464,15 +594,23 @@ def grained(reach, lay_by_mat=None):
                 else:
                     col, rough, met = c, w.get("rough", def_rough), 0.0
             if kind == "crevices":
-                op = min(0.42, a * 0.60) if is_metal else min(0.88, a * 0.85)
+                op = min(0.82, a * 0.92)
             elif kind == "grime":
-                op = min(0.28, a * 0.45) if is_metal else min(0.65, a * 0.70)
+                op = min(0.28, a * 0.35)
+            elif kind in ("rust", "dirt"):
+                op = 1.0
             else:
-                op = min(1.0, a * (1.0 if kind in ("rust", "oil", "scratches") else 0.85))
+                op = min(1.0, a * (1.0 if kind in ("oil", "scratches") else 0.85))
             out += [("layer.add.fill", {"name": kind, "color": col, "roughness": max(min_rough, rough), "metallic": met}), ("_mask", mask),
                     ("layer.blend", {"channel": "all", "opacity": round(op, 3)})]
-            if is_metal and kind in ("crevices", "grime", "dust"):
-                out.append(("layer.blending.set", {"channels": {"metallic": {"opacity": round(min(0.25, a * 0.30), 3)}}}))
+            if kind in ("crevices", "grime", "oil", "stains"):
+                out.append(("layer.blending.set", {"channels": {
+                    "baseColor": {"mode": "multiply", "opacity": round(op, 3)},
+                    "roughness": {"mode": "normal", "opacity": round(min(0.85, op), 3)},
+                    "metallic": {"opacity": 0.0},
+                }}))
+            elif is_metal and kind in ("dust", "watermarks"):
+                out.append(("layer.blending.set", {"channels": {"metallic": {"opacity": 0.0}}}))
         return out
     return steps
 
@@ -566,6 +704,28 @@ def retarget(engine_glb, tc_glb, out, size, dedup_plan=None):
         m = wi[node]
         prims = []
         for p in mesh["primitives"]:
+            if "material" not in p or "NORMAL" not in p.get("attributes", {}) or "indices" not in p:
+                # Preserve non-textured collider primitives (-colonly) verbatim
+                q = dict(p)
+                def _copy_acc(ai):
+                    src_a = dict(ji["accessors"][ai])
+                    src_v = ji["bufferViews"][src_a["bufferView"]]
+                    bo = src_v.get("byteOffset", 0)
+                    raw = bi[bo:bo + src_v["byteLength"]]
+                    o = len(new); new.extend(raw)
+                    while len(new) % 4: new.append(0)
+                    nv = {"buffer": 0, "byteOffset": o, "byteLength": len(raw)}
+                    if "target" in src_v: nv["target"] = src_v["target"]
+                    if "byteStride" in src_v: nv["byteStride"] = src_v["byteStride"]
+                    views.append(nv)
+                    src_a["bufferView"] = len(views) - 1
+                    accs.append(src_a)
+                    return len(accs) - 1
+                q["attributes"] = {k: _copy_acc(a) for k, a in p["attributes"].items()}
+                if "indices" in p:
+                    q["indices"] = _copy_acc(p["indices"])
+                prims.append(q)
+                continue
             P, N, I = glb.get(ji, bi, p["attributes"]["POSITION"]), glb.get(ji, bi, p["attributes"]["NORMAL"]), glb.get(ji, bi, p["indices"])
             extras = [(k, glb.get(ji, bi, a), ji["accessors"][a]["type"]) for k, a in p["attributes"].items() if k not in ("POSITION", "NORMAL", "TEXCOORD_0")]
             mat = ji["materials"][p["material"]]["name"]
@@ -727,6 +887,8 @@ def feature_diagnostics(finishes_map, per_mm, size, micro_plan=None):
             }
     return {
         "macro_texels_per_mm": macro,
+        "wear_texels_per_mm": macro,
+        "micro_tile_texels_per_mm": {m: round(float(mp["texels_per_mm"]), 2) for m, mp in (micro_plan or {}).items()},
         "effective_detail_texels_per_mm": detail,
         "smallest_represented_feature_mm": smallest,
         "too_coarse": too_coarse,
@@ -742,6 +904,7 @@ def density(path):
         if "mesh" not in nd: continue
         m = glb.world(j)[ni]
         for p in j["meshes"][nd["mesh"]]["primitives"]:
+            if "material" not in p or "TEXCOORD_0" not in p.get("attributes", {}): continue
             P, U, I = (glb.get(j, b, x) for x in (p["attributes"]["POSITION"], p["attributes"]["TEXCOORD_0"], p["indices"]))
             W = [[sum(m[r][c] * v[c] for c in range(3)) for r in range(3)] for v in P]
             a = area.setdefault(j["materials"][p["material"]]["name"], [0.0, 0.0])
@@ -878,9 +1041,10 @@ def _run_bake(A):
     uv = work / "uv.glb"
     hw_reuse = not A.no_hardware_uv_reuse
 
-    # Stage A: content-addressed UV pack + optional hardware UV deduplication.
-    uv_code = [here / "bake.py", here / "uv_dedup.py", SKILL / "uv_pack.py", SKILL / "uv_report.py", SKILL / "glb.py"]
-    uv_key = _sha256_files([A.glb, *uv_code], {"exact_uv": bool(A.exact_uv), "hardware_uv_reuse": hw_reuse})
+    # Stage A: content-addressed UV pack + optional hardware UV deduplication + welded organic stone ABF++ unwrap.
+    uv_code = [here / "bake.py", here / "uv_dedup.py", here / "uv_organic.py", SKILL / "uv_pack.py", SKILL / "uv_report.py", SKILL / "glb.py"]
+    organic_uv = not getattr(A, "no_organic_uv", False)
+    uv_key = _sha256_files([A.glb, *uv_code], {"exact_uv": bool(A.exact_uv), "hardware_uv_reuse": hw_reuse, "organic_uv": organic_uv, "size": A.size or 2048})
     uv_cdir = cache_root / "uv" / uv_key[:2] / uv_key
     uv_meta = None
     if cache_enabled and (uv_cdir / "uv.glb").is_file() and (uv_cdir / "uv_meta.json").is_file():
@@ -900,9 +1064,38 @@ def _run_bake(A):
             dedup_plan = uv_dedup.prepare_pack_glb(A.glb, str(cand_in), glb)
             if dedup_plan.get("dedup_active"):
                 pack_in = cand_in
-        r = subprocess.run([sys.executable, str(SKILL / "uv_pack.py"), str(pack_in), str(uv), "--own", *(["--exact"] if A.exact_uv else [])], capture_output=True, text=True)
-        if r.returncode: sys.exit(r.stdout + r.stderr)
-        packed = json.loads(r.stdout.splitlines()[-1])
+        organic_mats = []
+        used_mats = set()
+        if organic_uv:
+            jp, _ = glb.read(pack_in)
+            fin_probe = finishes(jp.get("materials", []), scene.get("materials", {}), 0.5)
+            for nd in jp.get("nodes", []):
+                if "mesh" not in nd or (nd.get("name") or "").lower().endswith("-colonly"):
+                    continue
+                for pr in jp["meshes"][nd["mesh"]].get("primitives", []):
+                    mi = pr.get("material")
+                    if mi is not None:
+                        used_mats.add(jp["materials"][mi]["name"])
+            for mn in sorted(used_mats):
+                fp = fin_probe.get(mn) or {}
+                if (fp.get("class") or "").lower() == "stone" or (fp.get("made_of") or "").lower() in ("stone", "granite", "basalt", "slate", "sandstone", "limestone"):
+                    organic_mats.append(mn)
+        if organic_mats and set(organic_mats) >= used_mats:
+            org_cmd = [sys.executable, str(here / "uv_organic.py"), str(pack_in), str(uv), "--materials", ",".join(organic_mats), "--size", str(A.size or 2048), "--drop-colliders", *(["--exact"] if A.exact_uv else [])]
+            r = subprocess.run(org_cmd, capture_output=True, text=True)
+            if r.returncode: sys.exit(r.stdout + r.stderr)
+            packed = json.loads(r.stdout.splitlines()[-1])
+        else:
+            pack_dst = (work / "uv_tmp.glb") if organic_mats else uv
+            r = subprocess.run([sys.executable, str(SKILL / "uv_pack.py"), str(pack_in), str(pack_dst), "--own", *(["--exact"] if A.exact_uv else [])], capture_output=True, text=True)
+            if r.returncode: sys.exit(r.stdout + r.stderr)
+            packed = json.loads(r.stdout.splitlines()[-1])
+            if organic_mats:
+                org_cmd = [sys.executable, str(here / "uv_organic.py"), str(pack_dst), str(uv), "--materials", ",".join(organic_mats), "--size", str(A.size or 2048), "--drop-colliders", *(["--exact"] if A.exact_uv else [])]
+                r2 = subprocess.run(org_cmd, capture_output=True, text=True)
+                if r2.returncode: sys.exit(r2.stdout + r2.stderr)
+                org_rep = json.loads(r2.stdout.splitlines()[-1])
+                packed["organic_uv"] = org_rep.get("per_material", {})
         warning = packed.get("warning", "").replace("--exact", "--exact-uv")
         per_mm = density(uv)
         gate_size = A.size or next((n for n in (1024, 2048) if n * min(per_mm.values()) >= DENSITY), 4096)
@@ -997,7 +1190,7 @@ def _run_bake(A):
     fin = finishes(ji["materials"], scene.get("materials", {}), worn)
     micro_enabled = not A.no_micro_detail
     # Stage B: content-addressed TextureCraft bake + wear + retarget + tiling micro-detail injection.
-    bake_code = [here / "bake.py", here / "wear.py", here / "micro_detail.py", SKILL / "tc.py", SKILL / "scrape.py", SKILL / "glb.py"]
+    bake_code = [here / "bake.py", here / "wear.py", here / "solid_wood.py", here / "micro_detail.py", SKILL / "tc.py", SKILL / "scrape.py", SKILL / "glb.py"]
     bake_params = {
         "uv_key": uv_key,
         "fin": fin,
@@ -1025,7 +1218,10 @@ def _run_bake(A):
         for m_name, f_obj in fin.items():
             f_obj["_mat_name"] = m_name
         lay_by_mat = material_lay_axes(uv)
-        tc.layer_steps, seen, pictures = grained(half_diagonal(uv), lay_by_mat=lay_by_mat), {}, {}
+        tc_work = work / "tc"
+        tc_work.mkdir(parents=True, exist_ok=True)
+        wood_maps = solid_wood.generate_maps(str(uv), fin, tc_work, size=A.size)
+        tc.layer_steps, seen, pictures = grained(half_diagonal(uv), lay_by_mat=lay_by_mat, wood_maps=wood_maps), {}, {}
         def shaped(path, out_dir, size, amounts, seed=7):      # the skill asks kind by kind; the shape is read once
             if not any(only_kinds.values()):
                 return {}
@@ -1088,6 +1284,7 @@ def main():
     ap.add_argument("--no-cache", action="store_true", help="bypass the content-addressed stage cache")
     ap.add_argument("--no-hardware-uv-reuse", action="store_true", help="do not deduplicate repeated small hardware UVs before packing")
     ap.add_argument("--no-micro-detail", action="store_true", help="skip tiling micro-detail normal/roughness injection (TEXCOORD_1)")
+    ap.add_argument("--no-organic-uv", action="store_true", help="skip welded-topology ABF++ organic UV unwrapping for stone materials")
     ap.add_argument("--report", help="write bake report JSON atomically to this path")
     A = ap.parse_args()
     sys.exit(_run_bake(A))

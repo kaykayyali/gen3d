@@ -34,7 +34,7 @@ last-reviewed: 2026-12-30
    - Make Rust validators fail loudly with actionable `Err(String)` messages naming the offending metric and limit.
    - Merge rigid same-material parts cleanly so `not_merged` is empty and assemblies pass `shape::touch` connectivity (`assembly_connected`).
 
-4. **Verify sequentially** (one Cargo writer at a time on Windows; set `CARGO_INCREMENTAL=0` and pass `-j 4`):
+4. **Verify sequentially** (one Cargo writer at a time on Windows; set `CARGO_INCREMENTAL=0` and pass `-j 4`; build with `cargo build --release --features gpu` on GPU workstations — plain `cargo build --release` is only for headless/CPU-only CI, see `skills/gen3d-review/SKILL.md`):
    ```sh
    cargo test --test briefs
    cargo test --test sweep -- <generator>
