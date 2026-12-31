@@ -339,6 +339,37 @@ swept! {
             "material_kind": d.of(&["galv_steel", "cast_iron", "anodized_alu", "powder_coat"])
         })
     };
+    structural_frame "structural_frame" |d| {
+        let sec = d.of(&["lipped_channel", "c_channel", "i_girder", "box_tube", "timber_beam"]);
+        let prof = d.of(&["flat", "kickup_rear", "double_kickup", "dropped_belly"]);
+        let rh = d.f(110.0, 210.0);
+        let rw = d.f(52.0, 105.0);
+        let wt = if sec == "i_girder" { d.f(6.0, 12.0) } else { d.f(4.5, 9.0) };
+        let l = d.f(2200.0, 5600.0);
+        let gauge = d.f((rw + 460.0).max(620.0), 1320.0);
+        let kh = if prof == "flat" { 0.0 } else { d.f(35.0, 140.0) };
+        let ft = if l >= 2400.0 && gauge * 0.78 - rw >= 300.0 { d.of(&[0.0, 0.14, 0.22]) } else { 0.0 };
+        let xm = d.of(&["gusseted_channel", "tubular_k", "x_brace", "bolstered_timber"]);
+        let out_k = d.of(&["none", "body_perch", "side_flange", "anchor_tabs", "stake_pockets"]);
+        let op = if out_k == "none" { 0 } else { d.n(1, 3) };
+        let wh = if sec == "timber_beam" { 0 } else { d.n(0, 4) };
+        let wp = if sec == "timber_beam" { false } else { d.of(&[true, false]) };
+        let mat_k = if sec == "timber_beam" {
+            "oiled_timber"
+        } else {
+            d.of(&["ecoat_steel", "oxide_steel", "anodized_alloy"])
+        };
+        json!({
+            "length": l, "gauge": gauge, "rail_h": rh, "rail_w": rw, "wall_t": wt,
+            "section": sec, "profile": prof, "kickup_h": kh, "front_taper": ft,
+            "crossmembers": xm, "cradle": d.of(&[true, false]),
+            "front_end": d.of(&["bumper_horns", "splice_plate", "shackle_lugs", "a_tongue"]),
+            "rear_end": d.of(&["bumper_horns", "splice_plate", "shackle_lugs"]),
+            "outriggers": out_k, "outrigger_pairs": op,
+            "web_holes": wh, "web_pockets": wp, "fastener_m": d.of(&[8, 10, 12, 16]),
+            "material_kind": mat_k
+        })
+    };
     // Phase B2 cargo, mobility & frame sub-assemblies (D-14, D-15, D-10, D-11)
     caster_wheel "caster_wheel" |d| json!({"wheel_d": d.f(70.0, 280.0), "wheel_w": d.f(26.0, 74.0), "swivel_deg": d.f(0.0, 360.0), "brake": d.of(&[true, false]), "mount": d.of(&["plate", "stem"]), "wheel": d.of(&["spoked", "solid"])});
     pallet_skid "pallet_skid" |d| json!({"size": [d.f(650.0, 2200.0), d.f(650.0, 1500.0)], "height": d.f(115.0, 195.0), "material": d.of(&["timber", "steel"]), "runner": d.of(&["block", "stringer"])});
@@ -463,6 +494,11 @@ fn required_fixtures_succeed() {
         ("luminaire_head", json!({"body_kind": "flood_pod", "mount_kind": "flange_yoke", "optic_kind": "multi_lens", "guard_kind": "visor_hood", "fin_count": 9, "tilt_deg": -25, "mount_d": 120, "lit": true, "material_kind": "anodized_alu"}), &[]),
         ("luminaire_head", json!({"body_kind": "carriage_lantern", "mount_kind": "bail_eye", "optic_kind": "paned_glass", "guard_kind": "mullion_frame", "mount_d": 48, "lit": true, "material_kind": "cast_iron"}), &[]),
         ("luminaire_head", json!({"body_kind": "carriage_lantern", "mount_kind": "post_top", "optic_kind": "paned_glass", "guard_kind": "mullion_frame", "mount_d": 60, "lit": false, "material_kind": "cast_iron"}), &[]),
+        // structural_frame: 4 distinct genre archetypes (Step 2 v2)
+        ("structural_frame", json!({"length": 3900, "gauge": 920, "rail_h": 145, "rail_w": 68, "section": "lipped_channel", "profile": "double_kickup", "kickup_h": 135, "front_taper": 0.22, "crossmembers": "tubular_k", "cradle": true, "front_end": "bumper_horns", "rear_end": "bumper_horns", "outriggers": "body_perch", "outrigger_pairs": 2, "web_holes": 5, "web_pockets": true, "fastener_m": 10, "material_kind": "ecoat_steel"}), &[]),
+        ("structural_frame", json!({"length": 2650, "gauge": 1080, "rail_h": 185, "rail_w": 100, "wall_t": 12, "section": "i_girder", "profile": "flat", "kickup_h": 0, "crossmembers": "gusseted_channel", "cradle": true, "front_end": "shackle_lugs", "rear_end": "shackle_lugs", "outriggers": "anchor_tabs", "outrigger_pairs": 2, "web_holes": 0, "web_pockets": false, "fastener_m": 16, "material_kind": "oxide_steel"}), &[]),
+        ("structural_frame", json!({"length": 2750, "gauge": 860, "rail_h": 132, "rail_w": 74, "wall_t": 7, "section": "box_tube", "profile": "dropped_belly", "kickup_h": 195, "crossmembers": "x_brace", "cradle": true, "front_end": "splice_plate", "rear_end": "splice_plate", "outriggers": "side_flange", "outrigger_pairs": 2, "web_holes": 5, "web_pockets": true, "fastener_m": 10, "material_kind": "anodized_alloy"}), &[]),
+        ("structural_frame", json!({"length": 2750, "gauge": 1000, "rail_h": 172, "rail_w": 114, "wall_t": 8, "section": "timber_beam", "profile": "flat", "kickup_h": 0, "crossmembers": "bolstered_timber", "cradle": false, "front_end": "a_tongue", "rear_end": "bumper_horns", "outriggers": "stake_pockets", "outrigger_pairs": 3, "web_holes": 0, "web_pockets": false, "fastener_m": 12, "material_kind": "oiled_timber"}), &[]),
     ];
 
     let lanes = 4usize;

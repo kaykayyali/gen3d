@@ -14,7 +14,7 @@ Scope: 18 representative game-asset genres (~4,400+ low-poly archetypes) mapped 
 
 | Metric | Current State |
 |---|---|
-| **Public Rhai scripts (`scripts/*.rhai`, excluding `_*.rhai`)** | **95** generators (plus 7 private helper libraries: `_arch`, `_conn`, `_hardware`, `_lib`, `_rigging`, `_standards`, `_works`) |
+| **Public Rhai scripts (`scripts/*.rhai`, excluding `_*.rhai`)** | **96** generators (plus 7 private helper libraries: `_arch`, `_conn`, `_hardware`, `_lib`, `_rigging`, `_standards`, `_works`) |
 | **Rust core generators (`crates/gen-*`)** | **8** (`run`, `plate`, `turned`, `case`, `body`, `lamp`, `kit`, `mount`) |
 | **Shipped Phase 2 geometry kernels (`crates/shape/src/poly.rs`)** | `extrude` (concave + inner holes), `profile_sweep` (open/closed mitered), `loft_frames` (arbitrary 3D frames), `hollow_tube`, `mirrored` (winding/UV/Site/Port/Motion safe) |
 | **Shipped style & export modes** | `--art-style realistic \| styled \| cartoony`, embedded 512Ã—512 Palette Gradient Atlas, `--godot` (`TEXCOORD_2`/`TEXCOORD_3` shader masks, clean `COLOR_0`, free `TEXCOORD_1`), opt-in `--collision` (`-colonly` AABB), lossless recipe replay, pivoted `MOTION_*_turn\|slide` nodes |

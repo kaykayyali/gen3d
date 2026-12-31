@@ -1507,3 +1507,137 @@ fn make(s) {
     assert_eq!(r5["ok"], json!(true), "g5_post_top failed: {r5}");
     assert!(r5["not_merged"].as_array().is_none_or(|a| a.is_empty()), "g5_post_top not_merged: {}", r5["not_merged"]);
 }
+
+#[test]
+fn obj2_sys1_structural_frame_red_and_four_genre_compositions_pass() {
+    // 1. RED proof: web_holes on solid timber_beam MUST fail
+    let bad_timber = r#"
+fn help() { #{ role: "scene", makes: "red timber web holes", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    m.place("frame", gen("structural_frame", #{ section: "timber_beam", web_holes: 3 }));
+    m
+}
+"#;
+    let bt = run_temp_rhai("sys1_red_timber_holes", bad_timber, &[]);
+    assert_eq!(bt["ok"], json!(false), "web_holes on timber_beam must fail RED");
+    assert!(bt["errors"].to_string().contains("timber_beam"), "unexpected error: {}", bt["errors"]);
+
+    // 2. RED proof: rear_end "a_tongue" MUST fail
+    let bad_tongue = r#"
+fn help() { #{ role: "scene", makes: "red rear a_tongue", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    m.place("frame", gen("structural_frame", #{ rear_end: "a_tongue" }));
+    m
+}
+"#;
+    let btg = run_temp_rhai("sys1_red_rear_tongue", bad_tongue, &[]);
+    assert_eq!(btg["ok"], json!(false), "a_tongue on rear_end must fail RED");
+
+    // 3. RED proof: oversized fastened_plate bolt_span MUST fail snap against front_mount
+    let bad_overhang = r#"
+fn help() { #{ role: "scene", makes: "red overhang plate", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let fr = gen("structural_frame", #{ length: 4200, gauge: 860, rail_h: 140, rail_w: 65, section: "lipped_channel", profile: "double_kickup", kickup_h: 95, front_end: "bumper_horns", outriggers: "body_perch", outrigger_pairs: 2, web_holes: 4 });
+    let big_plate = gen("fastened_plate", #{ form: "flat_plate", shape: "rect_chamfered", width: 420, height: 260, thickness: 18, fastener_kind: "hex_bolt_washer", fastener_m: 12, pattern: "corners" });
+    m.place("frame", fr);
+    m.snap("bumper_plate", big_plate, "mount_back", "frame.front_mount", 0);
+    m
+}
+"#;
+    let bo = run_temp_rhai("sys1_red_front_overhang", bad_overhang, &[]);
+    assert_eq!(bo["ok"], json!(false), "oversized plate bolt_span must fail RED");
+    assert!(bo["errors"].to_string().contains("bolt_span overhang"), "unexpected error: {}", bo["errors"]);
+
+    // 4. RED proof: web_pockets on solid timber_beam MUST fail
+    let bad_pockets = r#"
+fn help() { #{ role: "scene", makes: "red timber web pockets", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    m.place("frame", gen("structural_frame", #{ section: "timber_beam", web_holes: 0, web_pockets: true }));
+    m
+}
+"#;
+    let bp = run_temp_rhai("sys1_red_timber_pockets", bad_pockets, &[]);
+    assert_eq!(bp["ok"], json!(false), "web_pockets on timber_beam must fail RED");
+    assert!(bp["errors"].to_string().contains("web_pockets"), "unexpected error: {}", bp["errors"]);
+
+    // 5. GREEN: 4-Genre Composed Assemblies (0 overhang failures, empty not_merged)
+    let check_comp = |tag: &str, code: &str| {
+        let rep = run_temp_rhai(tag, code, &[]);
+        assert_eq!(rep["ok"], json!(true), "{tag} failed: {rep}");
+        assert!(rep["not_merged"].as_array().is_none_or(|a| a.is_empty()), "{tag} not_merged: {}", rep["not_merged"]);
+    };
+
+    // Genre 1: Civil Utility Ladder Chassis + winch/bumper fastened_plate snapped on recessed front_mount + electrical_box on rail_web_r
+    let g1 = r#"
+fn help() { #{ role: "scene", makes: "obj2 sys1 g1 civil", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let fr = gen("structural_frame", #{ length: 3900, gauge: 920, rail_h: 145, rail_w: 68, section: "lipped_channel", profile: "double_kickup", kickup_h: 135, front_taper: 0.22, crossmembers: "tubular_k", cradle: true, front_end: "bumper_horns", rear_end: "bumper_horns", outriggers: "body_perch", outrigger_pairs: 2, web_holes: 5, web_pockets: true, fastener_m: 10, material_kind: "ecoat_steel" });
+    let plate = gen("fastened_plate", #{ form: "flat_plate", shape: "rect_chamfered", width: 220, height: 120, thickness: 14, fastener_kind: "hex_bolt_washer", fastener_m: 8, pattern: "corners", boss_h: 10, gussets: 2, material_kind: "galv_steel" });
+    let ebox = gen("electrical_box", #{ size: [180, 112, 68], style: "junction", glands: "bottom", paint: "steel", trim: "bright" });
+    m.place("frame", fr);
+    m.snap("front_plate", plate, "mount_back", "frame.front_mount", 0);
+    m.on_site("jbox", ebox, "frame.rail_web_r", #{ pos: [0.5, 0.5] });
+    m
+}
+"#;
+    check_comp("obj2_sys1_g1_civil", g1);
+
+    // Genre 2: Industrial I-Girder Plant Skid + pressure_vessel on deck_rear + electrical_box on deck_front + gusset plate on anchor_tabs outrigger_r_0
+    let g2 = r#"
+fn help() { #{ role: "scene", makes: "obj2 sys1 g2 industrial", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let fr = gen("structural_frame", #{ length: 2650, gauge: 1080, rail_h: 185, rail_w: 100, wall_t: 12, section: "i_girder", profile: "flat", kickup_h: 0, crossmembers: "gusseted_channel", cradle: true, front_end: "shackle_lugs", rear_end: "shackle_lugs", outriggers: "anchor_tabs", outrigger_pairs: 2, web_holes: 0, web_pockets: false, fastener_m: 16, material_kind: "oxide_steel" });
+    let pv = gen("pressure_vessel", #{ style: "cylinder", radius: 115, height: 1100, guard: true });
+    let ebox = gen("electrical_box", #{ size: [240, 260, 110], style: "disconnect", lever: true, glands: "bottom", paint: "steel", trim: "bright" });
+    let side_pl = gen("fastened_plate", #{ form: "flat_plate", shape: "rect_chamfered", width: 76, height: 168, thickness: 14, fastener_kind: "hex_bolt_washer", fastener_m: 8, pattern: "corners", material_kind: "painted_steel" });
+    m.place("frame", fr);
+    m.on_site("vessel", pv, "frame.deck_rear", #{ pos: [0.5, 0.5] });
+    m.on_site("ctrl_box", ebox, "frame.deck_front", #{ pos: [0.5, 0.5] });
+    m.snap("side_mount", side_pl, "mount_back", "frame.outrigger_r_0", 0);
+    m
+}
+"#;
+    check_comp("obj2_sys1_g2_industrial", g2);
+
+    // Genre 3: Sci-Fi Rover Spine + flood_pod snapped on front_mount + bracket plates on K-truss outriggers + electrical_box payload in belly_bay
+    let g3 = r#"
+fn help() { #{ role: "scene", makes: "obj2 sys1 g3 scifi", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let fr = gen("structural_frame", #{ length: 2750, gauge: 860, rail_h: 132, rail_w: 74, wall_t: 7, section: "box_tube", profile: "dropped_belly", kickup_h: 195, crossmembers: "x_brace", cradle: true, front_end: "splice_plate", rear_end: "splice_plate", outriggers: "side_flange", outrigger_pairs: 2, web_holes: 5, web_pockets: true, fastener_m: 10, material_kind: "anodized_alloy" });
+    let pod = gen("luminaire_head", #{ body_kind: "flood_pod", mount_kind: "flange_yoke", optic_kind: "multi_lens", guard_kind: "visor_hood", fin_count: 9, tilt_deg: -15, mount_d: 120, lit: true, material_kind: "anodized_alu" });
+    let pad_r = gen("fastened_plate", #{ form: "flat_plate", shape: "rect_chamfered", width: 136, height: 100, thickness: 14, fastener_kind: "socket_cap", fastener_m: 8, counterbore: true, gasket: true, pattern: "corners", material_kind: "anodized_alu" });
+    let pad_l = gen("fastened_plate", #{ form: "flat_plate", shape: "rect_chamfered", width: 136, height: 100, thickness: 14, fastener_kind: "socket_cap", fastener_m: 8, counterbore: true, gasket: true, pattern: "corners", material_kind: "anodized_alu" });
+    let batt = gen("electrical_box", #{ size: [340, 260, 96], style: "junction", glands: "none", paint: "iron", trim: "bright" });
+    m.place("frame", fr);
+    m.snap("headlamp", pod, "mount_in", "frame.front_mount", 0);
+    m.snap("pod_r", pad_r, "mount_back", "frame.outrigger_r_0", 90);
+    m.snap("pod_l", pad_l, "mount_back", "frame.outrigger_l_0", 90);
+    m.on_site("battery", batt, "frame.belly_bay", #{ pos: [0.5, 0.5] });
+    m
+}
+"#;
+    check_comp("obj2_sys1_g3_scifi", g3);
+
+    // Genre 4: Frontier Timber & Iron Wagon Frame + stave_barrel on deck_front + crate_box on deck_rear
+    let g4 = r#"
+fn help() { #{ role: "scene", makes: "obj2 sys1 g4 frontier", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let fr = gen("structural_frame", #{ length: 2750, gauge: 1000, rail_h: 172, rail_w: 114, wall_t: 8, section: "timber_beam", profile: "flat", kickup_h: 0, crossmembers: "bolstered_timber", cradle: false, front_end: "a_tongue", rear_end: "bumper_horns", outriggers: "stake_pockets", outrigger_pairs: 3, web_holes: 0, web_pockets: false, fastener_m: 12, material_kind: "oiled_timber" });
+    let barrel = gen("stave_barrel", #{ height: 780, belly: 560, ends: 460, staves: 20, hoops: 6, tap: true });
+    let crate = gen("crate_box", #{ size: [660, 440, 380], style: "timber_crate", lid: "shut", handles: true, latch: true });
+    m.place("frame", fr);
+    m.on_site("barrel", barrel, "frame.deck_front", #{ pos: [0.5, 0.5] });
+    m.on_site("crate", crate, "frame.deck_rear", #{ pos: [0.5, 0.5] });
+    m
+}
+"#;
+    check_comp("obj2_sys1_g4_frontier", g4);
+}
