@@ -1313,4 +1313,270 @@ fn rock_primitive_measurements_pruning_and_composable_connections() {
 
     shape::style::set(prev_art);
     shape::quality::set(prev_tol);
+
+#[test]
+fn pipeline_upgrade_affinity_zones_and_validators() {
+    use shape::touch::audit_mast_installation;
+
+    // 1. P3: structural_post emits service_front, sign_front, crest_front while keeping face_0_front
+    let post = make_raw("structural_post", json!({"height": 6000, "base_r": 120, "section": "octagonal", "profile": "tapered"}), shape::style::ArtStyle::Realistic, "game");
+    for sname in ["face_0_front", "service_front", "sign_front", "crest_front"] {
+        assert!(post.sites.iter().any(|s| s.name == sname), "structural_post missing site {sname}; got {:?}", post.sites.iter().map(|s| &s.name).collect::<Vec<_>>());
+    }
+    let crest = post.sites.iter().find(|s| s.name == "crest_front").unwrap();
+    assert!(crest.at.t[2] >= 5100.0 && crest.at.t[2] <= 5820.0, "crest_front Z={:.1} mm not in top 85-97% of 6000mm post", crest.at.t[2]);
+
+    // 2. P2 RED proof: parked e04ed81 g1_civil overhang (pad 160x200 vs flange 156x320) MUST fail!
+    let bad_rhai = r#"
+fn help() { #{ role: "scene", makes: "overhang red proof", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 6000, base_r: 120, section: "octagonal", profile: "tapered", mount_rings: [5450], ring_band: false });
+    let r_d = post.port_info("ring_0").size;
+    let collar = gen("fastened_plate", #{ form: "clamp_collar", shaft_section: "octagonal", shaft_d_bot: r_d + 2.0, shaft_d_top: r_d - 2.0, pad_w: 160, pad_h: 200, fastener_m: 10 });
+    let arm = gen("bracket_arm", #{ profile_kind: "upsweep_arc", root_kind: "bolted_flange", root_flange_w: 156, root_flange_h: 320, brace_kind: "under_strut", fastener_m: 10 });
+    m.place("post", post);
+    m.snap("collar", collar, "collar_bore", "post.ring_0");
+    m.snap("arm", arm, "root", "collar.bracket_out");
+    m
+}
+"#;
+    let bad_rep = run_temp_rhai("p2_overhang_red", bad_rhai, &[]);
+    assert_eq!(bad_rep["ok"], json!(false), "overhanging 156x320 flange on 160x200 pad must fail RED: {bad_rep}");
+    let err_txt = bad_rep["errors"].to_string();
+    assert!(err_txt.contains("bolt_span overhang") || err_txt.contains("unsupported bolt"), "expected bolt overhang error, got: {err_txt}");
+
+    // 3. P1 + P2 + P3 GREEN proof: crest-mounted properly backed collar (200x360) + arm (156x320)
+    let dir = std::env::temp_dir().join(format!("gen3d_p1_p3_green_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let good_rhai = r#"
+fn help() { #{ role: "scene", makes: "crest mast green proof", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 6000, base_r: 120, section: "octagonal", profile: "tapered", mount_rings: [5450], ring_band: false });
+    let r_d = post.port_info("ring_0").size;
+    let collar = gen("fastened_plate", #{ form: "clamp_collar", shaft_section: "octagonal", shaft_d_bot: r_d + 2.0, shaft_d_top: r_d - 2.0, pad_w: 200, pad_h: 360, fastener_m: 10 });
+    let arm = gen("bracket_arm", #{ profile_kind: "upsweep_arc", root_kind: "bolted_flange", root_flange_w: 156, root_flange_h: 320, brace_kind: "under_strut", fastener_m: 10 });
+    m.place("post", post);
+    m.snap("collar", collar, "collar_bore", "post.ring_0");
+    m.snap("arm", arm, "root", "collar.bracket_out");
+    m
+}
+"#;
+    let rep = run_temp_rhai("p1_p3_mast_green", good_rhai, &[]);
+    assert_eq!(rep["ok"], json!(true), "crest-mounted backed mast failed: {rep}");
+    let traces = rep["affinity_traces"].as_array().expect("affinity_traces missing in report");
+    assert_eq!(traces.len(), 2, "expected 2 affinity traces (collar snap + arm snap), got: {traces:?}");
+    let snap_bm = traces[1]["bolt_margin_mm"].as_array().expect("bolt_margin_mm missing");
+    assert!(snap_bm[0].as_f64().unwrap() > 0.0 && snap_bm[1].as_f64().unwrap() > 0.0, "expected positive bolt backing margin, got {snap_bm:?}");
+
+    // Also inspect GLB export & audit_mast_installation directly in-process
+    std::fs::write(dir.join("p1_p3_mast_check.rhai"), good_rhai).unwrap();
+    let scripts_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts");
+    std::env::set_var("GEN3D_SCRIPTS", format!("{};{}", dir.display(), scripts_dir.display()));
+    let made = make_raw("p1_p3_mast_check", json!({}), shape::style::ArtStyle::Realistic, "game");
+    std::env::remove_var("GEN3D_SCRIPTS");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let prop = audit_mast_installation(&made, "post", 250.0, 0.12, 4000.0).expect("mast proportion audit passes");
+    assert_eq!(prop.bolt_overhang_failures, 0);
+    assert!(prop.dead_upper_shaft_ratio <= 0.12, "dead upper shaft ratio {:.3}", prop.dead_upper_shaft_ratio);
+    assert!(prop.overhang_lowest_z_mm.unwrap() >= 4000.0, "overhang_lowest_z_mm={:?}", prop.overhang_lowest_z_mm);
+
+    let bytes = shape::glb_export_regions(&made.parts, &made.ports, &[], &shape::ExportOpts {
+        sites: made.sites.clone(),
+        affinity_traces: made.traces.clone(),
+        ..Default::default()
+    }, &made.regions());
+    let glb = parse_glb_bytes(&bytes);
+    assert!(glb["nodes"].as_array().unwrap().iter().any(|n| n["name"] == "SITE_post.service_front"));
+    assert_eq!(glb["asset"]["extras"]["affinity_traces"].as_array().unwrap().len(), 2);
+
+    // 4. P4 Rhai bindings + validate_clearance red/green check
+    let p4_rhai = r#"
+fn help() { #{ role: "scene", makes: "p4 kernels proof", units: "mm", fields: #{}, example: #{} } }
+fn oval(rx, ry) {
+    let pts = [];
+    for k in 0..10 {
+        let a = 2.0 * PI() * k.to_float() / 10.0;
+        pts.push([rx * a.cos(), ry * a.sin()]);
+    }
+    pts
+}
+fn make(s) {
+    let m = model();
+    let st = mat("M_TestAlum", [0.65, 0.67, 0.7], 1.0, 0.35, "steel");
+    let gl = mat("M_TestGlass", [0.85, 0.92, 0.96], 0.0, 0.08, "glass");
+    let body = loft_spline_beveled("body", st, [
+        [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], oval(50.0, 35.0)],
+        [[0.0, 10.0, 60.0], [0.0, 0.1, 1.0], oval(62.0, 44.0)],
+        [[0.0, 35.0, 120.0], [0.0, 0.3, 1.0], oval(36.0, 26.0)]
+    ], 4, true, 1.5);
+    let jar = lathe_fluted("jar", gl, [[32.0, 0.0], [38.0, 0.0], [42.0, 90.0], [36.0, 90.0]], 60, #{ flutes: 12, depth: 2.2, mode: "flute", z_range: [8.0, 82.0], fade: 6.0 }).moved([180.0, 0.0, 0.0]);
+    let chimney = punched_shell("chimney", st, #{ r_bot: 44.0, r_top: 40.0, wall_t: 2.8, height: 70.0, slot_count: 8, slot_w: 10.0, slot_h: 22.0, slot_z: 35.0, arched: true }).moved([340.0, 0.0, 0.0]);
+    let fins = fin_bank("fins", st, #{ count: 5, pitch: 18.0, length: 120.0, height: 24.0, root_t: 5.5, tip_t: 2.6, root_fillet: 2.0, tip_bevel: 1.0, end_taper: 14.0 });
+    let moved_fins = [];
+    for f in fins { moved_fins.push(f.moved([520.0, 0.0, 0.0])); }
+    let frame = mitered_frame("frame", st, "rebate", [16.0, 14.0, 3.0, 5.0], [[680.0, 0.0, 0.0], [820.0, 0.0, 0.0], [820.0, 0.0, 160.0], [680.0, 0.0, 160.0]], true);
+    validate_clearance(jar, chimney, 20.0, "jar_to_chimney");
+    m.add(body);
+    m.add(jar);
+    m.add(chimney);
+    m.add(moved_fins);
+    m.add(frame);
+    m
+}
+"#;
+    let p4_rep = run_temp_rhai("p4_kernels_rhai", p4_rhai, &[]);
+    assert_eq!(p4_rep["ok"], json!(true), "P4 kernels Rhai proof failed: {p4_rep}");
+}
+
+#[test]
+fn sys4_pre_upgrade_defects_caught_and_upgraded_four_genre_lampposts_pass() {
+    use shape::touch::audit_mast_installation;
+
+    // 1. RED proofs: exact e04ed81 g1_civil & g4_frontier overhang collar specs MUST fail
+    let bad_civil = r#"
+fn help() { #{ role: "scene", makes: "red civil", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 6000, base_r: 120, section: "octagonal", profile: "tapered", base_kind: "flanged_plate", material_kind: "galv_steel", handhole: "recessed_oval", top_kind: "cap", mount_rings: [4200], ring_band: false });
+    let collar = gen("fastened_plate", #{ form: "clamp_collar", clamp_mode: "split_two_bolt", shaft_section: "octagonal", shaft_d_bot: 163.0, shaft_d_top: 160.0, height: 110, pad_w: 160, pad_h: 200, fastener_kind: "hex_bolt_washer", fastener_m: 10, material_kind: "galv_steel" });
+    let arm = gen("bracket_arm", #{ profile_kind: "upsweep_arc", section: "octagonal", reach: 1400, rise: 420, root_size: 88, tip_size: 60, root_kind: "bolted_flange", root_flange_w: 156, root_flange_h: 320, brace_kind: "under_strut", tip_kind: "tenon", tip_d: 60, fastener_m: 10, material_kind: "galv_steel" });
+    m.place("post", post);
+    m.snap("collar", collar, "collar_bore", "post.ring_0", 0);
+    m.snap("arm", arm, "root", "collar.bracket_out", 0);
+    m
+}
+"#;
+    let bc = run_temp_rhai("sys4_red_civil", bad_civil, &[]);
+    assert_eq!(bc["ok"], json!(false), "e04ed81 g1_civil overhang must fail RED");
+    assert!(bc["errors"].to_string().contains("bolt_span overhang"), "unexpected error: {}", bc["errors"]);
+
+    let bad_frontier = r#"
+fn help() { #{ role: "scene", makes: "red frontier", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 6000, base_r: 120, top_r: 65, section: "round", profile: "tapered", base_kind: "timber_shoe", material_kind: "timber", handhole: "none", top_kind: "cap", mount_rings: [1800], ring_band: false });
+    let collar = gen("fastened_plate", #{ form: "clamp_collar", clamp_mode: "u_bolt_saddle", shaft_section: "round", shaft_d_bot: 210.8, shaft_d_top: 207.8, height: 140, pad_w: 170, pad_h: 220, fastener_kind: "hex_bolt_washer", fastener_m: 12, material_kind: "galv_steel" });
+    let arm = gen("bracket_arm", #{ profile_kind: "straight", section: "timber_beam", reach: 980, rise: 0, root_size: 84, tip_size: 72, root_kind: "bolted_flange", root_flange_w: 166, root_flange_h: 280, root_port_size: 170, brace_kind: "under_strut", tip_kind: "clevis_lug", tip_d: 48, fastener_m: 10, material_kind: "timber" });
+    m.place("post", post);
+    m.snap("collar", collar, "collar_bore", "post.ring_0", 0);
+    m.snap("arm", arm, "root", "collar.bracket_out", 0);
+    m
+}
+"#;
+    let bf = run_temp_rhai("sys4_red_frontier", bad_frontier, &[]);
+    assert_eq!(bf["ok"], json!(false), "e04ed81 g4_frontier overhang must fail RED");
+    assert!(bf["errors"].to_string().contains("bolt_span overhang"), "unexpected error: {}", bf["errors"]);
+
+    // 2. Upgraded GREEN 4-genre lamppost compositions using P1-P4 + crest elevation + backed pads
+    let scripts_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts");
+    let check_mast = |tag: &str, code: &str, max_dead: f64, min_overhang_z: f64| {
+        let rep = run_temp_rhai(tag, code, &[]);
+        assert_eq!(rep["ok"], json!(true), "{tag} failed: {rep}");
+        assert!(rep["not_merged"].as_array().is_none_or(|a| a.is_empty()), "{tag} not_merged: {}", rep["not_merged"]);
+        let dir = std::env::temp_dir().join(format!("gen3d_sys4_chk_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{tag}.rhai")), code).unwrap();
+        std::env::set_var("GEN3D_SCRIPTS", format!("{};{}", dir.display(), scripts_dir.display()));
+        let made = make_raw(tag, json!({}), shape::style::ArtStyle::Realistic, "game");
+        std::env::remove_var("GEN3D_SCRIPTS");
+        let _ = std::fs::remove_dir_all(&dir);
+        let prop = audit_mast_installation(&made, "post", 250.0, max_dead, min_overhang_z)
+            .unwrap_or_else(|e| panic!("{tag} mast audit failed: {e}"));
+        assert_eq!(prop.bolt_overhang_failures, 0, "{tag} bolt overhang failures");
+    };
+
+    // Genre 1: Civil Street (6.0 m octagonal mast, crest ring 5450 mm, backed 200x360 collar pad)
+    let g1_civil = r#"
+fn help() { #{ role: "scene", makes: "g1 civil lamppost v2", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 6000, base_r: 120, section: "octagonal", profile: "tapered", base_kind: "flanged_plate", material_kind: "galv_steel", handhole: "recessed_oval", top_kind: "cap", mount_rings: [5450], ring_band: false });
+    let r_d = post.port_info("ring_0").size;
+    let collar = gen("fastened_plate", #{ form: "clamp_collar", clamp_mode: "split_two_bolt", shaft_section: "octagonal", shaft_d_bot: r_d + 2.0, shaft_d_top: r_d - 2.0, height: 110, pad_w: 200, pad_h: 360, fastener_kind: "hex_bolt_washer", fastener_m: 10, material_kind: "galv_steel" });
+    let arm = gen("bracket_arm", #{ profile_kind: "upsweep_arc", section: "octagonal", reach: 1400, rise: 420, root_size: 88, tip_size: 60, root_kind: "bolted_flange", root_flange_w: 156, root_flange_h: 320, brace_kind: "under_strut", tip_kind: "tenon", tip_d: 60, fastener_m: 10, material_kind: "galv_steel" });
+    let head = gen("luminaire_head", #{ body_kind: "cobra_aero", mount_kind: "side_slip", optic_kind: "refractor_dome", guard_kind: "none", fin_count: 6, photocell: true, lit: true, mount_d: 60, material_kind: "galv_steel" });
+    m.place("post", post);
+    m.snap("collar", collar, "collar_bore", "post.ring_0", 0);
+    m.snap("arm", arm, "root", "collar.bracket_out", 0);
+    m.snap("head", head, "mount_in", "arm.tip", 0);
+    m
+}
+"#;
+    check_mast("sys4_v2_g1_civil", g1_civil, 0.12, 4000.0);
+
+    // Genre 2: Industrial (4.6 m cast-iron post, crest_front gooseneck pendant with fluted bell_cage)
+    let g2_ind = r#"
+fn help() { #{ role: "scene", makes: "g2 industrial lamppost v2", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 4600, base_r: 118, top_r: 98, section: "round", profile: "stepped", base_kind: "pedestal_plinth", material_kind: "cast_iron", handhole: "recessed_oval", top_kind: "cap" });
+    let mount = gen("fastened_plate", #{ form: "gusset_bracket", shape: "rect_chamfered", width: 160, height: 290, thickness: 18, fastener_kind: "rivet_domed", fastener_m: 8, pattern: "corners", receiver_kind: "round_socket", receiver_d: 60, shelf_d: 185, gussets: 2, material_kind: "cast_iron" });
+    let arm = gen("bracket_arm", #{ profile_kind: "gooseneck", section: "round", reach: 620, rise: 320, bend_r: 140, root_size: 56, tip_size: 40, root_kind: "spigot", root_port_size: 60, brace_kind: "none", tip_kind: "drop_pendant", tip_d: 48, material_kind: "cast_iron" });
+    let head = gen("luminaire_head", #{ body_kind: "bell_cage", mount_kind: "pendant_thread", optic_kind: "well_glass", guard_kind: "wire_cage", mount_d: 48, lit: true, material_kind: "cast_iron" });
+    m.place("post", post);
+    m.on_site("mount", mount, "post.crest_front", #{ child_site: "mount_back" });
+    m.snap("arm", arm, "root", "mount.receiver_out", 0);
+    m.snap("head", head, "mount_in", "arm.tip", 0);
+    m
+}
+"#;
+    check_mast("sys4_v2_g2_industrial", g2_ind, 0.16, 3600.0);
+
+    // Genre 3: Sci-Fi / Tactical (4.8 m H-beam mast, crest_front plate + angled_knee + fin_bank flood_pod)
+    let g3_scifi = r#"
+fn help() { #{ role: "scene", makes: "g3 scifi lamppost v2", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 4800, base_r: 115, section: "h_beam", profile: "straight", base_kind: "flanged_plate", material_kind: "painted_steel", handhole: "recessed_rect", top_kind: "flange" });
+    let plate = gen("fastened_plate", #{ form: "flat_plate", shape: "rect_chamfered", width: 220, height: 280, thickness: 22, fastener_kind: "socket_cap", fastener_m: 12, counterbore: true, gasket: true, pattern: "corners", boss_h: 12, gussets: 2, material_kind: "anodized_alu" });
+    let arm = gen("bracket_arm", #{ profile_kind: "angled_knee", section: "box_chamfered", reach: 1100, rise: 280, root_size: 64, tip_size: 48, root_kind: "bolted_flange", root_flange_w: 146, root_flange_h: 204, root_port_size: 150, brace_kind: "knee_gusset", tip_kind: "flange", tip_d: 120, fastener_m: 8, material_kind: "anodized_alu" });
+    let head = gen("luminaire_head", #{ body_kind: "flood_pod", mount_kind: "flange_yoke", optic_kind: "multi_lens", guard_kind: "visor_hood", fin_count: 9, tilt_deg: -25, mount_d: 120, lit: true, material_kind: "anodized_alu" });
+    m.place("post", post);
+    m.on_site("plate", plate, "post.crest_front", #{ child_site: "mount_back" });
+    m.snap("arm", arm, "root", "plate.bracket_out", 0);
+    m.snap("head", head, "mount_in", "arm.tip", 0);
+    m
+}
+"#;
+    check_mast("sys4_v2_g3_scifi", g3_scifi, 0.16, 3800.0);
+
+    // Genre 4: Frontier (4.8 m tapered timber mast, crest ring 4250 mm, backed 210x320 saddle pad, punched_shell + mitered_frame lantern)
+    let g4_frontier = r#"
+fn help() { #{ role: "scene", makes: "g4 frontier lamppost v2", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 4800, base_r: 120, top_r: 72, section: "round", profile: "tapered", base_kind: "timber_shoe", material_kind: "timber", handhole: "none", top_kind: "cap", mount_rings: [4250], ring_band: false });
+    let r_d = post.port_info("ring_0").size;
+    let collar = gen("fastened_plate", #{ form: "clamp_collar", clamp_mode: "u_bolt_saddle", shaft_section: "round", shaft_d_bot: r_d + 2.0, shaft_d_top: r_d - 2.0, height: 140, pad_w: 210, pad_h: 320, fastener_kind: "hex_bolt_washer", fastener_m: 12, material_kind: "galv_steel" });
+    let arm = gen("bracket_arm", #{ profile_kind: "straight", section: "timber_beam", reach: 980, rise: 0, root_size: 84, tip_size: 72, root_kind: "bolted_flange", root_flange_w: 166, root_flange_h: 280, root_port_size: 170, brace_kind: "under_strut", tip_kind: "clevis_lug", tip_d: 48, fastener_m: 10, material_kind: "timber" });
+    let head = gen("luminaire_head", #{ body_kind: "carriage_lantern", mount_kind: "bail_eye", optic_kind: "paned_glass", guard_kind: "mullion_frame", mount_d: 48, lit: true, material_kind: "cast_iron" });
+    m.place("post", post);
+    m.snap("collar", collar, "collar_bore", "post.ring_0", 0);
+    m.snap("arm", arm, "root", "collar.bracket_out", 0);
+    m.snap("head", head, "mount_in", "arm.tip", 0);
+    m
+}
+"#;
+    check_mast("sys4_v2_g4_frontier", g4_frontier, 0.14, 3400.0);
+
+    // Bonus 5: Post-Top lantern
+    let g5_post_top = r#"
+fn help() { #{ role: "scene", makes: "post top lantern", units: "mm", fields: #{}, example: #{} } }
+fn make(s) {
+    let m = model();
+    let post = gen("structural_post", #{ height: 3200, base_r: 95, section: "fluted", profile: "tapered", base_kind: "pedestal_plinth", material_kind: "cast_iron", handhole: "none", top_kind: "tenon" });
+    let head = gen("luminaire_head", #{ body_kind: "carriage_lantern", mount_kind: "post_top", optic_kind: "paned_glass", guard_kind: "mullion_frame", mount_d: 60, lit: true, material_kind: "cast_iron" });
+    m.place("post", post);
+    m.snap("head", head, "mount_in", "post.top", 0);
+    m
+}
+"#;
+    let r5 = run_temp_rhai("sys4_v2_g5_post_top", g5_post_top, &[]);
+    assert_eq!(r5["ok"], json!(true), "g5_post_top failed: {r5}");
+    assert!(r5["not_merged"].as_array().is_none_or(|a| a.is_empty()), "g5_post_top not_merged: {}", r5["not_merged"]);
 }

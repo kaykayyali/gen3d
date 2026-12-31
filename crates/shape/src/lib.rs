@@ -1,5 +1,5 @@
 //! Solid parts shared by every generator. Units are millimetres, z is up. Every constructor returns a closed solid with UVs at one real scale.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -132,8 +132,41 @@ impl Site {
     }
 }
 
+/// Structured solver trace entry emitted by every `snap` and `on_site` composition call.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AffinityTrace {
+    pub step: usize,
+    pub op: String,
+    pub child: String,
+    pub child_gen: String,
+    pub child_endpoint: String,
+    pub host_endpoint: String,
+    pub kind: String,
+    pub gender_pair: String,
+    pub child_size: f64,
+    pub host_size: f64,
+    pub size_delta_pct: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_footprint: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_footprint: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_bolt_span: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bolt_margin_mm: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flange_margin_mm: Option<[f64; 2]>,
+    pub world_pos: V3,
+    pub host_dir: V3,
+    pub roll_deg: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_uv: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_rect: Option<[f64; 4]>,
+}
+
 /// What every generator returns. `frames` are named places other parts can be put on, such as an open lid.
-pub struct Made { pub parts: Vec<Part>, pub ports: Vec<Port>, pub frames: Vec<(String, Xf)>, pub sites: Vec<Site>, /** the exact middle line of a run */ pub path: Vec<V3>, /** moving rigid groups (hinges, slides) preserved for pivoted export */ pub motions: Vec<csg::Motion>, pub report: Value }
+pub struct Made { pub parts: Vec<Part>, pub ports: Vec<Port>, pub frames: Vec<(String, Xf)>, pub sites: Vec<Site>, /** the exact middle line of a run */ pub path: Vec<V3>, /** moving rigid groups (hinges, slides) preserved for pivoted export */ pub motions: Vec<csg::Motion>, /** solver trace records for snap/on_site compositions */ pub traces: Vec<AffinityTrace>, pub report: Value }
 impl Made {
     pub fn apply(&mut self, f: &Xf) {
         for p in &mut self.parts { for v in &mut p.v { *v = f.p(*v); } }
@@ -142,6 +175,10 @@ impl Made {
         for g in &mut self.sites { g.at = f.after(&g.at); }
         for q in &mut self.path { *q = f.p(*q); }
         for m in &mut self.motions { m.o = f.p(m.o); m.axis = unit(f.dir(m.axis)); }
+        for tr in &mut self.traces {
+            tr.world_pos = f.p(tr.world_pos);
+            tr.host_dir = unit(f.dir(tr.host_dir));
+        }
     }
 }
 pub fn bounds(parts: &[Part]) -> (V3, V3) {
@@ -157,7 +194,7 @@ pub fn finish(parts: Vec<Part>, ports: Vec<Port>, frames: Vec<(String, Xf)>) -> 
     let r2 = |x: f64| (x * 100.0).round() / 100.0;
     let report = json!({"ok": true, "box": [lo.map(r2), hi.map(r2)], "triangles": parts.iter().map(|p| p.t.len()).sum::<usize>(), "parts": parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
         "every_part_closed": true, "ports": ports, "places": frames.iter().map(|f| f.0.clone()).collect::<Vec<_>>()});
-    Ok(Made { parts, ports, frames, sites: vec![], path: vec![], motions: vec![], report })
+    Ok(Made { parts, ports, frames, sites: vec![], path: vec![], motions: vec![], traces: vec![], report })
 }
 impl Made {
     pub fn with(mut self, sites: Vec<Site>) -> Made {
@@ -199,8 +236,29 @@ pub fn round_rect(x: f64, y: f64, r: f64) -> Vec<[f64; 2]> {
 pub struct Part { pub name: String, pub material: Material, pub v: Vec<V3>, pub t: Vec<[u32; 3]>, pub uv: Vec<[[f64; 2]; 3]> }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct Port { pub name: String, pub pos: V3, pub dir: V3, pub radius: f64, /** what plugs in: flange, gland, cable, shaft ...; empty when nobody said */ pub kind: String, /** its nominal size: DN of a flange, diameter of a cable */ pub size: f64, /** male, female or sym */ pub gender: String }
-impl Port { pub fn new(name: &str, pos: V3, dir: V3, radius: f64) -> Port { Port { name: name.into(), pos, dir, radius, kind: String::new(), size: 0.0, gender: String::new() } } }
+pub struct Port {
+    pub name: String,
+    pub pos: V3,
+    pub dir: V3,
+    pub radius: f64,
+    /** what plugs in: flange, gland, cable, shaft ...; empty when nobody said */
+    pub kind: String,
+    /** its nominal size: DN of a flange, diameter of a cable */
+    pub size: f64,
+    /** male, female or sym */
+    pub gender: String,
+    /** optional 2D bearing/pad footprint [width_x, height_y] in Xf::face(dir) local frame (mm) */
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footprint: Option<[f64; 2]>,
+    /** optional 2D outer fastener/washer-backed span [span_x, span_y] in Xf::face(dir) local frame (mm) */
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bolt_span: Option<[f64; 2]>,
+}
+impl Port {
+    pub fn new(name: &str, pos: V3, dir: V3, radius: f64) -> Port {
+        Port { name: name.into(), pos, dir, radius, kind: String::new(), size: 0.0, gender: String::new(), footprint: None, bolt_span: None }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Frame { pub o: V3, pub x: V3, pub y: V3, pub z: V3 }
@@ -592,8 +650,25 @@ impl Part {
         let raw: Vec<V3> = self.t.iter().map(|t| { let [a, b, c] = t.map(|i| self.v[i as usize]); cross(sub(b, a), sub(c, a)) }).collect();
         let face: Vec<V3> = raw.iter().map(|n| unit(*n)).collect();
         let flat = self.flat_faces();
-        let mut area = vec![0.0; self.t.len()];
-        for (i, n) in raw.iter().enumerate() { area[flat[i]] += len(*n) / 2.0; }
+        let n_flat = flat.iter().copied().max().map(|x| x + 1).unwrap_or(0);
+        let mut area = vec![0.0; n_flat];
+        let mut g_lo = vec![[f64::INFINITY; 3]; n_flat];
+        let mut g_hi = vec![[f64::NEG_INFINITY; 3]; n_flat];
+        for (i, n) in raw.iter().enumerate() {
+            let g = flat[i];
+            area[g] += len(*n) / 2.0;
+            for &vi in &self.t[i] {
+                let p = self.v[vi as usize];
+                for k in 0..3 {
+                    g_lo[g][k] = g_lo[g][k].min(p[k]);
+                    g_hi[g][k] = g_hi[g][k].max(p[k]);
+                }
+            }
+        }
+        let width_g: Vec<f64> = (0..n_flat).map(|g| {
+            let d = len(sub(g_hi[g], g_lo[g]));
+            if d > 1e-6 { area[g] / d } else { 0.0 }
+        }).collect();
         let corner = |j: usize, k: u32| {
             let t = self.t[j];
             let at = t.iter().position(|&x| x == k).unwrap();
@@ -612,6 +687,7 @@ impl Part {
         }
         let crease = if self.material.of == "crystal" { 10.0 } else { style::get().crease_deg() };
         let lim = crease.to_radians().cos();
+        let chamfer_lim = if self.material.of != "crystal" && crease >= 35.0 { 50.0_f64.to_radians().cos() } else { lim };
         let mut out: Vec<[V3; 3]> = vec![[[0.0; 3]; 3]; self.t.len()];
         let mut parent: Vec<usize> = Vec::new();
         let mut sum: Vec<V3> = Vec::new();
@@ -642,7 +718,9 @@ impl Part {
                 let v_prev = t[(slot + 2) % 3];
                 for twin_key in [(v_next, k), (k, v_prev)] {
                     let Some(&tj) = edge.get(&twin_key) else { continue };
-                    if tj == ti || dot(face[ti], face[tj]) <= lim { continue; }
+                    let dp = dot(face[ti], face[tj]);
+                    let smooth = dp > lim || ((width_g[flat[ti]] < 12.0 || width_g[flat[tj]] < 12.0) && dp > chamfer_lim);
+                    if tj == ti || !smooth { continue; }
                     if let Some(b) = inc.iter().position(|&x| x as usize == tj) {
                         let ra = find(&mut parent, a);
                         let rb = find(&mut parent, b);
@@ -705,6 +783,10 @@ pub struct ExportOpts {
     pub atlas_mat_name: Option<String>,
     /// Optional external relative URIs `(albedo_uri, mr_uri)` instead of embedding atlas PNGs inside the GLB binary.
     pub external_atlas_uris: Option<(String, String)>,
+    /// Optional mounting Sites exported as empty `SITE_*` root nodes with frame/size/taken extras.
+    pub sites: Vec<Site>,
+    /// Optional snap/on_site affinity solver traces written to `asset.extras.affinity_traces`.
+    pub affinity_traces: Vec<AffinityTrace>,
 }
 
 /// GLB in metres, y up, one node and one PBR material per part; ports travel as node extras.
@@ -1121,12 +1203,45 @@ pub fn glb_export_regions(parts: &[Part], ports: &[Port], joins: &[V3], opts: &E
 
     for q in ports {
         let nid = b.nodes.len();
-        b.nodes.push(json!({"name": format!("PORT_{}", q.name), "translation": GlbBuilder::yup(q.pos, 0.001), "extras": {"dir": GlbBuilder::yup(q.dir, 1.0), "radius_m": q.radius / 1000.0, "kind": q.kind, "size": q.size, "gender": q.gender}}));
+        let mut extras = json!({
+            "dir": GlbBuilder::yup(q.dir, 1.0),
+            "dir_mm": q.dir,
+            "pos_mm": q.pos,
+            "radius_m": q.radius / 1000.0,
+            "kind": q.kind,
+            "size": q.size,
+            "gender": q.gender,
+        });
+        if let Some(fp) = q.footprint { extras["footprint_mm"] = json!(fp); }
+        if let Some(bs) = q.bolt_span { extras["bolt_span_mm"] = json!(bs); }
+        b.nodes.push(json!({"name": format!("PORT_{}", q.name), "translation": GlbBuilder::yup(q.pos, 0.001), "extras": extras}));
+        b.root_nodes.push(nid);
+    }
+    for s in &opts.sites {
+        let nid = b.nodes.len();
+        b.nodes.push(json!({
+            "name": format!("SITE_{}", s.name),
+            "translation": GlbBuilder::yup(s.at.t, 0.001),
+            "extras": {
+                "origin_mm": s.at.t,
+                "x": GlbBuilder::yup(s.at.x, 1.0),
+                "y": GlbBuilder::yup(s.at.y, 1.0),
+                "z": GlbBuilder::yup(s.at.z, 1.0),
+                "x_mm": s.at.x,
+                "y_mm": s.at.y,
+                "z_mm": s.at.z,
+                "size_mm": s.size,
+                "taken_mm": s.taken,
+            }
+        }));
         b.root_nodes.push(nid);
     }
 
     let regions_map: serde_json::Map<String, Value> = parts.iter().map(|p| (p.name.clone(), json!(b.part_region(&p.name)))).collect();
     let mut asset_extras = json!({"joins": joins, "recipe": opts.recipe, "art_style": opts.art_style.as_str(), "regions": regions_map});
+    if !opts.affinity_traces.is_empty() {
+        asset_extras["affinity_traces"] = json!(opts.affinity_traces);
+    }
     if let Some(ref pa) = b.palette {
         asset_extras["atlas"] = json!("palette");
         asset_extras["atlas_size"] = json!(pa.size);
@@ -1337,5 +1452,110 @@ mod shading_tests {
         let m1_idx = nodes.iter().position(|n| n["name"] == "MOTION_1_turn").unwrap();
         assert!(m0["children"].as_array().unwrap().iter().any(|c| c.as_u64() == Some(m1_idx as u64)));
         assert_eq!(doc["asset"]["extras"]["regions"]["w_fl.tire"], json!("w_fl"));
+    }
+
+    #[test]
+    fn glb_export_emits_site_nodes_port_footprints_and_affinity_traces() {
+        let p = Part::loft("post", FITTING, &[(cut_rect(40.0, 40.0, 0.0), 0.0), (cut_rect(40.0, 40.0, 0.0), 200.0)]);
+        let mut pt = Port::new("bracket_out", [0.0, -20.0, 150.0], [0.0, -1.0, 0.0], 80.0);
+        pt.kind = "bracket_mount".into();
+        pt.size = 160.0;
+        pt.gender = "female".into();
+        pt.footprint = Some([200.0, 360.0]);
+        pt.bolt_span = Some([126.0, 282.0]);
+        let st = Site::new("crest_front", [0.0, -1.0, 0.0], [0.0, -20.0, 180.0], [120.0, 40.0]).taken([-20.0, -10.0, 20.0, 10.0]);
+        let tr = AffinityTrace {
+            step: 1,
+            op: "snap".into(),
+            child: "arm".into(),
+            child_gen: "bracket_arm".into(),
+            child_endpoint: "root".into(),
+            host_endpoint: "collar.bracket_out".into(),
+            kind: "bracket_mount".into(),
+            gender_pair: "male->female".into(),
+            child_size: 156.0,
+            host_size: 160.0,
+            size_delta_pct: 2.5,
+            child_footprint: Some([156.0, 320.0]),
+            host_footprint: Some([200.0, 360.0]),
+            child_bolt_span: Some([126.0, 282.0]),
+            bolt_margin_mm: Some([37.0, 39.0]),
+            flange_margin_mm: Some([22.0, 20.0]),
+            world_pos: [0.0, -20.0, 150.0],
+            host_dir: [0.0, -1.0, 0.0],
+            roll_deg: 0.0,
+            site_uv: None,
+            taken_rect: None,
+        };
+        let opts = ExportOpts { sites: vec![st], affinity_traces: vec![tr], ..Default::default() };
+        let bytes = glb_export(&[p], &[pt], &[], &opts);
+        let jl = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let doc: Value = serde_json::from_slice(&bytes[20..20 + jl]).unwrap();
+        let nodes = doc["nodes"].as_array().unwrap();
+        let pn = nodes.iter().find(|n| n["name"] == "PORT_bracket_out").expect("PORT_bracket_out missing");
+        assert_eq!(pn["extras"]["footprint_mm"], json!([200.0, 360.0]));
+        assert_eq!(pn["extras"]["bolt_span_mm"], json!([126.0, 282.0]));
+        let sn = nodes.iter().find(|n| n["name"] == "SITE_crest_front").expect("SITE_crest_front missing");
+        assert_eq!(sn["extras"]["size_mm"], json!([120.0, 40.0]));
+        assert_eq!(sn["extras"]["taken_mm"], json!([[-20.0, -10.0, 20.0, 10.0]]));
+        assert_eq!(doc["asset"]["extras"]["affinity_traces"][0]["bolt_margin_mm"], json!([37.0, 39.0]));
+    }
+
+    #[test]
+    fn narrow_chamfer_smooths_up_to_50_deg_while_90_and_wide_facets_stay_hard() {
+        // 1. 100x100x100 box with a 4 mm 45-degree chamfer on top edge: narrow strip (<12 mm) blends normals.
+        let ch = Part::loft("bev", FITTING, &[
+            (cut_rect(100.0, 100.0, 0.0), 0.0),
+            (cut_rect(100.0, 100.0, 0.0), 96.0),
+            (cut_rect(92.0, 92.0, 0.0), 100.0),
+        ]);
+        let ns = ch.normals();
+        let mut saw_blended = false;
+        for (i, t) in ch.t.iter().enumerate() {
+            let [a, b, c] = t.map(|idx| ch.v[idx as usize]);
+            let fn_ = unit(cross(sub(b, a), sub(c, a)));
+            if fn_[2] > 0.99 {
+                for &vn in &ns[i] {
+                    let ang = dot(vn, fn_).clamp(-1.0, 1.0).acos().to_degrees();
+                    if ang > 0.1 {
+                        assert!(ang < 15.0, "chamfer blend pulled large face normal too far: {ang:.2} deg");
+                        saw_blended = true;
+                    }
+                }
+            }
+        }
+        assert!(saw_blended, "expected narrow 4mm 45-deg chamfer to smoothly blend adjacent top-face vertex normals");
+
+        // 2. Unbeveled 90-degree box keeps strictly orthogonal hard normals (dot == 0.0).
+        let sq = vec![[-50.0, -50.0], [50.0, -50.0], [50.0, 50.0], [-50.0, 50.0]];
+        let bx = Part::loft("box", FITTING, &[
+            (sq.clone(), 0.0),
+            (sq, 100.0),
+        ]);
+        let bns = bx.normals();
+        for (i, t) in bx.t.iter().enumerate() {
+            let [a, b, c] = t.map(|idx| bx.v[idx as usize]);
+            let fn_ = unit(cross(sub(b, a), sub(c, a)));
+            for &vn in &bns[i] {
+                assert!(dot(vn, fn_) > 0.9999, "unbeveled 90-deg box corner should stay hard");
+            }
+        }
+
+        // 3. Wide 40 mm 45-degree roof facet stays crisp (width_g >= 12 mm).
+        let roof = Part::loft("roof", FITTING, &[
+            (cut_rect(160.0, 160.0, 0.0), 0.0),
+            (cut_rect(160.0, 160.0, 0.0), 120.0),
+            (cut_rect(80.0, 80.0, 0.0), 160.0),
+        ]);
+        let rns = roof.normals();
+        for (i, t) in roof.t.iter().enumerate() {
+            let [a, b, c] = t.map(|idx| roof.v[idx as usize]);
+            let fn_ = unit(cross(sub(b, a), sub(c, a)));
+            if fn_[2] > 0.99 {
+                for &vn in &rns[i] {
+                    assert!(dot(vn, fn_) > 0.9999, "wide 40mm 45-deg facet must keep hard crease normal");
+                }
+            }
+        }
     }
 }

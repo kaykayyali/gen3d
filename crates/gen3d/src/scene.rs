@@ -144,7 +144,7 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
     }
     // lit details of a sub-assembly take the scene's own glow colour when nothing is said about them
     let glow = s.materials.iter().filter(|(_, m)| m.glow.is_some()).map(|(n, _)| n).min().and_then(|n| mats.get(n.as_str()).copied());
-    let (mut parts, mut ports, mut motions, mut places, mut rows) = (Vec::<Part>::new(), vec![], vec![], HashMap::<String, Xf>::new(), vec![]);
+    let (mut parts, mut ports, mut motions, mut places, mut rows, mut traces) = (Vec::<Part>::new(), vec![], vec![], HashMap::<String, Xf>::new(), vec![], Vec::<AffinityTrace>::new());
     let mut item_motions: Vec<Vec<csg::Motion>> = vec![vec![]; s.items.len()];
     let mut item_separables: Vec<Vec<String>> = vec![vec![]; s.items.len()];
     let mut item_regions: Vec<HashMap<String, String>> = vec![HashMap::new(); s.items.len()];
@@ -335,6 +335,7 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
         else { for k in paint.keys() { if !made.parts.iter().any(|p| p.name == *k) { bad.push(format!("{}: paint names a part {k} that is not there; parts are {}", it.name, made.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "))); } } }
         // on a site: work out every spot, check that it fits and that nothing else is there
         let mut spots: Vec<Xf> = vec![];
+        let mut spot_traces: Vec<(String, String, [f64; 2], [f64; 4], [f64; 2])> = vec![];
         let mut host_item: Option<String> = None;
         if let Some(key) = &it.to {
             if it.gen == "run" { bad.push(format!("{}: a run goes along sites with its points, as in {{\"to\": \"box.front\", \"pos\": [0.2, 0.5]}}", it.name)); continue; }
@@ -371,9 +372,11 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
                         else { format!("copy {c},{r} has no room at [{:.2}, {:.2}]; it needs {:.0} x {:.0} mm; use fewer or smaller copies, or an area that is free", q[0], q[1], 2.0 * hx, 2.0 * hy) };
                     wrong = Some(why);
                 }
-                site.taken.push([x - hx, y - hy, x + hx, y + hy]);
-                owners.entry(key.clone()).or_default().push(([x - hx, y - hy, x + hx, y + hy], it.name.clone()));
+                let rect = [x - hx, y - hy, x + hx, y + hy];
+                site.taken.push(rect);
+                owners.entry(key.clone()).or_default().push((rect, it.name.clone()));
                 spots.push(site.at.after(&Xf::shift([x - mx, y - my, -lo[2] - 0.3])).after(&turned));
+                spot_traces.push((key.clone(), it.gen.clone(), [(x / site.size[0]) + 0.5, (y / site.size[1]) + 0.5], rect, [2.0 * hx, 2.0 * hy]));
             } }
             if let Some(w) = wrong { bad.push(format!("{} on {key}: {w}", it.name)); continue; }
         }
@@ -396,8 +399,40 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
                 let best = parts[host.clone()].iter().flat_map(|p| [(p.shoot(o, d), 1.0), (p.shoot(o, mul(d, -1.0)), -1.0)]).filter_map(|(x, s)| x.map(|(t, _)| t * s)).min_by(|a: &f64, b| a.abs().total_cmp(&b.abs()));
                 match best { Some(t) if t.abs() < 400.0 => f.t = add(o, mul(d, t + 0.3)), _ => bad.push(format!("{}: there is nothing of {h} behind or before it to snap to; move it in front of a surface of {h} and let it face away from that surface", it.name)) }
             }
-            let mut m = Made { parts: made.parts.clone(), ports: made.ports.clone(), frames: made.frames.clone(), sites: made.sites.clone(), path: made.path.clone(), motions: made.motions.clone(), report: made.report.clone() };
+            let mut m = Made { parts: made.parts.clone(), ports: made.ports.clone(), frames: made.frames.clone(), sites: made.sites.clone(), path: made.path.clone(), motions: made.motions.clone(), traces: made.traces.clone(), report: made.report.clone() };
             m.apply(&f);
+            for mut tr in m.traces.drain(..) {
+                tr.step = traces.len() + 1;
+                tr.child = format!("{tag}.{}", tr.child);
+                tr.host_endpoint = format!("{tag}.{}", tr.host_endpoint);
+                traces.push(tr);
+            }
+            if let Some((ref skey, ref cgen, uv, rect, fp)) = spot_traces.get(k) {
+                let host_fp = sites.get(skey).map(|(sq, _)| sq.size);
+                traces.push(AffinityTrace {
+                    step: traces.len() + 1,
+                    op: "on_site".into(),
+                    child: tag.clone(),
+                    child_gen: cgen.clone(),
+                    child_endpoint: "base".into(),
+                    host_endpoint: skey.clone(),
+                    kind: "site_mount".into(),
+                    gender_pair: "child->site".into(),
+                    child_size: fp[0].min(fp[1]),
+                    host_size: host_fp.map(|s| s[0].min(s[1])).unwrap_or(0.0),
+                    size_delta_pct: 0.0,
+                    child_footprint: Some(*fp),
+                    host_footprint: host_fp,
+                    child_bolt_span: None,
+                    bolt_margin_mm: None,
+                    flange_margin_mm: host_fp.map(|s| [0.5 * (s[0] - fp[0]), 0.5 * (s[1] - fp[1])]),
+                    world_pos: f.t,
+                    host_dir: unit(f.dir([0.0, 0.0, 1.0])),
+                    roll_deg: it.turn[2],
+                    site_uv: Some(*uv),
+                    taken_rect: Some(*rect),
+                });
+            }
             welds.extend(joins(&made.report).into_iter().map(|p| f.p(p)));
             if it.gen == "cut" {
                 // a cut lies with z = 0 on the surface: it was set down on its deepest point, so it goes back in by that much; then it is taken out of the host
@@ -495,6 +530,10 @@ fn assemble(s: &Scene, whole_items: bool) -> Result<Made, Vec<String>> {
     let _ = motions;
     let mut m = finish(whole, ports, vec![])?;
     m.motions = final_motions;
+    m.sites = sites.values().map(|(q, _)| q.clone()).collect();
+    m.sites.sort_by(|a, b| a.name.cmp(&b.name));
+    m.traces = traces;
+    if !m.traces.is_empty() { m.report["affinity_traces"] = json!(m.traces); }
     if !final_regions.is_empty() { m.report["_regions"] = json!(final_regions); }
     m.report["not_merged"] = json!(apart);
     m.report["joins"] = json!(welds);

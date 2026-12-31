@@ -561,8 +561,8 @@ class Milestone1B(unittest.TestCase):
             self.assertEqual(len(polish_fills), 1)
             self.assertIsInstance(polish_fills[0]["color"], list)
             self.assertLess(max(polish_fills[0]["color"]), 0.25, f"dark cast_iron polish bleached: {polish_fills[0]['color']}")
-            rust_blends = [p for cid, p in steps if cid == "layer.blend"]
-            self.assertTrue(all(p["opacity"] <= 0.45 for p in rust_blends if p["opacity"] > 0), rust_blends)
+            rust_blends = [p for i, (cid, p) in enumerate(steps) if cid == "layer.blend" and any(steps[j][0] == "layer.add.fill" and steps[j][1].get("name") == "rust" for j in range(i - 1, max(-1, i - 4), -1))]
+            self.assertTrue(len(rust_blends) >= 1 and all(p["opacity"] <= 0.45 for p in rust_blends if p["opacity"] > 0), rust_blends)
 
             # 2. Vertical pole woodGrain gets longitudinal lay rotation (no horizontal zebra stripes).
             d = Path(self.dir.name) / "pole_lay"
@@ -731,6 +731,84 @@ class Milestone1B(unittest.TestCase):
             self.assertFalse(any(cid == "layer.fill.set" and p.get("procedural") == "stripes" for cid, p in steps))
         finally:
             bake.tc.layer_steps = orig_layer_steps
+
+    def test_solid_wood_3d_rings_endgrain_and_albedo_span(self):
+        import solid_wood
+        from PIL import Image
+
+        d = Path(self.dir.name) / "solid_wood_test"
+        d.mkdir(parents=True, exist_ok=True)
+        # Piece 1: axis-aligned beam along Y (0.12 x 0.90 x 0.16) with exposed end-grain caps at Y=0 / Y=0.90.
+        beam = box((-0.06, 0.0, -0.08), (0.06, 0.90, 0.08), n=1)
+        # Piece 2: 35-deg angled hound beam along XY plane.
+        raw_h = box((-0.045, 0.0, -0.055), (0.045, 0.72, 0.055), n=1)
+        ang = np.radians(35.0)
+        ca, sa = np.cos(ang), np.sin(ang)
+        R = np.array([[ca, -sa, 0.0], [sa, ca, 0.0], [0.0, 0.0, 1.0]])
+        hound = (raw_h[0] @ R.T + np.array([0.35, 0.10, 0.0]), raw_h[1] @ R.T)
+        # Piece 3: truly vertex-welded V-shaped A-tongue straddling X = 0 (shares exact vertices at apex).
+        v_ang = np.radians(22.0)
+        vc, vs = np.cos(v_ang), np.sin(v_ang)
+        v_raw = box((-0.035, 0.0, -0.045), (0.035, 0.80, 0.045), n=1)
+        R_vl = np.array([[vc, -vs, 0.0], [vs, vc, 0.0], [0.0, 0.0, 1.0]])
+        R_vr = np.array([[vc, vs, 0.0], [-vs, vc, 0.0], [0.0, 0.0, 1.0]])
+        # Shift each leg so its inner tip vertex sits exactly at (0, -0.25, ±0.045) -> connected_components merges both legs!
+        v_right = (v_raw[0] @ R_vl.T + np.array([0.80 * vs, -0.25 - 0.80 * vc, 0.0]), v_raw[1] @ R_vl.T)
+        v_left = (v_raw[0] @ R_vr.T + np.array([-0.80 * vs, -0.25 - 0.80 * vc, 0.0]), v_raw[1] @ R_vr.T)
+        # Bridge exact top/bottom corner vertices across X=0 with 2 weld triangles sharing corners of both legs.
+        p_r_tip = v_right[0].reshape(-1, 3)
+        p_l_tip = v_left[0].reshape(-1, 3)
+        rp0 = p_r_tip[np.argmin(np.abs(p_r_tip[:, 0]) - p_r_tip[:, 1])]
+        lp0 = p_l_tip[np.argmin(np.abs(p_l_tip[:, 0]) - p_l_tip[:, 1])]
+        apex = np.array([0.0, max(rp0[1], lp0[1]) + 0.02, rp0[2]])
+        bridge_p = np.array([[rp0, lp0, apex]], dtype=np.float64)
+        bridge_n = np.array([[[0.0, 0.0, 1.0]] * 3], dtype=np.float64)
+        v_merged = (
+            np.concatenate([v_right[0], v_left[0], bridge_p], axis=0),
+            np.concatenate([v_right[1], v_left[1], bridge_n], axis=0),
+        )
+        gpath = multi_model(d / "timber.glb", [({"name": "M_Timber"}, [beam, hound, v_merged])])
+        fin = {"M_Timber": {"class": "wood", "made_of": "wood", "color": [0.16, 0.095, 0.045], "roughness": 0.72}}
+        out_m = solid_wood.generate_maps(str(gpath), fin, d / "maps", size=512, seed=7)
+        self.assertIn("M_Timber", out_m)
+        bc = np.asarray(Image.open(out_m["M_Timber"]["baseColor"]).convert("RGB"), dtype=np.float32)
+        lum = 0.2126 * bc[:, :, 0] + 0.7152 * bc[:, :, 1] + 0.0722 * bc[:, :, 2]
+        # Only sample active UV texels on beam/hound/split-V-leg faces
+        pieces = solid_wood._read_wood_materials(str(gpath), {"M_Timber"})["M_Timber"]
+        self.assertEqual(len(pieces), 4, f"expected V-tongue to split into 2 legs (4 total), got {len(pieces)}")
+        # Find the two split V-leg pieces by their Y < -0.1 center
+        v_axes = []
+        for Pt_p, _, _ in pieces:
+            pts_p = Pt_p.reshape(-1, 3)
+            if float(pts_p[:, 1].mean()) < -0.1:
+                _, _, vt_p = np.linalg.svd(pts_p - pts_p.mean(0), full_matrices=False)
+                v_axes.append(vt_p[0])
+        self.assertEqual(len(v_axes), 2, f"expected 2 split V-legs, got {len(v_axes)}")
+        exp_l = np.array([vs, vc, 0.0])
+        exp_r = np.array([-vs, vc, 0.0])
+        self.assertTrue(
+            (abs(np.dot(v_axes[0], exp_l)) > 0.95 and abs(np.dot(v_axes[1], exp_r)) > 0.95)
+            or (abs(np.dot(v_axes[0], exp_r)) > 0.95 and abs(np.dot(v_axes[1], exp_l)) > 0.95),
+            f"split V-legs misaligned: {v_axes}",
+        )
+        side_vals, end_vals = [], []
+        for Pt, Nt, Ut in pieces:
+            at, _, n = solid_wood.scrape.texels(Pt, Nt, Ut, 512)
+            # Determine piece long axis via SVD
+            pts = Pt.reshape(-1, 3)
+            _, _, vt = np.linalg.svd(pts - pts.mean(0), full_matrices=False)
+            ul = vt[0]
+            ed = np.abs(n @ ul)
+            l_at = lum.reshape(-1)[at]
+            end_vals.append(l_at[ed > 0.85])
+            side_vals.append(l_at[ed < 0.2])
+        all_v = np.concatenate(side_vals + end_vals)
+        span = float(np.percentile(all_v, 95) - np.percentile(all_v, 5))
+        self.assertGreaterEqual(span, 60.0, f"wood albedo p5-p95 span too flat: {span:.1f}")
+        end_all = np.concatenate(end_vals)
+        side_all = np.concatenate(side_vals)
+        self.assertGreater(float(end_all.std()), 12.0, f"end-grain rings too flat: std={end_all.std():.1f}")
+        self.assertLess(float(end_all.mean()), float(side_all.mean()), "end-grain should render darker than side grain")
 
 
 if __name__ == "__main__":

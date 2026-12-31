@@ -68,12 +68,11 @@ steel:
   what: "bare machined or rolled steel"
   class: ferrous
   corrosion: true
-  wear: {edges: 0.30, scratches: {amount: 0.24, mm: 85, color: "#b8bec4"}, crevices: 0.65, dirt: 0.16, grime: 0.28, watermarks: 0.10, rust: 0.08, oil: 0.12}
+  wear: {edges: 0.30, scratches: {amount: 0.22, mm: 55, color: "#bfc6ce"}, crevices: 0.82, dirt: 0.22, grime: 0.30, stains: 0.22, watermarks: 0.08, rust: 0.14, oil: 0.18}
   bump: {pattern: grunge, mm: 35, amount: 0.18}
   vary:
-    - {pattern: grunge, mm: 95, shade: 0.74, rough: 0.16, amount: 0.44}
-    - {pattern: clouds, mm: 190, shade: 1.18, rough: -0.10, amount: 0.32}
-    - {pattern: brushed, mm: 55, shade: 1.10, rough: -0.06, amount: 0.24}
+    - {pattern: grunge, mm: 95, shade: 0.80, rough: 0.16, amount: 0.32}
+    - {pattern: clouds, mm: 190, shade: 1.04, rough: -0.06, amount: 0.20}
 brushed_steel:
   what: "stainless or brushed sheet: bench tops, covers"
   class: nonferrous

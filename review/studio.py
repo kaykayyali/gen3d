@@ -29,6 +29,8 @@ want = next((x[5:] for x in a if x.startswith("room=")), "pale"); a = [x for x i
 ROOMS = {"pale": {"floor": (.36, .37, .39), "sky": ((.18, .19, .21), (.95, .97, 1)), "look": "None", "stop": 0},
          "dark": {"floor": (.2, .205, .215), "sky": ((.035, .036, .04), (.62, .63, .65)), "look": "AgX - Medium High Contrast", "stop": 0.4},
          "studio": {"floor": (.32, .33, .36), "sky": ((.20, .21, .24), (1.15, 1.18, 1.22)), "look": "AgX - Medium High Contrast", "stop": 0.15},
+         # Hero dark cyclorama: 0.015 linear floor (renders sRGB ~55-75), glossy-only studio.exr reflections, narrow 5.8:1 strip lights.
+         "hero": {"floor": (.015, .016, .018), "sky": ((.016, .017, .020), (.022, .024, .028)), "look": "AgX - Medium High Contrast", "stop": 0.0},
          # Night HDRI keeps a deep midnight-blue floor/sky (#0e1324 -> #1a2540) bright enough to avoid >30% near-black clipping.
          "night": {"floor": (.045, .055, .085), "sky": ((.028, .036, .072), (.072, .105, .195)), "look": "AgX - Medium High Contrast", "stop": 0.35}}
 glb, out, focus = a[0], a[1], [x for x in (a[2].split(",") if len(a) > 2 else []) if x]
@@ -111,18 +113,23 @@ if _md_mats:
                 t.links.new(mapping.outputs["Vector"], nim.inputs["Vector"])
                 nmap = t.nodes.new("ShaderNodeNormalMap")
                 nmap.uv_map = uv1_name
-                nmap.inputs["Strength"].default_value = float(spec.get("strength", 0.5))
+                n_scale = 1.0 if spec.get("calibrated") else float(ntex_info.get("scale", spec.get("strength", 0.5)))
+                nmap.inputs["Strength"].default_value = n_scale
                 t.links.new(nim.outputs["Color"], nmap.inputs["Color"])
                 n_in = b.inputs["Normal"]
                 if n_in.is_linked:
                     prev_sock = n_in.links[0].from_socket
                     for ln in list(n_in.links):
                         t.links.remove(ln)
+                    geom_n = t.nodes.new("ShaderNodeNewGeometry")
                     vadd = t.nodes.new("ShaderNodeVectorMath"); vadd.operation = "ADD"
+                    vsub = t.nodes.new("ShaderNodeVectorMath"); vsub.operation = "SUBTRACT"
                     vnorm = t.nodes.new("ShaderNodeVectorMath"); vnorm.operation = "NORMALIZE"
                     t.links.new(prev_sock, vadd.inputs[0])
                     t.links.new(nmap.outputs["Normal"], vadd.inputs[1])
-                    t.links.new(vadd.outputs["Vector"], vnorm.inputs[0])
+                    t.links.new(vadd.outputs["Vector"], vsub.inputs[0])
+                    t.links.new(geom_n.outputs["Normal"], vsub.inputs[1])
+                    t.links.new(vsub.outputs["Vector"], vnorm.inputs[0])
                     t.links.new(vnorm.outputs["Vector"], n_in)
                 else:
                     t.links.new(nmap.outputs["Normal"], n_in)
@@ -166,40 +173,75 @@ def hull(os):
 
 lo, hi = hull(obs); mid, size = (lo + hi) / 2, (hi - lo).length
 bpy.ops.mesh.primitive_plane_add(size=size * 30, location=(mid.x, mid.y, lo.z - size * 0.001)); fl = bpy.context.object
-m = bpy.data.materials.new("floor"); m.use_nodes = True; b = node(m.node_tree, "BSDF_PRINCIPLED"); b.inputs["Base Color"].default_value = (*R["floor"], 1); b.inputs["Roughness"].default_value = .9; fl.data.materials.append(m)
-# a sky that is lighter above than at the horizon, so metal has something to mirror
+m = bpy.data.materials.new("floor"); m.use_nodes = True; b = node(m.node_tree, "BSDF_PRINCIPLED"); b.inputs["Base Color"].default_value = (*R["floor"], 1); b.inputs["Roughness"].default_value = .92 if want == "hero" else .9; fl.data.materials.append(m)
 w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; t = w.node_tree
-g = node(t, "BACKGROUND"); ramp = t.nodes.new("ShaderNodeValToRGB"); geo = t.nodes.new("ShaderNodeTexCoord"); sep = t.nodes.new("ShaderNodeSeparateXYZ")
-t.links.new(geo.outputs["Generated"], sep.inputs[0]); t.links.new(sep.outputs["Z"], ramp.inputs[0]); t.links.new(ramp.outputs[0], g.inputs[0])
-ramp.color_ramp.elements[0].color = (*R["sky"][0], 1); ramp.color_ramp.elements[1].color = (*R["sky"][1], 1); ramp.color_ramp.elements[0].position = .45; g.inputs[1].default_value = 0.85 if want == "night" else 0.8
-if want == "night":
-    # 3-color 3-point night lighting rig matching crates/shape/src/render.rs:
-    # Warm Amber Key, Cool Cyan Fill, Magenta/Violet Rim + subtle overhead moonlight fill.
-    lights_spec = (
-        ((-0.65, -0.80, 0.68), 1850, 1.0, (1.0, 0.67, 0.33)),
-        ((0.92, -0.32, 0.28), 950, 1.5, (0.22, 0.71, 1.0)),
-        ((0.25, 0.92, 0.62), 1500, 0.9, (0.85, 0.27, 0.94)),
-        ((-0.20, 0.10, 1.40), 220, 2.8, (0.45, 0.62, 0.95)),
+if want == "hero":
+    # Dark diffuse world + Blender's bundled studio.exr visible to glossy rays only.
+    w_out = node(t, "OUTPUT_WORLD")
+    bg_diff = node(t, "BACKGROUND")
+    bg_diff.inputs[0].default_value = (0.014, 0.015, 0.018, 1.0)
+    bg_diff.inputs[1].default_value = 1.0
+    env_path = os.path.join(bpy.utils.resource_path("LOCAL"), "datafiles", "studiolights", "world", "studio.exr")
+    lp = t.nodes.new("ShaderNodeLightPath")
+    mix_w = t.nodes.new("ShaderNodeMixShader")
+    bg_gloss = t.nodes.new("ShaderNodeBackground")
+    if os.path.isfile(env_path):
+        env_tex = t.nodes.new("ShaderNodeTexEnvironment")
+        env_tex.image = bpy.data.images.load(env_path, check_existing=True)
+        t.links.new(env_tex.outputs["Color"], bg_gloss.inputs[0])
+        bg_gloss.inputs[1].default_value = 0.62
+    else:
+        bg_gloss.inputs[0].default_value = (0.20, 0.22, 0.25, 1.0)
+        bg_gloss.inputs[1].default_value = 0.62
+    t.links.new(lp.outputs["Is Glossy Ray"], mix_w.inputs[0])
+    t.links.new(bg_diff.outputs["Background"], mix_w.inputs[1])
+    t.links.new(bg_gloss.outputs["Background"], mix_w.inputs[2])
+    t.links.new(mix_w.outputs["Shader"], w_out.inputs["Surface"])
+    strip_spec = (
+        ((-0.65, -0.75, 0.82), 1150, (1.0, 0.98, 0.95)),
+        ((0.40, 0.95, 0.72), 820, (0.96, 0.98, 1.0)),
+        ((0.95, -0.35, 0.42), 200, (0.88, 0.93, 1.0)),
     )
-elif want == "studio":
-    lights_spec = (
-        ((-0.60, -0.70, 0.70), 1250, 1.4, (1.0, 0.98, 0.95)),
-        ((0.85, -0.25, 0.35), 550, 1.9, (0.88, 0.94, 1.0)),
-        ((0.30, 0.85, 0.65), 760, 1.1, (0.98, 0.99, 1.0)),
-        ((0.0, 0.0, 1.0), 620, 2.6, (1.0, 1.0, 1.0)),
-    )
+    for d, e, col in strip_spec:
+        l = bpy.data.lights.new("strip", "AREA"); l.shape = "RECTANGLE"
+        l.energy = e * 0.03 * size ** 2; l.size = 1.5 * size; l.size_y = 0.22 * size; l.color = col
+        o = bpy.data.objects.new("strip", l)
+        o.location = mid + Vector(d).normalized() * size * 1.6
+        o.rotation_euler = (mid - o.location).to_track_quat("-Z", "Y").to_euler()
+        sc.collection.objects.link(o)
 else:
-    lights_spec = (
-        ((-1, -1.3, 1.4), 900, 1.4, (1.0, 1.0, 1.0)),
-        ((1.4, -0.4, 0.8), 350, 1.8, (1.0, 1.0, 1.0)),
-        ((0.6, 1.4, 1.2), 600, 1.0, (1.0, 1.0, 1.0)),
-        ((0, 0, 1), 400, 2.5, (1.0, 1.0, 1.0)),
-    )
-for d, e, s, col in lights_spec:
-    l = bpy.data.lights.new("a", "AREA"); l.energy = e * 0.03 * size ** 2; l.size = s * size; l.color = col; o = bpy.data.objects.new("a", l)
-    o.location = mid + Vector(d).normalized() * size * 1.6; o.rotation_euler = (mid - o.location).to_track_quat("-Z", "Y").to_euler(); sc.collection.objects.link(o)
-cd = bpy.data.cameras.new("c"); cam = bpy.data.objects.new("c", cd); sc.collection.objects.link(cam); sc.camera = cam; cd.lens = 50; cd.clip_start = size * 0.002; cd.clip_end = size * 60
-sc.render.engine = "CYCLES"; sc.cycles.device = device(); sc.cycles.samples = 24; sc.cycles.use_denoising = True; sc.cycles.denoising_prefilter = "FAST"; sc.cycles.max_bounces = 6
+    # a sky that is lighter above than at the horizon, so metal has something to mirror
+    g = node(t, "BACKGROUND"); ramp = t.nodes.new("ShaderNodeValToRGB"); geo = t.nodes.new("ShaderNodeTexCoord"); sep = t.nodes.new("ShaderNodeSeparateXYZ")
+    t.links.new(geo.outputs["Generated"], sep.inputs[0]); t.links.new(sep.outputs["Z"], ramp.inputs[0]); t.links.new(ramp.outputs[0], g.inputs[0])
+    ramp.color_ramp.elements[0].color = (*R["sky"][0], 1); ramp.color_ramp.elements[1].color = (*R["sky"][1], 1); ramp.color_ramp.elements[0].position = .45; g.inputs[1].default_value = 0.85 if want == "night" else 0.8
+    if want == "night":
+        # 3-color 3-point night lighting rig matching crates/shape/src/render.rs:
+        # Warm Amber Key, Cool Cyan Fill, Magenta/Violet Rim + subtle overhead moonlight fill.
+        lights_spec = (
+            ((-0.65, -0.80, 0.68), 1850, 1.0, (1.0, 0.67, 0.33)),
+            ((0.92, -0.32, 0.28), 950, 1.5, (0.22, 0.71, 1.0)),
+            ((0.25, 0.92, 0.62), 1500, 0.9, (0.85, 0.27, 0.94)),
+            ((-0.20, 0.10, 1.40), 220, 2.8, (0.45, 0.62, 0.95)),
+        )
+    elif want == "studio":
+        lights_spec = (
+            ((-0.60, -0.70, 0.70), 1250, 1.4, (1.0, 0.98, 0.95)),
+            ((0.85, -0.25, 0.35), 550, 1.9, (0.88, 0.94, 1.0)),
+            ((0.30, 0.85, 0.65), 760, 1.1, (0.98, 0.99, 1.0)),
+            ((0.0, 0.0, 1.0), 620, 2.6, (1.0, 1.0, 1.0)),
+        )
+    else:
+        lights_spec = (
+            ((-1, -1.3, 1.4), 900, 1.4, (1.0, 1.0, 1.0)),
+            ((1.4, -0.4, 0.8), 350, 1.8, (1.0, 1.0, 1.0)),
+            ((0.6, 1.4, 1.2), 600, 1.0, (1.0, 1.0, 1.0)),
+            ((0, 0, 1), 400, 2.5, (1.0, 1.0, 1.0)),
+        )
+    for d, e, s, col in lights_spec:
+        l = bpy.data.lights.new("a", "AREA"); l.energy = e * 0.03 * size ** 2; l.size = s * size; l.color = col; o = bpy.data.objects.new("a", l)
+        o.location = mid + Vector(d).normalized() * size * 1.6; o.rotation_euler = (mid - o.location).to_track_quat("-Z", "Y").to_euler(); sc.collection.objects.link(o)
+cd = bpy.data.cameras.new("c"); cam = bpy.data.objects.new("c", cd); sc.collection.objects.link(cam); sc.camera = cam; cd.lens = 85 if want == "hero" else 50; cd.clip_start = size * 0.002; cd.clip_end = size * 60
+sc.render.engine = "CYCLES"; sc.cycles.device = device(); sc.cycles.samples = 256 if want == "hero" else 24; sc.cycles.use_denoising = True; sc.cycles.denoising_prefilter = "FAST"; sc.cycles.max_bounces = 6
 sc.render.use_persistent_data = True   # the model and its 4096 maps are loaded once, not for each of fifty pictures
 sc.render.resolution_x, sc.render.resolution_y = 1100, 825; sc.view_settings.view_transform = "AgX"; sc.view_settings.look = R["look"]; sc.view_settings.exposure = R["stop"]
 
@@ -207,7 +249,8 @@ sc.render.resolution_x, sc.render.resolution_y = 1100, 825; sc.view_settings.vie
 def shot(name, d, box, floor=True):
     fl.hide_render = not floor
     c, r = (box[0] + box[1]) / 2, (box[1] - box[0]).length / 2
-    cam.location = c + Vector(d).normalized() * r * 1.1 / math.sin(math.atan(12 / 50)) * 0.8
+    mult = 0.96 if want == "hero" else 0.8
+    cam.location = c + Vector(d).normalized() * r * 1.1 / math.sin(math.atan(12 / cd.lens)) * mult
     cam.rotation_euler = (c - cam.location).to_track_quat("-Z", "Y").to_euler()
     sc.render.filepath = f"{out}/{name}.png"; bpy.ops.render.render(write_still=True)
 
@@ -243,7 +286,8 @@ def _inside_any(eye):
 def _sight_clear(d, box):
     """(not_buried, clear_fraction): eye is outside all meshes and sightline to `c` is unobstructed."""
     c, r = (box[0] + box[1]) / 2, (box[1] - box[0]).length / 2
-    eye = c + Vector(d).normalized() * r * 1.1 / math.sin(math.atan(12 / 50)) * 0.8
+    mult = 0.96 if want == "hero" else 0.8
+    eye = c + Vector(d).normalized() * r * 1.1 / math.sin(math.atan(12 / cd.lens)) * mult
     if _inside_any(eye):
         return False, 0.0
     delta = c - eye

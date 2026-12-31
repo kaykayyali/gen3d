@@ -327,7 +327,7 @@ pub fn fill(b: &Block, how: &How) -> Result<Made, Vec<String>> {
     }
     for s in b.boxes.iter().filter(|s| how.only.as_ref().is_none_or(|o| o == &s.id)) {
         let t0 = Instant::now();
-        let gray = |m: Material| Made { parts: vec![cuboid("box", m, [-s.size[0] / 2.0, -s.size[1] / 2.0, 0.0], [s.size[0] / 2.0, s.size[1] / 2.0, s.size[2]])], ports: vec![], frames: vec![], sites: vec![], path: vec![], motions: vec![], report: json!({}) };
+        let gray = |m: Material| Made { parts: vec![cuboid("box", m, [-s.size[0] / 2.0, -s.size[1] / 2.0, 0.0], [s.size[0] / 2.0, s.size[1] / 2.0, s.size[2]])], ports: vec![], frames: vec![], sites: vec![], path: vec![], motions: vec![], traces: vec![], report: json!({}) };
         let (mut m, row) = if how.gray { (gray(tint(&s.kind)), json!({"id": s.id, "kind": s.kind})) } else {
             match fit(&json!({"kind": s.kind, "box": s.size, "style": b.style, "seed": s.seed, "gen": s.gen})) {
                 Ok(m) => { let r = json!({"id": s.id, "kind": s.kind, "gen": m.report["gen"], "ports": m.report["fit"]["ports"]}); (m, r) }
