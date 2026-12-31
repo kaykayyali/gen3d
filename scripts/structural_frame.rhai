@@ -518,7 +518,7 @@ fn make(s) {
     } else if mat_kind == "anodized_alloy" {
         mat("M_Frame_Alloy", [0.36, 0.38, 0.41], 1.0, 0.38, "anodized_aluminum")
     } else if mat_kind == "oxide_steel" {
-        mat("M_Frame_Oxide", [0.17, 0.175, 0.185], 1.0, 0.46, "steel")
+        mat("M_Frame_Oxide", [0.095, 0.098, 0.105], 1.0, 0.50, "steel")
     } else {
         mat("M_Frame_ECoat", [0.025, 0.027, 0.030], 0.0, 0.38, "painted_sheet_steel")
     };
@@ -529,7 +529,7 @@ fn make(s) {
     } else if mat_kind == "anodized_alloy" {
         mat("M_Frame_HW_Alloy", [0.42, 0.44, 0.47], 1.0, 0.35, "anodized_aluminum")
     } else if mat_kind == "oxide_steel" {
-        mat("M_Frame_HW_Steel", [0.22, 0.228, 0.240], 1.0, 0.42, "steel")
+        mat("M_Frame_HW_Steel", [0.135, 0.140, 0.148], 1.0, 0.46, "steel")
     } else {
         mat("M_Frame_HW_ECoat", [0.035, 0.038, 0.042], 0.0, 0.36, "painted_sheet_steel")
     };
@@ -538,7 +538,7 @@ fn make(s) {
     } else if mat_kind == "anodized_alloy" {
         mat("M_Frame_Cradle_Alloy", [0.30, 0.32, 0.35], 1.0, 0.40, "anodized_aluminum")
     } else if mat_kind == "oxide_steel" {
-        mat("M_Frame_Cradle", [0.13, 0.134, 0.140], 1.0, 0.50, "steel")
+        mat("M_Frame_Cradle", [0.032, 0.034, 0.038], 0.0, 0.72, "painted_sheet_steel")
     } else {
         mat("M_Frame_Cradle", [0.022, 0.024, 0.027], 0.0, 0.42, "painted_sheet_steel")
     };
@@ -1579,18 +1579,19 @@ fn make(s) {
         let fxm_xz = rail_xz_at(rail_path, y_front_xm);
         let hound_x0 = fxm_xz[0] * 0.74;
         let hound_y0 = y_front_xm - 10.0;
-        let hound_path = [[hound_x0, hound_y0, z_front_end], [20.0, tip_y - 16.0, z_front_end]];
+        let tip_x = n::hi(20.0, t_w * 0.5 + 3.0);
+        let hound_path = [[hound_x0, hound_y0, z_front_end], [tip_x, tip_y - 16.0, z_front_end]];
         let hound_r = tapered_sweep("tongue_hound", m_frame, t_sec, t_sec, hound_path, [0.0, 0.0, 1.0]);
         parts_buf = push_p(parts_buf, mirror_pair(hound_r, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
         // Intermediate oak cross-stretcher
         let strut_y = hy + tongue_len * 0.32;
         let frac = (strut_y - hound_y0) / (tip_y - 16.0 - hound_y0);
-        let strut_hx = hound_x0 * (1.0 - frac) + 18.0;
+        let strut_hx = hound_x0 * (1.0 - frac) + tip_x * frac - 2.0;
         parts_buf = push_p(parts_buf, extrude_beveled("tongue_strut", m_cradle, chamfer_rect_2d(strut_hx, t_w * 0.50, 4.0), t_h * 0.84, 2.0)
             .moved([0.0, strut_y, z_front_end - t_h * 0.42]));
         // Stepped wrought-iron saddle straps wrapping over front bolster & angled EXACTLY along oak hounds
         let s_t = n::hi(8.0, wall_t * 0.9);
-        let h_dx = 20.0 - hound_x0;
+        let h_dx = tip_x - hound_x0;
         let h_dy = (tip_y - 16.0) - hound_y0;
         let h_ang = h_dx.atan(h_dy) * 180.0 / PI();
         let bol_front_y = y_front_xm + bol_w * 0.5;
@@ -1606,34 +1607,36 @@ fn make(s) {
         let sad_band = extrude_beveled("tongue_sad_band", m_hw, chamfer_rect_2d(t_w * 0.58, 72.0, 4.0), s_t, 1.0)
             .turned([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], -h_ang)
             .moved([hx_mb, y_mid_band, z_front_end + t_h * 0.5 - 1.0]);
-        // Longitudinal outer iron reinforcement strap along each oak hound face
+        // Longitudinal outer iron reinforcement strap sitting perpendicularly proud on each oak hound outer cheek
+        let h_rad = h_ang * PI() / 180.0;
+        let hs_nx = h_rad.cos();
+        let hs_ny = -h_rad.sin();
+        let hs_tx = h_rad.sin();
+        let hs_ty = h_rad.cos();
         let h_len_mid = (h_dx * h_dx + h_dy * h_dy).sqrt() * 0.42;
         let y_h_mid = hy + tongue_len * 0.42;
         let f_hm = (y_h_mid - hound_y0) / h_dy;
         let hx_hm = hound_x0 + h_dx * f_hm;
         let h_strap = extrude_beveled("tongue_hstrap", m_hw, chamfer_rect_2d(s_t * 0.48, h_len_mid * 0.5, 2.0), t_h * 0.46, 0.9)
             .turned([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], -h_ang)
-            .moved([hx_hm + t_w * 0.49, y_h_mid, z_front_end - t_h * 0.23]);
+            .moved([hx_hm + hs_nx * (t_w * 0.50 + s_t * 0.36), y_h_mid + hs_ny * (t_w * 0.50 + s_t * 0.36), z_front_end - t_h * 0.23]);
         parts_buf = push_p(parts_buf, mirror_pair([sad_top, sad_drop, sad_band, h_strap], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
         if dl >= 1 {
             parts_buf = push_p(parts_buf, mirror_pair(hex_bolt_washer("tsad_b0", m_fast, [hx_bol, y_front_xm + 4.0, z_front_end + rail_h * 0.5 + s_t - 1.0], [0.0, 0.0, 1.0], fastener_m, dl), [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
             parts_buf = push_p(parts_buf, mirror_pair(hex_bolt_washer("tsad_b1", m_fast, [hx_mb, y_mid_band, z_front_end + t_h * 0.5 + s_t - 1.0], [0.0, 0.0, 1.0], fastener_m, dl), [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-            let h_rad = h_ang * PI() / 180.0;
-            let hs_nx = h_rad.cos();
-            let hs_ny = -h_rad.sin();
-            let hs_tx = h_rad.sin();
-            let hs_ty = h_rad.cos();
-            let hs_cx = hx_hm + t_w * 0.49;
+            let hs_bx = hx_hm + hs_nx * (t_w * 0.50 + s_t * 0.84);
+            let hs_by = y_h_mid + hs_ny * (t_w * 0.50 + s_t * 0.84);
             let bfs = [-0.30, 0.30];
             for bi in 0..2 {
                 let off = bfs[bi] * h_len_mid;
-                let bpos = [hs_cx + hs_tx * off + hs_nx * (s_t * 0.44), y_h_mid + hs_ty * off + hs_ny * (s_t * 0.44), z_front_end];
+                let bpos = [hs_bx + hs_tx * off, hs_by + hs_ty * off, z_front_end];
                 parts_buf = push_p(parts_buf, mirror_pair(hex_bolt_washer(`tstrap_b_${bi}`, m_fast, bpos, [hs_nx, hs_ny, 0.0], fastener_m, dl), [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
             }
         }
         // Long tapered forged iron nose shoe strap + bolts across both converging tips
         let shoe_len = n::hi(190.0, tongue_len * 0.28);
-        parts_buf = push_p(parts_buf, extrude_beveled("tongue_shoe", m_hw, chamfer_rect_2d(t_w * 0.72, shoe_len * 0.5, 6.0), t_h + 16.0, 2.0)
+        let shoe_hx = n::hi(t_w * 0.72, tip_x + t_w * 0.5 + 4.0);
+        parts_buf = push_p(parts_buf, extrude_beveled("tongue_shoe", m_hw, chamfer_rect_2d(shoe_hx, shoe_len * 0.5, 6.0), t_h + 16.0, 2.0)
             .moved([0.0, tip_y - shoe_len * 0.48, z_front_end - (t_h + 16.0) * 0.5]));
         if dl >= 1 {
             for k in 0..3 {
