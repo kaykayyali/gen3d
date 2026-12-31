@@ -1184,7 +1184,7 @@ fn engine() -> Engine {
                 let size = pm.get("size").map(f).transpose()?.unwrap_or(0.0);
                 let radius = pm.get("radius").map(f).transpose()?.unwrap_or(size * 0.5);
                 let gender = pm.get("gender").map(|k| k.to_string()).unwrap_or_else(|| "sym".into());
-                m.ports.push(Port { name: pname, pos, dir, radius, kind, size, gender });
+                m.ports.push(Port { name: pname, pos, dir, radius, kind, size, gender, footprint: None, bolt_span: None });
             }
         }
         Ok(())

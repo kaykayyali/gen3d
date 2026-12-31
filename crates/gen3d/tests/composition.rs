@@ -1313,6 +1313,7 @@ fn rock_primitive_measurements_pruning_and_composable_connections() {
 
     shape::style::set(prev_art);
     shape::quality::set(prev_tol);
+}
 
 #[test]
 fn pipeline_upgrade_affinity_zones_and_validators() {

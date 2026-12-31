@@ -687,7 +687,8 @@ impl Part {
         }
         let crease = if self.material.of == "crystal" { 10.0 } else { style::get().crease_deg() };
         let lim = crease.to_radians().cos();
-        let chamfer_lim = if self.material.of != "crystal" && crease >= 35.0 { 50.0_f64.to_radians().cos() } else { lim };
+        let is_stone = matches!(self.material.of, "granite" | "basalt" | "slate" | "sandstone" | "limestone");
+        let chamfer_lim = if self.material.of != "crystal" && !is_stone && crease >= 35.0 { 50.0_f64.to_radians().cos() } else { lim };
         let mut out: Vec<[V3; 3]> = vec![[[0.0; 3]; 3]; self.t.len()];
         let mut parent: Vec<usize> = Vec::new();
         let mut sum: Vec<V3> = Vec::new();
@@ -710,6 +711,26 @@ impl Part {
                 }
                 x
             };
+            let mut hard_flat: Vec<(usize, usize)> = Vec::new();
+            if !is_stone {
+                for a in 0..m {
+                    let ti = inc[a] as usize;
+                    let t = self.t[ti];
+                    let slot = t.iter().position(|&x| x == k).unwrap();
+                    let v_next = t[(slot + 1) % 3];
+                    let v_prev = t[(slot + 2) % 3];
+                    for twin_key in [(v_next, k), (k, v_prev)] {
+                        let Some(&tj) = edge.get(&twin_key) else { continue };
+                        if tj == ti || flat[ti] == flat[tj] { continue; }
+                        if dot(face[ti], face[tj]) <= lim {
+                            let pair = (flat[ti].min(flat[tj]), flat[ti].max(flat[tj]));
+                            if !hard_flat.contains(&pair) {
+                                hard_flat.push(pair);
+                            }
+                        }
+                    }
+                }
+            }
             for a in 0..m {
                 let ti = inc[a] as usize;
                 let t = self.t[ti];
@@ -718,14 +739,32 @@ impl Part {
                 let v_prev = t[(slot + 2) % 3];
                 for twin_key in [(v_next, k), (k, v_prev)] {
                     let Some(&tj) = edge.get(&twin_key) else { continue };
-                    let dp = dot(face[ti], face[tj]);
-                    let smooth = dp > lim || ((width_g[flat[ti]] < 12.0 || width_g[flat[tj]] < 12.0) && dp > chamfer_lim);
-                    if tj == ti || !smooth { continue; }
+                    if tj == ti || dot(face[ti], face[tj]) <= lim { continue; }
                     if let Some(b) = inc.iter().position(|&x| x as usize == tj) {
                         let ra = find(&mut parent, a);
                         let rb = find(&mut parent, b);
                         if ra != rb {
-                            parent[ra.max(rb)] = ra.min(rb);
+                            // Do not transitively bridge across a crease between flat face groups (e.g. narrow cut_rect corner slivers).
+                            let mut crosses_hard = false;
+                            if !hard_flat.is_empty() {
+                                'check: for x in 0..m {
+                                    if find(&mut parent, x) != ra { continue; }
+                                    let fx = flat[inc[x] as usize];
+                                    for y in 0..m {
+                                        if find(&mut parent, y) != rb { continue; }
+                                        let fy = flat[inc[y] as usize];
+                                        if fx == fy { continue; }
+                                        let pair = (fx.min(fy), fx.max(fy));
+                                        if hard_flat.contains(&pair) {
+                                            crosses_hard = true;
+                                            break 'check;
+                                        }
+                                    }
+                                }
+                            }
+                            if !crosses_hard {
+                                parent[ra.max(rb)] = ra.min(rb);
+                            }
                         }
                     }
                 }
@@ -740,7 +779,21 @@ impl Part {
             for a in 0..m {
                 let r = find(&mut parent, a);
                 let ti = inc[a] as usize;
-                let s = sum[r];
+                let mut s = sum[r];
+                // Blend adjacent narrow chamfers (up to 50 deg) locally without transitively welding opposite wide faces.
+                if chamfer_lim < lim {
+                    let me = face[ti];
+                    let gi = flat[ti];
+                    for b in 0..m {
+                        let rb = find(&mut parent, b);
+                        if rb == r { continue; }
+                        let tj = inc[b] as usize;
+                        let dp = dot(face[tj], me);
+                        if dp <= lim && dp > chamfer_lim && (width_g[gi] < 12.0 || width_g[flat[tj]] < 12.0) {
+                            s = add(s, mul(face[tj], corner(tj, k)));
+                        }
+                    }
+                }
                 let gn = if len(s) < 1e-12 { face[inc[r] as usize] } else { unit(s) };
                 let slot = self.t[ti].iter().position(|&x| x == k).unwrap();
                 out[ti][slot] = gn;

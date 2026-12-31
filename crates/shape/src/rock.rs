@@ -2827,6 +2827,8 @@ fn make_port(name: &str, pos: V3, dir: V3, kind: &str, size: f64, gender: &str) 
         kind: kind.into(),
         size,
         gender: gender.into(),
+        footprint: None,
+        bolt_span: None,
     }
 }
 
