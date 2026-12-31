@@ -62,7 +62,7 @@ Symlink or copy the folders into your agent's skills directory (for example `.cl
 
 | Path | What |
 |---|---|
-| `crates/shape` | meshes, booleans, polygon extrude/profile sweep/spline loft/fluted lathe/punched shell/fin bank/mitered frame/mirror, organic/fabric kernels (`K6`–`K8`), procedural rock primitive/measurements/pruning/two-rock connectors (`rock.rs`, `sdf.rs`), extruded 3D signage glyphs (`K9` `text_mesh`), 2D `Port` footprint/bolt-backing & measured surface clearance validators, `SITE_*`/`PORT_*`/`affinity_traces` GLB export, oriented `gen3d.collision/1` sidecars, UVs, style/palette-atlas export, checks, glTF and STL |
+| `crates/shape` | meshes, booleans, polygon extrude/profile sweep/spline loft/fluted lathe/punched shell/fin bank/mitered frame/mirror, `structural_section` (rolled `i_girder` root fillets) & `validate_web_holes` validators, organic/fabric kernels (`K6`–`K8`), procedural rock primitive/measurements/pruning/two-rock connectors (`rock.rs`, `sdf.rs`), extruded 3D signage glyphs (`K9` `text_mesh`), 2D `Port` footprint/bolt-backing & measured surface clearance validators, `SITE_*`/`PORT_*`/`affinity_traces` GLB export, oriented `gen3d.collision/1` sidecars, UVs, style/palette-atlas export, checks, glTF and STL |
 | `crates/gen-*` | Rust generators; `gen-script` runs the Rhai ones |
 | `crates/gen3d` | CLI program, scenes, slots, and cuts |
 | `scripts/` | Rhai generators and private `_*.rhai` construction kits |

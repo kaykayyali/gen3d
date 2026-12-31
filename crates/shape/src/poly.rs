@@ -2224,6 +2224,251 @@ pub fn mitered_frame(
     profile_sweep(name, material, &sec, loop_pts, closed)
 }
 
+/// Filleted 2D structural cross-section ring (`"c_channel"`, `"lipped_channel"`, `"i_girder"`,
+/// `"hat_channel"`, or `"box_chamfer"`) centered on `x ∈ [-width/2..+width/2]`,
+/// `y ∈ [-height/2..+height/2]`, strictly CCW and non-self-intersecting.
+///
+/// `dims = [height, width, web_t, flange_t, lip_or_chamfer]`.
+/// For `"c_channel"` / `"lipped_channel"`, the solid flat back web sits at `x = -width/2` and the
+/// channel opens toward `+x` so that sweeping along `+Y` with `up_hint = +Z` places the flat web
+/// outboard (`+X`) on the right rail and the open mouth inboard toward crossmembers.
+pub fn structural_section(kind: &str, dims: [f64; 5], fillet_steps: usize) -> Result<Vec<P2>, String> {
+    let [h, w, web_t, fl_t, lip_or_ch] = dims;
+    if !dims.iter().all(|v| v.is_finite()) {
+        return Err(format!("structural_section({kind}): dims must be finite (got {dims:?})"));
+    }
+    if h <= 4.0 || w <= 4.0 || web_t <= 0.5 || fl_t <= 0.5 {
+        return Err(format!(
+            "structural_section({kind}): invalid positive dims [h={h}, w={w}, web_t={web_t}, fl_t={fl_t}]"
+        ));
+    }
+    let hh = h * 0.5;
+    let hw = w * 0.5;
+    let raw: Vec<P2> = match kind {
+        "c_channel" => {
+            if web_t >= w * 0.70 {
+                return Err(format!("structural_section(c_channel): web_t ({web_t:.2}) must be < 0.70 * width ({:.2})", w * 0.70));
+            }
+            if 2.0 * fl_t >= h * 0.78 {
+                return Err(format!("structural_section(c_channel): 2 * flange_t ({:.2}) must be < 0.78 * height ({:.2})", 2.0 * fl_t, h * 0.78));
+            }
+            vec![
+                [-hw, -hh],
+                [hw, -hh],
+                [hw, -hh + fl_t],
+                [-hw + web_t, -hh + fl_t],
+                [-hw + web_t, hh - fl_t],
+                [hw, hh - fl_t],
+                [hw, hh],
+                [-hw, hh],
+            ]
+        }
+        "lipped_channel" => {
+            if web_t >= w * 0.70 {
+                return Err(format!("structural_section(lipped_channel): web_t ({web_t:.2}) must be < 0.70 * width ({:.2})", w * 0.70));
+            }
+            if lip_or_ch < fl_t * 1.05 {
+                return Err(format!("structural_section(lipped_channel): lip ({lip_or_ch:.2}) must be >= 1.05 * flange_t ({:.2})", fl_t * 1.05));
+            }
+            if 2.0 * (fl_t + lip_or_ch) > h * 0.86 {
+                return Err(format!(
+                    "structural_section(lipped_channel): 2 * (flange_t + lip) ({:.2}) exceeds 0.86 * height ({:.2}) leaving insufficient open mouth",
+                    2.0 * (fl_t + lip_or_ch),
+                    h * 0.86
+                ));
+            }
+            vec![
+                [-hw, -hh],
+                [hw, -hh],
+                [hw, -hh + fl_t + lip_or_ch],
+                [hw - web_t, -hh + fl_t + lip_or_ch],
+                [hw - web_t, -hh + fl_t],
+                [-hw + web_t, -hh + fl_t],
+                [-hw + web_t, hh - fl_t],
+                [hw - web_t, hh - fl_t],
+                [hw - web_t, hh - fl_t - lip_or_ch],
+                [hw, hh - fl_t - lip_or_ch],
+                [hw, hh],
+                [-hw, hh],
+            ]
+        }
+        "i_girder" => {
+            if web_t >= w * 0.72 {
+                return Err(format!("structural_section(i_girder): web_t ({web_t:.2}) must be < 0.72 * width ({:.2})", w * 0.72));
+            }
+            if 2.0 * fl_t >= h * 0.78 {
+                return Err(format!("structural_section(i_girder): 2 * flange_t ({:.2}) must be < 0.78 * height ({:.2})", 2.0 * fl_t, h * 0.78));
+            }
+            let wt2 = web_t * 0.5;
+            let r_root = (if lip_or_ch > 0.5 { lip_or_ch } else { 1.15 * web_t.max(fl_t) })
+                .clamp(1.5, 15.0)
+                .min(0.42 * (hw - wt2))
+                .min(0.28 * (h - 2.0 * fl_t));
+            let r_out = if fillet_steps >= 1 {
+                (0.22 * web_t.min(fl_t)).clamp(0.5, 2.6).min(0.35 * fl_t).min(0.35 * (hw - wt2))
+            } else {
+                0.0
+            };
+            let push_arc = |pts: &mut Vec<P2>, cx: f64, cy: f64, r: f64, a0: f64, a1: f64, segs: usize| {
+                for s in 0..=segs {
+                    let a = a0 + (a1 - a0) * (s as f64 / segs as f64);
+                    pts.push([cx + r * a.cos(), cy + r * a.sin()]);
+                }
+            };
+            let mut pts = Vec::new();
+            let o_segs = fillet_steps.clamp(1, 3);
+            let r_segs = if fillet_steps >= 1 { 4 } else { 1 };
+            let push_outer = |pts: &mut Vec<P2>, x: f64, y: f64, cx: f64, cy: f64, a0: f64, a1: f64| {
+                if r_out >= 0.5 {
+                    push_arc(pts, cx, cy, r_out, a0, a1, o_segs);
+                } else {
+                    pts.push([x, y]);
+                }
+            };
+            let fp2 = std::f64::consts::FRAC_PI_2;
+            let pi = std::f64::consts::PI;
+            // Bottom flange outer-left -> outer-right -> inner-right tip
+            push_outer(&mut pts, -hw, -hh, -hw + r_out, -hh + r_out, pi, 1.5 * pi);
+            push_outer(&mut pts, hw, -hh, hw - r_out, -hh + r_out, -fp2, 0.0);
+            push_outer(&mut pts, hw, -hh + fl_t, hw - r_out, -hh + fl_t - r_out, 0.0, fp2);
+            // Bottom-right concave root fillet
+            push_arc(&mut pts, wt2 + r_root, -hh + fl_t + r_root, r_root, -fp2, -pi, r_segs);
+            // Top-right concave root fillet
+            push_arc(&mut pts, wt2 + r_root, hh - fl_t - r_root, r_root, pi, fp2, r_segs);
+            // Top flange inner-right tip -> outer-right -> outer-left -> inner-left tip
+            push_outer(&mut pts, hw, hh - fl_t, hw - r_out, hh - fl_t + r_out, -fp2, 0.0);
+            push_outer(&mut pts, hw, hh, hw - r_out, hh - r_out, 0.0, fp2);
+            push_outer(&mut pts, -hw, hh, -hw + r_out, hh - r_out, fp2, pi);
+            push_outer(&mut pts, -hw, hh - fl_t, -hw + r_out, hh - fl_t + r_out, pi, 1.5 * pi);
+            // Top-left concave root fillet
+            push_arc(&mut pts, -wt2 - r_root, hh - fl_t - r_root, r_root, fp2, 0.0, r_segs);
+            // Bottom-left concave root fillet
+            push_arc(&mut pts, -wt2 - r_root, -hh + fl_t + r_root, r_root, 0.0, -fp2, r_segs);
+            // Bottom flange inner-left tip
+            push_outer(&mut pts, -hw, -hh + fl_t, -hw + r_out, -hh + fl_t - r_out, fp2, pi);
+            pts
+        }
+        "hat_channel" => {
+            let t = web_t;
+            if 4.0 * t >= w * 0.85 {
+                return Err(format!("structural_section(hat_channel): 4 * web_t ({:.2}) must be < 0.85 * width ({:.2})", 4.0 * t, w * 0.85));
+            }
+            if 2.0 * t >= h * 0.78 {
+                return Err(format!("structural_section(hat_channel): 2 * web_t ({:.2}) must be < 0.78 * height ({:.2})", 2.0 * t, h * 0.78));
+            }
+            let tab_w = (w * 0.24).max(t * 1.4).min(hw - t * 1.2);
+            let crown_hw = hw - tab_w;
+            vec![
+                [-hw, -hh],
+                [-crown_hw + t, -hh],
+                [-crown_hw + t, hh - t],
+                [crown_hw - t, hh - t],
+                [crown_hw - t, -hh],
+                [hw, -hh],
+                [hw, -hh + t],
+                [crown_hw, -hh + t],
+                [crown_hw, hh],
+                [-crown_hw, hh],
+                [-crown_hw, -hh + t],
+                [-hw, -hh + t],
+            ]
+        }
+        "box_chamfer" => {
+            let c = lip_or_ch.clamp(1.0, 0.35 * w.min(h));
+            vec![
+                [-hw + c, -hh],
+                [hw - c, -hh],
+                [hw, -hh + c],
+                [hw, hh - c],
+                [hw - c, hh],
+                [-hw + c, hh],
+                [-hw, hh - c],
+                [-hw, -hh + c],
+            ]
+        }
+        other => {
+            return Err(format!(
+                "structural_section: unknown kind '{other}' (expected c_channel, lipped_channel, i_girder, hat_channel, or box_chamfer)"
+            ));
+        }
+    };
+
+    let mut out = if kind != "box_chamfer" && kind != "i_girder" && fillet_steps >= 1 {
+        let r_fillet = (0.28 * web_t.min(fl_t)).clamp(0.5, 4.0);
+        if r_fillet >= 0.5 {
+            fillet_poly(&raw, r_fillet, fillet_steps.clamp(1, 6)).unwrap_or(raw)
+        } else {
+            raw
+        }
+    } else {
+        raw
+    };
+    if area2(&out) < 0.0 {
+        out.reverse();
+    }
+    if self_intersects(&out) {
+        return Err(format!("structural_section({kind}): generated profile self-intersects for dims {dims:?}"));
+    }
+    Ok(out)
+}
+
+/// Validate circular web lightening holes along a straight structural rail bay `[-span_len/2 .. +span_len/2]`.
+/// Enforces AISC/SAE sizing (`d <= 0.62 * clear_web_h`), pairwise ligament pitch (`>= 1.5 * max(d_i, d_j)`),
+/// and clear margin `end_clear` from bay ends, bend tangents, or gusset bolt zones.
+pub fn validate_web_holes(
+    span_len: f64,
+    clear_web_h: f64,
+    holes_y_d: &[[f64; 2]],
+    end_clear: f64,
+) -> Result<(), String> {
+    if !span_len.is_finite() || !clear_web_h.is_finite() || !end_clear.is_finite() {
+        return Err("validate_web_holes: span_len, clear_web_h, and end_clear must be finite".into());
+    }
+    if span_len <= 0.0 || clear_web_h <= 0.0 || end_clear < 0.0 {
+        return Err(format!(
+            "validate_web_holes: require span_len > 0 ({span_len}), clear_web_h > 0 ({clear_web_h}), end_clear >= 0 ({end_clear})"
+        ));
+    }
+    if holes_y_d.is_empty() {
+        return Ok(());
+    }
+    let max_d = 0.62 * clear_web_h;
+    let half_span = 0.5 * span_len;
+    for (i, &[y, d]) in holes_y_d.iter().enumerate() {
+        if !y.is_finite() || !d.is_finite() {
+            return Err(format!("validate_web_holes: hole {i} has non-finite [y, d] = [{y}, {d}]"));
+        }
+        if d < 4.0 {
+            return Err(format!("validate_web_holes: hole {i} diameter {d:.1} mm must be >= 4.0 mm"));
+        }
+        if d > max_d + 1e-6 {
+            return Err(format!(
+                "validate_web_holes: hole {i} diameter {d:.1} mm exceeds 0.62 * clear_web_h ({max_d:.1} mm)"
+            ));
+        }
+        let reach = y.abs() + 0.5 * d + end_clear;
+        if reach > half_span + 1e-6 {
+            return Err(format!(
+                "validate_web_holes: hole {i} at y={y:.1} (d={d:.1} mm) encroaches into end_clear ({end_clear:.1} mm) of bay span {span_len:.1} mm (reach {reach:.1} > {half_span:.1})"
+            ));
+        }
+    }
+    for i in 0..holes_y_d.len() {
+        for j in (i + 1)..holes_y_d.len() {
+            let [yi, di] = holes_y_d[i];
+            let [yj, dj] = holes_y_d[j];
+            let pitch = (yi - yj).abs();
+            let min_pitch = 1.5 * di.max(dj);
+            if pitch < min_pitch - 1e-6 {
+                return Err(format!(
+                    "validate_web_holes: holes {i} and {j} pitch {pitch:.1} mm < minimum 1.5 * max_d ({min_pitch:.1} mm)"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2624,5 +2869,59 @@ mod tests {
             assert!(mf.volume() > 0.0);
         }
         assert!(mitered_frame("bad_fr", FITTING, "octo", [18.0, 16.0, 3.0, 6.0], &sq, true).is_err());
+    }
+
+    #[test]
+    fn structural_section_and_validate_web_holes_red_and_green() {
+        // Green: all 5 structural sections sweep cleanly along +Y with up_hint=+Z
+        let path = vec![[0.0, 0.0, 0.0], [0.0, 600.0, 0.0]];
+        let cases = [
+            ("c_channel", [140.0, 65.0, 6.0, 8.0, 0.0]),
+            ("lipped_channel", [140.0, 65.0, 6.0, 8.0, 20.0]),
+            ("i_girder", [160.0, 90.0, 8.0, 10.0, 0.0]),
+            ("hat_channel", [100.0, 120.0, 6.0, 6.0, 0.0]),
+            ("box_chamfer", [130.0, 70.0, 6.0, 6.0, 9.0]),
+        ];
+        for (kind, dims) in cases {
+            let sec = structural_section(kind, dims, 2)
+                .unwrap_or_else(|e| panic!("structural_section({kind}) failed: {e}"));
+            assert!(area2(&sec) > 0.0, "{kind} must be CCW");
+            assert!(!self_intersects(&sec), "{kind} self-intersects");
+            let swept = tapered_sweep(kind, FITTING, &sec, &sec, &path, [0.0, 0.0, 1.0])
+                .unwrap_or_else(|e| panic!("tapered_sweep({kind}) failed: {e}"));
+            assert!(swept.faults().is_empty(), "{kind} faults: {:?}", swept.faults());
+            assert!(swept.volume() > 0.0);
+        }
+
+        // Verify lipped_channel orientation: solid flat web at world +X (x = +32.5), open mouth facing -X
+        let lip = structural_section("lipped_channel", [140.0, 65.0, 6.0, 8.0, 20.0], 1).unwrap();
+        let right_rail = tapered_sweep("rr", FITTING, &lip, &lip, &path, [0.0, 0.0, 1.0]).unwrap();
+        assert!(right_rail.shoot([80.0, 300.0, 0.0], [-1.0, 0.0, 0.0]).is_some(), "right rail outer +X web must be solid");
+        // Ray from inboard -X right into the open mouth stops only at the far inner web face (~x=+26.5)
+        let hit_from_inboard = right_rail.shoot([-80.0, 300.0, 0.0], [1.0, 0.0, 0.0]).expect("hits inner face of outer web");
+        let hit_x = -80.0 + hit_from_inboard.0;
+        assert!(hit_x > 20.0, "expected open mouth reaching inner web at x~26.5, got hit_x={hit_x:.2}");
+
+        // Red: bad structural_section inputs
+        assert!(structural_section("unknown", [140.0, 65.0, 6.0, 8.0, 0.0], 2).is_err());
+        assert!(structural_section("c_channel", [140.0, 65.0, 50.0, 8.0, 0.0], 2).is_err());
+        assert!(structural_section("lipped_channel", [140.0, 65.0, 6.0, 8.0, 62.0], 2).is_err());
+        assert!(structural_section("lipped_channel", [140.0, 65.0, 6.0, 8.0, 4.0], 2).is_err());
+
+        // Green: 4 evenly spaced holes inside 700 mm bay, 120 mm clear web
+        let good = [[-210.0, 64.0], [-70.0, 64.0], [70.0, 64.0], [210.0, 64.0]];
+        assert!(validate_web_holes(700.0, 120.0, &good, 60.0).is_ok());
+
+        // Red: oversized hole diameter (> 0.62 * 120 = 74.4)
+        let err_d = validate_web_holes(700.0, 120.0, &[[0.0, 80.0]], 60.0).unwrap_err();
+        assert!(err_d.contains("exceeds 0.62"), "unexpected err: {err_d}");
+
+        // Red: tight pitch (< 1.5 * 64 = 96)
+        let err_p = validate_web_holes(700.0, 120.0, &[[-40.0, 64.0], [40.0, 64.0]], 60.0).unwrap_err();
+        assert!(err_p.contains("pitch"), "unexpected err: {err_p}");
+
+        // Red: end clearance encroachment
+        let err_e = validate_web_holes(700.0, 120.0, &[[290.0, 64.0]], 60.0).unwrap_err();
+        assert!(err_e.contains("end_clear"), "unexpected err: {err_e}");
     }
 }

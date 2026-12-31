@@ -459,6 +459,26 @@ fn make(s) {
         // Strict polygon-aware edge & pitch validation (catches chamfer/octagon corner overhangs!)
         validate_fastener_pattern_poly(bolt_pts, fastener_m, outline);
 
+        // 2D bolt_span [bx, by] for mount_back port backing checks (D-47)
+        let bp_min_x = bolt_pts[0][0];
+        let bp_max_x = bolt_pts[0][0];
+        let bp_min_y = bolt_pts[0][1];
+        let bp_max_y = bolt_pts[0][1];
+        for bp in bolt_pts {
+            bp_min_x = n::lo(bp_min_x, bp[0]);
+            bp_max_x = n::hi(bp_max_x, bp[0]);
+            bp_min_y = n::lo(bp_min_y, bp[1]);
+            bp_max_y = n::hi(bp_max_y, bp[1]);
+        }
+        let bspan_x = bp_max_x - bp_min_x;
+        let bspan_y = bp_max_y - bp_min_y;
+        let back_port_sz = n::lo(eff_w, eff_h);
+        let back_port_meta = if bspan_x > 1.0 && bspan_y > 1.0 {
+            #{ kind: "flange", size: back_port_sz, gender: "male", radius: back_port_sz * 0.5, footprint: [eff_w, eff_h], bolt_span: [bspan_x, bspan_y] }
+        } else {
+            #{ kind: "flange", size: back_port_sz, gender: "male", radius: back_port_sz * 0.5, footprint: [eff_w, eff_h] }
+        };
+
         // Optional perimeter rubber gasket on mating face Z = 0
         let plate_z0 = 0.0;
         if gasket {
@@ -552,6 +572,7 @@ fn make(s) {
             let port_d = n::lo(site_w, site_h);
 
             m.site("mount_back", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [eff_w, eff_h]);
+            m.port("mount_back", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], back_port_meta);
             m.site("mount_front", [0.0, 0.0, 1.0], [0.0, 0.0, thickness + boss_h], [site_w, site_h]);
             m.port("bracket_out", [0.0, 0.0, thickness + boss_h], [0.0, 0.0, 1.0], #{ kind: "bracket_mount", size: port_d, gender: "female", radius: port_d * 0.5, footprint: [site_w, site_h] });
         } else {
@@ -599,6 +620,7 @@ fn make(s) {
                 validate_fastener_clearance(bolt_pts, [0.0, 0.0, 1.0], fastener_m, fastener_kind, thickness, counterbore, obstacles);
 
                 m.site("mount_back", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [eff_w, eff_h]);
+                m.port("mount_back", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], back_port_meta);
                 m.site("shelf_top", [0.0, 1.0, 0.0], [0.0, shelf_y_top, thickness + shelf_d * 0.5], [shelf_w, shelf_d]);
                 m.port("receiver_out", [0.0, shelf_y_top, thickness + shelf_d * 0.5], [0.0, 1.0, 0.0], #{ kind: "flange", size: n::lo(shelf_w, shelf_d), gender: "female", radius: n::lo(shelf_w, shelf_d) * 0.5, footprint: [shelf_w, shelf_d] });
             } else {
@@ -678,6 +700,7 @@ fn make(s) {
 
                 let p_kind = if receiver_kind == "round_socket" { "pole_socket" } else { "bracket_mount" };
                 m.site("mount_back", [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], [eff_w, eff_h]);
+                m.port("mount_back", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], back_port_meta);
                 m.port("receiver_out", [0.0, 0.0, z_mouth], [0.0, 0.0, 1.0], #{ kind: p_kind, size: receiver_d, gender: "female", radius: bore_r });
             }
         }

@@ -353,6 +353,58 @@ fn engine() -> Engine {
         let d4 = [f(&dims[0])?, f(&dims[1])?, f(&dims[2])?, f(&dims[3])?];
         poly::mitered_frame(n, m, kind, d4, &pts3(&loop_pts)?, closed).map_err(|e| e.into())
     });
+    e.register_fn("structural_section", |kind: &str, dims: Array| -> Result<Array, Box<EvalAltResult>> {
+        if dims.len() != 4 && dims.len() != 5 {
+            return Err(format!("structural_section({kind}): dims must be [h, w, web_t, flange_t] or [h, w, web_t, flange_t, lip_or_chamfer]").into());
+        }
+        let h = f(&dims[0])?;
+        let w = f(&dims[1])?;
+        let wt = f(&dims[2])?;
+        let ft = f(&dims[3])?;
+        let fifth = if dims.len() == 5 {
+            f(&dims[4])?
+        } else if kind == "lipped_channel" {
+            0.16 * h
+        } else if kind == "box_chamfer" {
+            0.12 * w.min(h)
+        } else {
+            0.0
+        };
+        let steps = if quality::detail_level() >= 2 { 3 } else if quality::detail_level() == 1 { 2 } else { 1 };
+        let out = poly::structural_section(kind, [h, w, wt, ft, fifth], steps).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(out.into_iter().map(|q| Dynamic::from_array(vec![Dynamic::from_float(q[0]), Dynamic::from_float(q[1])])).collect())
+    });
+    e.register_fn("structural_section", |kind: &str, dims: Array, steps: i64| -> Result<Array, Box<EvalAltResult>> {
+        if dims.len() != 4 && dims.len() != 5 {
+            return Err(format!("structural_section({kind}): dims must be [h, w, web_t, flange_t] or [h, w, web_t, flange_t, lip_or_chamfer]").into());
+        }
+        let h = f(&dims[0])?;
+        let w = f(&dims[1])?;
+        let wt = f(&dims[2])?;
+        let ft = f(&dims[3])?;
+        let fifth = if dims.len() == 5 {
+            f(&dims[4])?
+        } else if kind == "lipped_channel" {
+            0.16 * h
+        } else if kind == "box_chamfer" {
+            0.12 * w.min(h)
+        } else {
+            0.0
+        };
+        let out = poly::structural_section(kind, [h, w, wt, ft, fifth], steps.max(0) as usize).map_err(|e| -> Box<EvalAltResult> { e.into() })?;
+        Ok(out.into_iter().map(|q| Dynamic::from_array(vec![Dynamic::from_float(q[0]), Dynamic::from_float(q[1])])).collect())
+    });
+    e.register_fn("validate_web_holes", |span_len: Dynamic, clear_web_h: Dynamic, holes_y_d: Array, end_clear: Dynamic| -> Result<(), Box<EvalAltResult>> {
+        let mut hs = Vec::with_capacity(holes_y_d.len());
+        for q in holes_y_d {
+            let pair = q.into_array().map_err(|t| format!("validate_web_holes: each hole must be [y, d], not {t}"))?;
+            if pair.len() != 2 {
+                return Err("validate_web_holes: each hole must be [y, d]".into());
+            }
+            hs.push([f(&pair[0])?, f(&pair[1])?]);
+        }
+        poly::validate_web_holes(f(&span_len)?, f(&clear_web_h)?, &hs, f(&end_clear)?).map_err(|e| e.into())
+    });
     e.register_fn("formed_sheet", |n: &str, m: Material, outline_2d: Array, wall_mm: Dynamic, flange_depth_mm: Dynamic, return_lip_mm: Dynamic, bend_r_mm: Dynamic| -> Result<Part, Box<EvalAltResult>> {
         poly::formed_sheet(n, m, &pts2(&outline_2d)?, f(&wall_mm)?, f(&flange_depth_mm)?, f(&return_lip_mm)?, f(&bend_r_mm)?).map_err(|e| e.into())
     });
