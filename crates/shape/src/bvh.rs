@@ -430,6 +430,24 @@ impl MeshBvh {
         self.raycast_count(p, d) % 2 == 1
     }
 
+    /// Signed distance from `p` to the nearest triangle surface (negative inside, positive outside).
+    /// Points outside the root AABB skip the odd/even `holds` raycast completely.
+    pub fn signed_distance(&self, p: V3, max_dist: f64) -> f64 {
+        if self.nodes.is_empty() {
+            return max_dist;
+        }
+        let root = &self.nodes[0];
+        let box_d2 = aabb_point_dist_sq(root.lo, root.hi, p);
+        if box_d2 > 0.0 {
+            if box_d2 > max_dist * max_dist {
+                return max_dist;
+            }
+            return self.closest_point(p, max_dist).map(|h| h.dist).unwrap_or(max_dist);
+        }
+        let d = self.closest_point(p, max_dist).map(|h| h.dist).unwrap_or(max_dist);
+        if self.holds(p) { -d } else { d }
+    }
+
     /// Dual-BVH broadphase returning pairs `(self_idx, other_idx)` into `self.tris` and `other.tris`
     /// whose AABBs overlap within `pad`.
     pub fn overlap_pairs(&self, other: &MeshBvh, pad: f64) -> Vec<(usize, usize)> {
@@ -692,5 +710,20 @@ mod tests {
         assert!(ba.min_distance_to(&bc) < 1e-6);
         assert!(ba.overlap_pairs(&bb, 0.6).is_empty());
         assert!(!ba.overlap_pairs(&bc, 0.6).is_empty());
+    }
+
+    #[test]
+    fn bvh_signed_distance_unit_box() {
+        let b = box_p("u", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let bvh = MeshBvh::from_part(&b);
+        // Deep inside
+        assert!((bvh.signed_distance([5.0, 5.0, 5.0], 50.0) + 5.0).abs() < 1e-6);
+        assert!((bvh.signed_distance([2.0, 5.0, 5.0], 50.0) + 2.0).abs() < 1e-6);
+        // On surface
+        assert!(bvh.signed_distance([0.0, 5.0, 5.0], 50.0).abs() < 1e-6);
+        // Outside (within root AABB? No, outside -> skips holds raycast)
+        assert!((bvh.signed_distance([13.0, 5.0, 5.0], 50.0) - 3.0).abs() < 1e-6);
+        // Beyond max_dist
+        assert!((bvh.signed_distance([100.0, 5.0, 5.0], 20.0) - 20.0).abs() < 1e-6);
     }
 }

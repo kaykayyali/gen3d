@@ -24,6 +24,8 @@ pub mod foliage;
 pub mod text;
 pub mod layout;
 pub mod fastener;
+pub mod sdf;
+pub mod rock;
 pub type V3 = [f64; 3];
 /// One UV unit is this many millimetres on the surface, on every part (standard panel tile is 150 cm).
 pub const UV_TILE_MM: f64 = 1500.0;
@@ -581,10 +583,11 @@ impl Part {
         (0..self.t.len()).map(|i| top(&mut up, i)).collect()
     }
 
-    /// Corner normals: smooth across edges flatter than 40 degrees, hard across the rest. Each triangle counts by its
-    /// angle at the corner times the area of the whole flat face it is part of. The area keeps a big face flat right up to
-    /// its rounded edge; by angle alone the rounding pulled on the face's corners and a shadow ran across it. It is the
-    /// face's area, not the triangle's, so how a face is cut into triangles does not matter: a tube still shades round.
+    /// Corner normals using connected smoothing groups per vertex: triangles incident to a vertex
+    /// join into the same smoothing group whenever connected through a chain of edges flatter than
+    /// the crease angle, so every triangle in a smooth group receives a bit-identical normal (avoiding
+    /// spurious glTF vertex splits across gentle curvature). Each triangle still weights by its angle
+    /// at the corner times the area of the whole flat face it belongs to.
     pub fn normals(&self) -> Vec<[V3; 3]> {
         let raw: Vec<V3> = self.t.iter().map(|t| { let [a, b, c] = t.map(|i| self.v[i as usize]); cross(sub(b, a), sub(c, a)) }).collect();
         let face: Vec<V3> = raw.iter().map(|n| unit(*n)).collect();
@@ -600,14 +603,72 @@ impl Part {
             if l1 < 1e-12 || l2 < 1e-12 { 0.0 } else { (dot(e1, e2) / (l1 * l2)).clamp(-1.0, 1.0).acos() * area[flat[j]] }
         };
         let mut at: Vec<Vec<u32>> = vec![vec![]; self.v.len()];
-        for (i, t) in self.t.iter().enumerate() { for &k in t { at[k as usize].push(i as u32); } }
+        let mut edge: HashMap<(u32, u32), usize> = HashMap::with_capacity(self.t.len() * 3);
+        for (i, t) in self.t.iter().enumerate() {
+            for k in 0..3 {
+                at[t[k] as usize].push(i as u32);
+                edge.insert((t[k], t[(k + 1) % 3]), i);
+            }
+        }
         let crease = if self.material.of == "crystal" { 10.0 } else { style::get().crease_deg() };
         let lim = crease.to_radians().cos();
-        self.t.iter().enumerate().map(|(i, t)| t.map(|k| {
-            let me = face[i];
-            let n = at[k as usize].iter().filter(|&&j| dot(face[j as usize], me) > lim).fold([0.0; 3], |s, &j| add(s, mul(face[j as usize], corner(j as usize, k))));
-            if len(n) < 1e-12 { me } else { unit(n) }
-        })).collect()
+        let mut out: Vec<[V3; 3]> = vec![[[0.0; 3]; 3]; self.t.len()];
+        let mut parent: Vec<usize> = Vec::new();
+        let mut sum: Vec<V3> = Vec::new();
+        for (vk, inc) in at.iter().enumerate() {
+            let m = inc.len();
+            if m == 0 { continue; }
+            let k = vk as u32;
+            if m == 1 {
+                let ti = inc[0] as usize;
+                let slot = self.t[ti].iter().position(|&x| x == k).unwrap();
+                out[ti][slot] = face[ti];
+                continue;
+            }
+            parent.clear();
+            parent.extend(0..m);
+            let find = |par: &mut [usize], mut x: usize| {
+                while par[x] != x {
+                    par[x] = par[par[x]];
+                    x = par[x];
+                }
+                x
+            };
+            for a in 0..m {
+                let ti = inc[a] as usize;
+                let t = self.t[ti];
+                let slot = t.iter().position(|&x| x == k).unwrap();
+                let v_next = t[(slot + 1) % 3];
+                let v_prev = t[(slot + 2) % 3];
+                for twin_key in [(v_next, k), (k, v_prev)] {
+                    let Some(&tj) = edge.get(&twin_key) else { continue };
+                    if tj == ti || dot(face[ti], face[tj]) <= lim { continue; }
+                    if let Some(b) = inc.iter().position(|&x| x as usize == tj) {
+                        let ra = find(&mut parent, a);
+                        let rb = find(&mut parent, b);
+                        if ra != rb {
+                            parent[ra.max(rb)] = ra.min(rb);
+                        }
+                    }
+                }
+            }
+            sum.clear();
+            sum.resize(m, [0.0; 3]);
+            for a in 0..m {
+                let r = find(&mut parent, a);
+                let ti = inc[a] as usize;
+                sum[r] = add(sum[r], mul(face[ti], corner(ti, k)));
+            }
+            for a in 0..m {
+                let r = find(&mut parent, a);
+                let ti = inc[a] as usize;
+                let s = sum[r];
+                let gn = if len(s) < 1e-12 { face[inc[r] as usize] } else { unit(s) };
+                let slot = self.t[ti].iter().position(|&x| x == k).unwrap();
+                out[ti][slot] = gn;
+            }
+        }
+        out
     }
 }
 

@@ -4,7 +4,7 @@ description: Decompose target 3D objects into universal gen3d source-part system
 purpose: Agent skill for decomposing composite objects into universal gen3d source-part systems
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-29
+last-reviewed: 2026-12-30
 ---
 
 # Designing universal gen3d source-part systems
@@ -38,6 +38,7 @@ Every Step 1 spec must include:
 - Exact parameter table (names, ranges/enums, physical effects, invalid combos refused).
 - Typed `Port` & `Site` contract (names, `kind`, outward normals, dimensions, clear of gussets/bolts/collars).
 - UV & material budget (`UV_TILE_MM` real scale, continuous shaft/loft UVs, `<= 5-6` semantic materials from `materials.yaml`).
+- Preview/bake renderer target: declare GPU (`--features gpu` `wgpu` + Blender GPU) on workstations vs. CPU on headless CI, and whether organic/surface relief requires Step 3 `BAKED 2048` PBR sign-off (see `skills/gen3d-review/SKILL.md`).
 - 4-genre reuse matrix naming 4 concrete uses and exact neighbor `Site`/`Port` snaps.
 - Red/green validation criteria (what must fail in Rust tests + what Step 2 `PREVIEW` and Step 3 `BAKED 2048` must show).
 - Draft `docs/briefs/<subject>.md` with required front matter (`purpose`, `owner`, `issue`, `last-reviewed`). Leave `## Kay's answer` empty for the owner to record verbatim.

@@ -2,7 +2,7 @@
 purpose: Vision, architecture rules, and where things are in gen3d, for contributors and agents
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-30
 ---
 
 # Working on gen3d
@@ -31,7 +31,7 @@ assets on demand** for its project.
 - **Issues & PRs**: track work in repository issues and submit pull requests against the default branch. Keep changes focused and link the issue in the PR description.
 - **Docs standard**: `docs/layout.md` defines where every file goes (enforced by CI); ADRs live in `docs/adr/`, decisions in `docs/decisions/`, and runbooks in `docs/runbooks/`. Every Markdown file carries `purpose`, `owner`, `issue`, and `last-reviewed` front matter.
 - **Reference docs**: read `README.md`, `docs/decisions/D-14-agent-asset-pipeline-vision.md`, and `docs/standing-rules.md` first. Update `README.md` in the same commit as any change it describes.
-- **Build & test**: `cargo build --release`; `cargo test --workspace` (use one Cargo writer at a time on Windows; see `docs/standing-rules.md` and `docs/runbooks/bake-and-audit.md` for preview-first bake/audit waves). `crates/gen3d/tests/sweep.rs` puts random ordinary specs through every generator and fails on any mesh fault; run one with `cargo test --test sweep -- lever`.
+- **Build & test**: `cargo build --release --features gpu` on GPU workstations (`wgpu` MSAA/shadows/SSAO previews; see `skills/gen3d-review/SKILL.md`), or plain `cargo build --release` on headless/CPU-only CI; `cargo test --workspace` (use one Cargo writer at a time on Windows; see `docs/standing-rules.md` and `docs/runbooks/bake-and-audit.md` for preview-first bake/audit waves). `crates/gen3d/tests/sweep.rs` puts random ordinary specs through every generator and fails on any mesh fault; run one with `cargo test --test sweep -- lever`.
 - **Before adding a generator**: first check whether the need is a missing **geometry kernel**, a **reusable sub-assembly / mount**, or a **scene/pack composition** of existing parts. Every new public generator starts with its brief before any code: `docs/briefs/README.md` lists the questions to answer first.
 - **Single current standard** (`docs/decisions/D-15-single-current-standard.md`): every generator always supports the full current capability set (explicit `role`, `realistic`/`styled`/`cartoony`, `detail_level()` 0/1/2, `--atlas`, `--godot`, `--collision`). Never add `_v2`/`_old`/`_legacy`/`_alt` forks or leave stragglers behind. Run `gen3d audit` (`cargo test --test uniformity`) after any generator or kit change; downstream tools update in place by re-running `gen3d`.
 - **Verification**: keep `Part::faults`, the sweep, and `gen3d audit` strict — fix the mesh or script, never the check. Every new public generator gets a line in `crates/gen3d/tests/sweep.rs` and is visually inspected (`docs/standing-rules.md`) before it is called done.

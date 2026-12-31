@@ -4,19 +4,27 @@ description: Render diagnostic PNG sheets (gen3d render), run PBR TextureCraft b
 purpose: Agent skill for proving, baking, and visually auditing gen3d models
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-30
 ---
 
 # Reviewing and baking gen3d models
 
-Run fast CPU proofs and previews before spending time on 2048px PBR bakes, following `docs/runbooks/bake-and-audit.md` and `docs/standing-rules.md`.
+Run fast BVH proofs and previews before spending time on 2048px PBR bakes, following `docs/runbooks/bake-and-audit.md` and `docs/standing-rules.md`.
+
+## CPU vs. GPU selection matrix
+
+| Layer | CPU | GPU | Pros / cons & rule |
+|---|---|---|---|
+| **1. Geometry & `--proof` (BVH)** | Pure-Rust `MeshBvh` | *N/A (CPU only)* | **Always CPU.** Exact manifold CSG, self-intersection, UV, and raycast checks are deterministic and fast. |
+| **2. Fast preview (`gen3d check --png` / `gen3d render`)** | Default `cargo build --release` (`render.rs`, `RUST-CPU`) | `cargo build --release --features gpu` (`render_gpu.rs`, `wgpu 24`) | **CPU:** zero extra compile deps, works on headless CI, deterministic — *no* MSAA, shadows, or SSAO (makes organic/rock forms look flat/low-poly). **GPU (`wgpu`):** 4× MSAA, 1024px PCF shadows, Vogel-disk SSAO crevices, `TEXCOORD_1` micro-detail — slower initial compile and needs Vulkan/DX12. **Rule:** build with `--features gpu` on GPU workstations; use CPU only on headless CI or pure topology/UV checks (`defects.png`, `uv_checker.png`). `--renderer auto` warns on `stderr` and sets `renderer_fallback` if built without `--features gpu`. |
+| **3. Hero preview & PBR bake (`review/studio.sh`)** | TextureCraft `--cpu-bake` (`TC_CPU_BAKE=1`, ~60–90 s, reliable) | Blender GPU (`blender.sh`, always GPU) + TextureCraft GPU (~15–25 s, 35 s stall timeout) | **Blender render:** always GPU (`RENDER WARNING: on the CPU` is a fault). **TextureCraft bake:** start on GPU (1 slot via `gen3d_tc_gpu.lock`) for ~4× speed; pass `--cpu-bake` if GPU stalls. Require a Step 3 2048px bake before judging organic/stone surface realism. |
 
 ## Steps
 
 1. **Red/green validator proofs** (for any new physical rule or validator):
    - Prove the validator fails **red** on violating inputs (e.g., overlapping bolt pitch, overhanging plate edge, mismatched port kind, gapped attachment) with an actionable error message before accepting **green**.
 
-2. **CPU proof and fast preview** (Step 2 gate; up to 3 concurrent previews):
+2. **BVH proof and fast preview (CPU vs. GPU)** (Step 2 gate; up to 3 concurrent previews):
    ```sh
    gen3d check <generator> <spec.json|-> --proof --strict
    gen3d render <model.glb> --out <dir> --env studio|night [--renderer auto|cpu|gpu]

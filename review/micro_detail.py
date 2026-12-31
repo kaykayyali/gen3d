@@ -38,6 +38,11 @@ HERO_DETAIL_SPECS = {
     "tire_rubber":         {"pattern": "rubber",      "tile_mm": 32.0,  "cycles": 10, "strength": 0.48, "rough_delta": 0.08},
     "concrete":            {"pattern": "noise",       "tile_mm": 96.0,  "cycles": 10, "strength": 0.55, "rough_delta": 0.12},
     "precast_concrete":    {"pattern": "noise",       "tile_mm": 96.0,  "cycles": 10, "strength": 0.55, "rough_delta": 0.12},
+    "granite":             {"pattern": "noise",       "tile_mm": 110.0, "cycles": 10, "strength": 0.58, "rough_delta": 0.14},
+    "basalt":              {"pattern": "noise",       "tile_mm": 96.0,  "cycles": 11, "strength": 0.56, "rough_delta": 0.14},
+    "slate":               {"pattern": "grunge",      "tile_mm": 120.0, "cycles": 10, "strength": 0.54, "rough_delta": 0.13},
+    "sandstone":           {"pattern": "grunge",      "tile_mm": 130.0, "cycles": 10, "strength": 0.62, "rough_delta": 0.15},
+    "limestone":           {"pattern": "grunge",      "tile_mm": 125.0, "cycles": 10, "strength": 0.58, "rough_delta": 0.14},
 }
 
 

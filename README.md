@@ -2,7 +2,7 @@
 purpose: What gen3d is and how to run it
 owner: kaykayyali
 issue: "#1"
-last-reviewed: 2026-12-29
+last-reviewed: 2026-12-30
 ---
 
 # gen3d
@@ -29,7 +29,7 @@ generators are Rhai scripts, loaded on every call, so a construction rule change
 ## Quickstart
 
 ```sh
-cargo build --release
+cargo build --release --features gpu   # GPU workstations (wgpu MSAA/shadows/SSAO); omit --features gpu on headless CI
 gen3d list                                   # list available generators
 gen3d catalog [--role r] [--kind k]          # structured discovery: roles, kinds, ports, sites, kit modules
 gen3d standards                              # canonical ergonomics, modular grid, and art-style proportion curves
@@ -62,7 +62,7 @@ Symlink or copy the folders into your agent's skills directory (for example `.cl
 
 | Path | What |
 |---|---|
-| `crates/shape` | meshes, booleans, polygon extrude/profile sweep/loft/mirror, organic/fabric kernels (`K6`–`K8`), extruded 3D signage glyphs (`K9` `text_mesh`), oriented `gen3d.collision/1` sidecars, UVs, style/palette-atlas export, checks, glTF and STL |
+| `crates/shape` | meshes, booleans, polygon extrude/profile sweep/loft/mirror, organic/fabric kernels (`K6`–`K8`), procedural rock primitive/measurements/pruning/two-rock connectors (`rock.rs`), extruded 3D signage glyphs (`K9` `text_mesh`), oriented `gen3d.collision/1` sidecars, UVs, style/palette-atlas export, checks, glTF and STL |
 | `crates/gen-*` | Rust generators; `gen-script` runs the Rhai ones |
 | `crates/gen3d` | CLI program, scenes, slots, and cuts |
 | `scripts/` | Rhai generators and private `_*.rhai` construction kits |

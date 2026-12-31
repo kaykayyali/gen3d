@@ -2,7 +2,7 @@
 purpose: Four-stage multi-asset bake and audit runbook (concurrency, pre-flight, and GPU stall avoidance)
 owner: kaykayyali
 issue: "#21"
-last-reviewed: 2026-12-29
+last-reviewed: 2026-12-30
 ---
 
 # Multi-asset bake and audit wave
@@ -23,6 +23,14 @@ Run multi-generator batches on Windows without Cargo `.pdb` locks, TextureCraft 
 | 4. Streaming audit | overlaps stage 3 | Hand each finished `baked.glb` and contact sheets to an independent reviewer immediately while the next asset bakes. |
 
 Set `TC_CPU_BAKE=1` (or pass `--cpu-bake`) when TextureCraft GPU bakes stall repeatedly (35 s GPU stall timeout, down from 90 s). Keep `GEN3D_WEAR_WORKERS=1` on Windows to avoid scipy thread-safety crashes. `GEN3D_WEAR_MAX_SIZE` defaults to `1024` (evaluates wear masks with UV-gutter padding before bilinear upsampling to the output texture size, cutting CPU `scrape` time ~4–5×); set `GEN3D_WEAR_MAX_SIZE=2048` (or `0`) for full-resolution wear masks.
+
+## CPU vs. GPU selection
+
+Build with `cargo build --release --features gpu` on GPU workstations; reserve plain `cargo build --release` for headless/CPU-only CI.
+
+- **Geometry & `--proof` (BVH):** always CPU (`MeshBvh`) — exact, deterministic, fast.
+- **Fast preview (`gen3d check --png` / `gen3d render`):** GPU (`--features gpu`, `wgpu` 4× MSAA, PCF shadows, SSAO, `TEXCOORD_1` micro-detail) on workstations; CPU only on headless CI or pure topology/UV checks (`defects.png`, `uv_checker.png`). `--renderer auto` warns on `stderr` and emits `renderer_fallback` when built without `--features gpu`.
+- **Hero preview & PBR bake (`review/studio.sh`):** Blender always runs on GPU (`RENDER WARNING: on the CPU` is a fault); TextureCraft bakes start on GPU (~15–25 s, 1 slot) and fall back to `--cpu-bake` (~60–90 s) if stalls occur. See `skills/gen3d-review/SKILL.md` for the full matrix.
 
 ## Verify
 
