@@ -699,6 +699,39 @@ class Milestone1B(unittest.TestCase):
             self.assertEqual(Image.open(hp).size, (512, 512))
             self.assertAlmostEqual(fshare, hshare, delta=0.04, msg=f"{k}: full={fshare:.4f} half={hshare:.4f}")
 
+    def test_stone_base_recipe_emits_strata_ao_and_curvature(self):
+        orig_layer_steps = bake.tc.layer_steps
+        try:
+            bake.tc.layer_steps = lambda f, bd, w, s=None: [("layer.add.fill", {"name": "base"})]
+            s_mat = {
+                "name": "M_Rock_Main",
+                "extras": {
+                    "finish": {
+                        "class": "stone",
+                        "made_of": "sandstone",
+                        "corrosion": False,
+                        "bump": {"pattern": "grunge", "mm": 46.0, "amount": 0.56},
+                        "wear": {"crevices": 0.70, "dirt": 0.28, "dust": 0.26},
+                    }
+                },
+                "pbrMetallicRoughness": {"baseColorFactor": [0.24, 0.115, 0.055, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.84},
+            }
+            fm = bake.finishes([s_mat], {}, 0.5)
+            steps = bake.grained(1800.0)(fm["M_Rock_Main"], Path("."), Path("."), {})
+            color_fills = [p for cid, p in steps if cid == "layer.fill.set" and p.get("channel") == "baseColor" and "colors" in p]
+            self.assertGreaterEqual(len(color_fills), 2, f"expected mineral + strata color gradients: {steps}")
+            # Horizontal strata bands compress Y in glTF Y-up space
+            self.assertTrue(any(cid == "layer.fill.projection" and p.get("projectorScale") == [0.22, 2.8, 0.22] for cid, p in steps))
+            gens = {p.get("generator") for cid, p in steps if cid == "_mask" for ecid, p in p if ecid == "effect.add.generator"}
+            self.assertIn("ambientOcclusion", gens)
+            self.assertIn("curvature", gens)
+            self.assertIn("direction", gens)
+            self.assertIn("3dLinearGradient", gens)
+            # Zero striped corduroy height bump
+            self.assertFalse(any(cid == "layer.fill.set" and p.get("procedural") == "stripes" for cid, p in steps))
+        finally:
+            bake.tc.layer_steps = orig_layer_steps
+
     def test_solid_wood_3d_rings_endgrain_and_albedo_span(self):
         import solid_wood
         from PIL import Image

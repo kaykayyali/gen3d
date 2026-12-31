@@ -8,7 +8,7 @@ use crate::{add, dot, len, mul, sub, Part, V3};
 use serde_json::{json, Value};
 
 const MAX_MARGIN_M: f64 = 0.095;
-const MAX_SPLIT_DEPTH: u8 = 4;
+const MAX_SPLIT_DEPTH: u8 = 6;
 
 const SKIP_SUBSTRS: &[&str] = &[
     "cord", "wire", "cable", "handle", "label", "tag", "bolt", "screw", "nut",
@@ -410,23 +410,20 @@ fn emit_tri_set(ts: &TriSet, depth: u8, cx: f64, cy: f64, z0: f64, out: &mut Vec
         }
         if depth < MAX_SPLIT_DEPTH {
             let span = sub(ts.hi, ts.lo);
-            let axis = if span[0] >= span[1] && span[0] >= span[2] {
-                0
-            } else if span[1] >= span[2] {
-                1
-            } else {
-                2
-            };
-            let mid = 0.5 * (ts.lo[axis] + ts.hi[axis]);
-            let (mut left, mut right) = (Vec::new(), Vec::new());
-            for &tri in &ts.tris {
-                let c = (tri[0][axis] + tri[1][axis] + tri[2][axis]) / 3.0;
-                if c <= mid { left.push(tri); } else { right.push(tri); }
-            }
-            if !left.is_empty() && !right.is_empty() {
-                emit_tri_set(&TriSet::from_tris(left), depth + 1, cx, cy, z0, out);
-                emit_tri_set(&TriSet::from_tris(right), depth + 1, cx, cy, z0, out);
-                return;
+            let mut axes = [0usize, 1, 2];
+            axes.sort_by(|&a, &b| span[b].total_cmp(&span[a]));
+            for axis in axes {
+                let mid = 0.5 * (ts.lo[axis] + ts.hi[axis]);
+                let (mut left, mut right) = (Vec::new(), Vec::new());
+                for &tri in &ts.tris {
+                    let c = (tri[0][axis] + tri[1][axis] + tri[2][axis]) / 3.0;
+                    if c <= mid { left.push(tri); } else { right.push(tri); }
+                }
+                if !left.is_empty() && !right.is_empty() {
+                    emit_tri_set(&TriSet::from_tris(left), depth + 1, cx, cy, z0, out);
+                    emit_tri_set(&TriSet::from_tris(right), depth + 1, cx, cy, z0, out);
+                    return;
+                }
             }
         }
     }

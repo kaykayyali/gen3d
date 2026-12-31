@@ -433,32 +433,32 @@ granite:
   what: "coarse multi-mineral crystalline granite"
   class: stone
   corrosion: false
-  detail_scale_mm: 8.0
-  wear: {crevices: 0.62, dirt: 0.26, dust: 0.20}
-  bump: {pattern: cells, mm: 8.0, amount: 0.48}
+  detail_scale_mm: 24.0
+  wear: {crevices: 0.68, dirt: 0.28, dust: 0.22}
+  bump: {pattern: grunge, mm: 42.0, amount: 0.56}
   vary:
-    - {pattern: cells, mm: 8.0, shade: 0.76, rough: 0.14, amount: 0.55}
-    - {pattern: clouds, mm: 220, shade: 0.80, rough: 0.08, amount: 0.42}
+    - {pattern: cells, mm: 44.0, shade: 0.65, rough: -0.16, amount: 0.58}
+    - {pattern: clouds, mm: 260, shade: 1.26, rough: 0.08, amount: 0.48}
 basalt:
   what: "dense dark volcanic basalt with angular fracture variation"
   class: stone
   corrosion: false
-  detail_scale_mm: 12.0
-  wear: {crevices: 0.65, dirt: 0.24, dust: 0.20}
-  bump: {pattern: noise, mm: 12.0, amount: 0.46}
+  detail_scale_mm: 26.0
+  wear: {crevices: 0.72, dirt: 0.26, dust: 0.22}
+  bump: {pattern: noise, mm: 38.0, amount: 0.58}
   vary:
-    - {pattern: grunge, mm: 140, shade: 0.74, rough: 0.12, amount: 0.48}
-    - {pattern: clouds, mm: 280, shade: 1.14, rough: 0.08, amount: 0.35}
+    - {pattern: grunge, mm: 180, shade: 0.62, rough: -0.18, amount: 0.52}
+    - {pattern: clouds, mm: 300, shade: 1.30, rough: 0.08, amount: 0.40}
 slate:
   what: "foliated metamorphic slate with directional cleavage lamination"
   class: stone
   corrosion: false
-  detail_scale_mm: 18.0
-  wear: {crevices: 0.58, dirt: 0.22, dust: 0.18}
-  bump: {pattern: stripes, mm: 18.0, amount: 0.44}
+  detail_scale_mm: 28.0
+  wear: {crevices: 0.64, dirt: 0.24, dust: 0.20}
+  bump: {pattern: grunge, mm: 44.0, amount: 0.52}
   vary:
-    - {pattern: stripes, mm: 22.0, shade: 0.78, rough: 0.12, amount: 0.48}
-    - {pattern: clouds, mm: 240, shade: 1.12, rough: 0.08, amount: 0.32}
+    - {pattern: grunge, mm: 140.0, shade: 0.66, rough: -0.16, amount: 0.54}
+    - {pattern: clouds, mm: 260, shade: 1.24, rough: 0.08, amount: 0.40}
 crystal:
   what: "translucent natural mineral crystal prism with facet attenuation"
   class: mineral
@@ -470,3 +470,23 @@ crystal:
   vary:
     - {pattern: clouds, mm: 85, shade: 0.78, rough: 0.08, amount: 0.35}
     - {pattern: cells, mm: 38, shade: 1.18, rough: -0.04, amount: 0.24}
+sandstone:
+  what: "warm stratified sedimentary sandstone with horizontal bedding bands"
+  class: stone
+  corrosion: false
+  detail_scale_mm: 28.0
+  wear: {crevices: 0.70, dirt: 0.28, dust: 0.26}
+  bump: {pattern: grunge, mm: 46.0, amount: 0.56}
+  vary:
+    - {pattern: clouds, mm: 320, shade: 1.28, rough: -0.14, amount: 0.55}
+    - {pattern: grunge, mm: 190, shade: 0.64, rough: 0.08, amount: 0.50}
+limestone:
+  what: "pale weathered karst limestone with fine cellular pitting"
+  class: stone
+  corrosion: false
+  detail_scale_mm: 26.0
+  wear: {crevices: 0.66, dirt: 0.24, dust: 0.24, watermarks: 0.20}
+  bump: {pattern: grunge, mm: 42.0, amount: 0.52}
+  vary:
+    - {pattern: clouds, mm: 280, shade: 0.68, rough: -0.15, amount: 0.52}
+    - {pattern: grunge, mm: 150, shade: 1.26, rough: 0.08, amount: 0.44}

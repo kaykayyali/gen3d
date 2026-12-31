@@ -1242,6 +1242,80 @@ fn make(s) {
 }
 
 #[test]
+fn rock_primitive_measurements_pruning_and_composable_connections() {
+    use shape::verify::{verify_assembly, VerifyOpts};
+
+    // 1. Catalog exposes `rock` under role: "primitive"
+    let (c1, cat) = run_gen3d(&["catalog", "--role", "primitive"], None);
+    assert_eq!(c1, 0, "{cat}");
+    let names: Vec<&str> = cat["items"].as_array().unwrap().iter()
+        .filter_map(|i| i["name"].as_str())
+        .collect();
+    assert!(names.contains(&"rock"), "catalog missing primitive `rock`: {names:?}");
+
+    // 2. Mesa top plateau hosts a crate via `to: "mesa.top"` in a strict scene
+    check_strict_scene("rock_mesa_hosts_crate", json!({
+        "strict": true,
+        "items": [
+            {"name": "mesa", "gen": "rock", "spec": {"mode": "single", "archetype": "mesa", "size": [2400, 1900, 1400], "strata": 0.65, "seed": 17}},
+            {"name": "crate", "gen": "crate_box", "spec": {"size": [600, 420, 320], "style": "timber_crate", "lid": "none"}, "to": "mesa.top", "pos": [0.5, 0.5]}
+        ]
+    }));
+
+    // 3. Two-rock bridge hosts a crate on `bridge_deck` and exposes entry_a / entry_b walkway ports
+    check_strict_scene("rock_bridge_hosts_crate", json!({
+        "strict": true,
+        "items": [
+            {"name": "br", "gen": "rock", "spec": {"mode": "connect", "connect_format": "bridge", "span": 3600, "width": 900, "clearance": 950, "seed": 17}},
+            {"name": "crate", "gen": "crate_box", "spec": {"size": [520, 400, 300], "style": "timber_crate", "lid": "none"}, "to": "br.bridge_deck", "pos": [0.5, 0.5]}
+        ]
+    }));
+
+    // 4. Direct Rust verification of carved multi-material cluster & walkway_mountain
+    let prev_art = shape::style::get();
+    let prev_tol = shape::quality::tol();
+    shape::style::set(shape::style::ArtStyle::Realistic);
+    shape::quality::set(Some(0.2));
+
+    let carved = gen_script::make("rock", &json!({
+        "mode": "cluster",
+        "archetype": "boulder",
+        "size": [1800, 1500, 1100],
+        "count": 4,
+        "intersection": "carve",
+        "material": "sandstone",
+        "accent_material": "basalt",
+        "seed": 11
+    })).expect("carved cluster");
+    let v_carved = verify_assembly(&carved.parts, &[], &VerifyOpts::default());
+    assert_eq!(v_carved.self_intersections.coplanar_pairs, 0, "carved coplanar: {:?}", v_carved.self_intersections.coplanar_samples);
+    assert_eq!(v_carved.self_intersections.same_mesh_crossings, 0, "carved crossings: {:?}", v_carved.self_intersections.crossing_samples);
+    assert_eq!(v_carved.uvs.total_folded_uv, 0, "carved folded UVs");
+    assert_eq!(v_carved.uvs.total_zero_area_uv, 0, "carved zero-area UVs");
+
+    let walk = gen_script::make("rock", &json!({
+        "mode": "connect",
+        "connect_format": "walkway_mountain",
+        "span": 3600,
+        "width": 850,
+        "walkway_headroom": 1800,
+        "max_grade_deg": 28,
+        "seed": 17
+    })).expect("walkway_mountain");
+    assert!(walk.ports.iter().any(|p| p.name == "walkway_start" && p.kind == "walkway"));
+    assert!(walk.ports.iter().any(|p| p.name == "walkway_end" && p.kind == "walkway"));
+    let v_walk = verify_assembly(&walk.parts, &[], &VerifyOpts::default());
+    assert_eq!(v_walk.self_intersections.same_mesh_crossings, 0, "walkway crossings: {:?}", v_walk.self_intersections.crossing_samples);
+    assert_eq!(v_walk.uvs.total_folded_uv, 0, "walkway folded UVs");
+    let sc = shape::collision::sidecar_json(&walk.parts);
+    let gap = shape::collision::max_surface_gap_m(&walk.parts, &sc);
+    assert!(gap <= 0.1, "walkway collision gap {gap:.4} m > 0.1 m");
+
+    shape::style::set(prev_art);
+    shape::quality::set(prev_tol);
+}
+
+#[test]
 fn pipeline_upgrade_affinity_zones_and_validators() {
     use shape::touch::audit_mast_installation;
 
