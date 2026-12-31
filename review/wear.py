@@ -337,6 +337,8 @@ class Shape:
         """The fields at points x with normals n on pieces pc."""
         c = self.region_c[pc]
         r_size = self.region_size[pc]
+        model_h = max(float(self.hi[1] - self.lo[1]), 0.04)
+        h_scale = np.minimum(r_size, model_h)
         far = 10 * self.size
         need = fields
         want = lambda k: need is None or k in need
@@ -344,22 +346,23 @@ class Shape:
         f = {"_c": c}
         if want("edge"): f["edge"] = own(self.edge, self._edge_tree, 1.5 * c)
         if want("inner"): f["inner"] = own(self.inner, self._inner_tree, 1.6 * c)
-        if want("foot"): f["foot"] = np.exp(-(x[:, 1] - self.lo[1]) / (.022 * np.maximum(r_size, 1e-6)))
+        if want("foot"): f["foot"] = np.exp(-(x[:, 1] - self.lo[1]) / (.022 * np.maximum(h_scale, 1e-6)))
         if want("bolt"): f["bolt"] = np.maximum(self.near(x, self.p[self.fastener[self.of]], 1.3 * c, tree=self._bolt_tree, workers=workers), 0)
         if want("held"): f["held"] = np.maximum(self.near(x, self.p[self.handle[self.of]], .022, tree=self._held_tree, workers=workers), 0)
         if want("handle"): f["handle"] = self.handle[pc].astype(np.float32)
         if want("joint"): f["joint"] = self.near(x, self.joint, 1.6 * c, tree=self._joint_tree, workers=workers)
         if want("ledge"): f["ledge"] = smooth(n[:, 1], .55, .95)
         if want("under"): f["under"] = smooth(-n[:, 1], .55, .95)
-        if want("low"): f["low"] = np.exp(-(x[:, 1] - self.lo[1]) / (.16 * np.maximum(r_size, 1e-6)))
+        if want("low"): f["low"] = np.exp(-(x[:, 1] - self.lo[1]) / (.16 * np.maximum(h_scale, 1e-6)))
         if want("outer"): f["outer"] = self.outer(x, n, r_size)
         return f
 
     def chips(self, x, f, worn):
         """Above 0 the paint is gone; the number is how far inside the chip, in noise units."""
         c = f.get("_c", self.c)
+        c_chip = np.minimum(c, 0.0022)
         press = 2.7 * f["edge"] * f["outer"] + 2.1 * f["foot"] * f["outer"] + 1.6 * f["bolt"] + 1.3 * f["handle"] + .7 * f["held"] + .9 * f["joint"] + 1.1 * f["inner"] + 1.0 * f["low"]
-        n = .62 * fbm(x, 14 * c, 1, 2) + .62 * fbm(x, 4.2 * c, 2, 3)
+        n = .62 * fbm(x, 12 * c_chip, 1, 2) + .62 * fbm(x, 3.6 * c_chip, 2, 3)
         return np.minimum(press, 3.4) + n - (4.45 - 2.4 * worn)
 
 
@@ -395,8 +398,8 @@ def runs(s, worn):
     return tuple(np.concatenate(z) for z in zip(*out))
 
 
-def paint(s, x, n, pc, worn, run, only_kinds=None, run_tree=None, workers=-1):
-    """The kinds of wear at points x, 0 to 1 each."""
+def paint(s, x, n, pc, worn, run, only_kinds=None, run_tree=None, workers=-1, raw_chips=False):
+    """The kinds of wear at points x, 0 to 1 each (or raw pre-threshold float chip field when raw_chips=True)."""
     want = set(KINDS) if only_kinds is None else set(only_kinds)
     if not len(x) or not want:
         z = np.zeros(0, float)
@@ -415,9 +418,15 @@ def paint(s, x, n, pc, worn, run, only_kinds=None, run_tree=None, workers=-1):
     out = {}
     h = s.chips(x, f, worn) if need_chips else None
     if "bare" in want:
-        out["bare"] = smooth(h + .25 * fbm(x, 2.2 * c, 4, 2), .42, .58)
+        if raw_chips:
+            out["bare"] = np.clip((h + 2.5) / 5.0, 0.0, 1.0)
+        else:
+            out["bare"] = smooth(h + .25 * fbm(x, 2.0 * np.minimum(c, 0.0022), 4, 2), .47, .53)
     if "rim" in want:
-        out["rim"] = smooth(h, -.26, -.14)             # a chip: primer round it, rust in it, dark metal at its heart
+        if raw_chips:
+            out["rim"] = np.clip((h + 2.5) / 5.0, 0.0, 1.0)
+        else:
+            out["rim"] = smooth(h, -.26, -.14)             # a chip: primer round it, rust in it, dark metal at its heart
     need_rust_stain = bool(want & {"rust", "stain"})
     drip = wash = 0
     if need_rust_stain and len(run[0]):
@@ -474,6 +483,18 @@ def masks(path, out_dir, size=2048, worn=0.5, seed=7, only=None, report=None, on
     max_wear_size = int(os.environ.get("GEN3D_WEAR_MAX_SIZE", "1024"))
     work_size = max_wear_size if (max_wear_size > 0 and size > max_wear_size) else size
 
+    def _full_res_fine_noise(sz, seed):
+        rng = np.random.default_rng(seed)
+        fy = np.fft.fftfreq(sz)[:, None] * sz
+        fx = np.fft.fftfreq(sz)[None, :] * sz
+        r = np.sqrt(fx * fx + fy * fy)
+        lo_f, hi_f = max(8.0, sz / 16.0), max(32.0, sz / 3.0)
+        amp = np.where((r >= lo_f) & (r <= hi_f), 1.0 / np.maximum(r, 1.0) ** 0.9, 0.0)
+        ph = rng.uniform(0.0, 2.0 * np.pi, (sz, sz))
+        fld = np.fft.ifft2(amp * (np.cos(ph) + 1j * np.sin(ph))).real.astype(np.float32)
+        fld -= fld.mean()
+        return fld / max(float(fld.std()), 1e-6)
+
     def process_material(item, workers):
         m, ks = item
         t = s.tris[m]
@@ -482,24 +503,48 @@ def masks(path, out_dir, size=2048, worn=0.5, seed=7, only=None, report=None, on
             mat_idx = np.arange(len(s.p))
         mat_step = float(np.median(s.p_step[mat_idx]))
         lift = cKDTree(np.c_[s.p[mat_idx], s.q[mat_idx] * 3 * mat_step])
-        at, x, n = scrape.texels(*t, work_size); got = {k: np.empty(len(at), np.uint8) for k in ks}
+        upsample = work_size != size
+        at, x, n = scrape.texels(*t, work_size)
+        got = {k: np.empty(len(at), np.float32 if (upsample and k in ("bare", "rim")) else np.uint8) for k in ks}
         for i in range(0, len(at), 600_000):
             j = slice(i, i + 600_000); a, b = x[j].astype(float), unit(n[j].astype(float))
             pc = s.of[mat_idx[lift.query(np.c_[a, b * 3 * mat_step], workers=workers)[1]]]
-            painted = paint(s, a, b, pc, worn, run, only_kinds=ks, run_tree=run_tree, workers=workers)
+            painted = paint(s, a, b, pc, worn, run, only_kinds=ks, run_tree=run_tree, workers=workers, raw_chips=upsample)
             for k in ks:
-                got[k][j] = np.round(255 * painted[k])
+                if upsample and k in ("bare", "rim"):
+                    got[k][j] = painted[k].astype(np.float32)
+                else:
+                    got[k][j] = np.round(255 * painted[k])
         mine = np.zeros(work_size * work_size, bool); mine[at] = True
         near = ndimage.distance_transform_edt(~mine.reshape(work_size, work_size), return_distances=False, return_indices=True)
         res = []
+        fine = None
         for k in ks:
             v = got[k]
-            im = np.zeros(work_size * work_size, np.uint8); im[at] = v; f = Path(out_dir) / f"{m}_{k}.png"
-            padded = Image.fromarray(im.reshape(work_size, work_size)[near[0], near[1]])
-            if work_size != size:
-                padded = padded.resize((size, size), Image.Resampling.BILINEAR)
-            padded.save(f)
-            res.append((k, m, f, float(v.mean() / 255)))
+            f = Path(out_dir) / f"{m}_{k}.png"
+            if upsample and k in ("bare", "rim"):
+                if fine is None:
+                    fine = 0.16 * _full_res_fine_noise(size, seed + (hash(m) & 0xFFFF))
+                im_f = np.zeros(work_size * work_size, np.float32); im_f[at] = v
+                pad_f = im_f.reshape(work_size, work_size)[near[0], near[1]]
+                up_f = np.asarray(Image.fromarray(pad_f, mode="F").resize((size, size), Image.Resampling.BILINEAR), dtype=np.float32)
+                h_up = up_f * 5.0 - 2.5
+                if k == "bare":
+                    mask_f = smooth(h_up + fine, 0.47, 0.53)
+                else:
+                    mask_f = smooth(h_up + 0.5 * fine, -0.26, -0.14)
+                out_u8 = np.round(mask_f * 255.0).astype(np.uint8)
+                Image.fromarray(out_u8).save(f)
+                mine_up = np.asarray(Image.fromarray(mine.reshape(work_size, work_size).astype(np.uint8) * 255).resize((size, size), Image.Resampling.NEAREST)) > 127
+                share = float(mask_f[mine_up].mean()) if mine_up.any() else float(mask_f.mean())
+            else:
+                im = np.zeros(work_size * work_size, np.uint8); im[at] = v
+                padded = Image.fromarray(im.reshape(work_size, work_size)[near[0], near[1]])
+                if upsample:
+                    padded = padded.resize((size, size), Image.Resampling.BILINEAR)
+                padded.save(f)
+                share = float(v.mean() / 255)
+            res.append((k, m, f, share))
         return res
 
     # Sequential per-material execution with cKDTree(workers=-1) avoids Windows C-extension/scipy
